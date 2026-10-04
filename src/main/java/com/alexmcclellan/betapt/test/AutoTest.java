@@ -28,7 +28,7 @@ import java.util.Arrays;
  * comparison, writes a report to .minecraft/betapt/, and quits.
  */
 public final class AutoTest {
-    private enum Stage { WAIT_TITLE, LOADING, WARMUP, SAMPLE_PT, RAW_PT, MARKER_PLACED, MARKER_RESTORED, PAN_PT, SWEEP_PT, SWITCH_VANILLA, SAMPLE_VANILLA, SWEEP_VANILLA, DONE }
+    private enum Stage { WAIT_TITLE, LOADING, WARMUP, SAMPLE_PT, RAW_PT, MARKER_PLACED, MARKER_RESTORED, PAN_PT, SWEEP_PT, SWITCH_VANILLA, SAMPLE_VANILLA, SWEEP_VANILLA, GALLERY_VANILLA, GALLERY_PT, DONE }
 
     // Times of day photographed in both renderers: Beta time 6000 is noon, 12000 sunset, 18000 midnight.
     private static final long[] SWEEP_TIMES = {6000, 12000, 12800, 18000, 23300};
@@ -62,8 +62,9 @@ public final class AutoTest {
      * which made some shots come out from a slightly different spot.
      */
     public static com.alexmcclellan.betapt.render.Camera lockedCamera() {
-        if (!running() || stage == Stage.LOADING || stage.ordinal() > Stage.SWEEP_PT.ordinal()) return null;
-        return com.alexmcclellan.betapt.render.Camera.at(lockX, lockY, lockZ, camYaw + panDegrees, camPitch);
+        if (!running() || stage == Stage.LOADING) return null;
+        if (stage.ordinal() > Stage.SWEEP_PT.ordinal() && stage != Stage.GALLERY_PT) return null;
+        return com.alexmcclellan.betapt.render.Camera.at(lockX, lockY, lockZ, camYaw + panDegrees, pitchNow());
     }
 
     /** Short status for the on-screen banner. */
@@ -209,8 +210,28 @@ public final class AutoTest {
                             PathTracer.INSTANCE.enabled = false;
                             next(Stage.SWITCH_VANILLA, 3); // give vanilla time to rebuild its chunk meshes
                         } else {
-                            finish(mc);
+                            // M6: build a small gallery of shaped blocks and photograph it in both renderers
+                            buildGallery(mc);
+                            mc.world.setTime(6000);
+                            next(Stage.GALLERY_VANILLA, 3);
                         }
+                    }
+                }
+            }
+            case GALLERY_VANILLA, GALLERY_PT -> {
+                keepLooking(mc);
+                mc.world.setTime(6000);
+                if (now >= stageEndNanos) {
+                    if (stage == Stage.GALLERY_VANILLA) {
+                        screenshot(mc, "shapes-vanilla");
+                        PathTracer.INSTANCE.enabled = true;
+                        next(Stage.GALLERY_PT, 3); // let the denoiser settle
+                    } else {
+                        screenshot(mc, "shapes-pt");
+                        restoreQuietly(mc);
+                        galleryView = false;
+                        mc.world.setTime(originalTime);
+                        finish(mc);
                     }
                 }
             }
@@ -284,6 +305,86 @@ public final class AutoTest {
     // closed mid-test the next run puts the world back before doing anything else.
     private static Path undoFile() {
         return BetaPTConfig.gameDir().resolve("betapt").resolve("marker-undo.txt");
+    }
+
+    private static boolean galleryView;
+    private static float pitchNow() { return galleryView ? 30f : camPitch; }
+
+    /**
+     * A row of the block shapes M6 added (stairs in all 4 directions, a fence with a corner,
+     * slab, cake, pressure plate, snow, lever, trapdoors, door, extended piston, and a torch,
+     * button and ladder on walls), built on a stone floor a few blocks in front of the camera.
+     * Placed without block updates so nothing pops off or reacts, recorded in the same undo
+     * journal as the marker, and put back afterwards.
+     */
+    private static void buildGallery(Minecraft mc) {
+        double fx = -Math.sin(Math.toRadians(camYaw)), fz = Math.cos(Math.toRadians(camYaw));
+        int ax, az; // forward, snapped to the nearest axis
+        if (Math.abs(fx) > Math.abs(fz)) { ax = (int) Math.signum(fx); az = 0; } else { ax = 0; az = (int) Math.signum(fz); }
+        int rx = -az, rz = ax;                      // screen right
+        int bx = (int) Math.floor(lockX), bz = (int) Math.floor(lockZ);
+        int gy = (int) Math.floor(lockY - 1.62) - 1; // the block we stand on
+        java.util.LinkedHashMap<Long, int[]> place = new java.util.LinkedHashMap<>();
+        java.util.function.BiConsumer<int[], int[]> put = (pos, blk) -> place.put(
+                ((long) pos[0] & 0xFFFFFFL) << 32 | ((long) pos[1] & 0xFFL) << 24 | ((long) pos[2] & 0xFFFFFFL),
+                new int[]{pos[0], pos[1], pos[2], blk[0], blk[1]});
+        java.util.function.IntBinaryOperator X = (dist, col) -> bx + ax * dist + rx * col;
+        java.util.function.IntBinaryOperator Z = (dist, col) -> bz + az * dist + rz * col;
+        for (int dist = 2; dist <= 9; dist++) for (int col = -5; col <= 5; col++) {
+            int x = X.applyAsInt(dist, col), z = Z.applyAsInt(dist, col);
+            put.accept(new int[]{x, gy, z}, new int[]{1, 0});                                   // stone floor
+            for (int y = gy + 1; y <= gy + 4; y++) put.accept(new int[]{x, y, z}, new int[]{0, 0}); // clear the air above
+        }
+        // metadata that points at the block the item hangs on (torch/button use one scheme, ladder another)
+        int wallMeta = ax == -1 ? 1 : ax == 1 ? 2 : az == -1 ? 3 : 4;   // support is "forward" of the item
+        int ladderMeta = ax == -1 ? 5 : ax == 1 ? 4 : az == -1 ? 3 : 2;
+        int y1 = gy + 1;
+        int[][] items = {
+                // dist, col, id, meta
+                {4, -4, 67, 0}, {4, -3, 67, 1}, {4, -2, 67, 2}, {4, -1, 67, 3},  // cobblestone stairs, 4 directions
+                {4, 1, 44, 0}, {4, 2, 92, 2}, {4, 3, 70, 0}, {4, 4, 78, 3},       // slab, cake (bitten), pressure plate, snow
+                {6, -4, 85, 0}, {6, -3, 85, 0}, {6, -2, 85, 0}, {7, -2, 85, 0},   // fence with a corner
+                {6, 0, 69, 5}, {6, 2, 96, 0}, {6, 3, 96, 4},                      // floor lever, trapdoor shut and open
+                {8, -1, 1, 0}, {8, 1, 1, 0}, {8, 3, 1, 0},                        // three stone posts for wall items
+                {7, -1, 77, wallMeta}, {7, 1, 50, wallMeta}, {7, 3, 65, ladderMeta}, // button, torch, ladder
+                {8, -4, 33, 1 | 8},                                                 // piston, extended upward
+        };
+        for (int[] it : items) put.accept(new int[]{X.applyAsInt(it[0], it[1]), y1, Z.applyAsInt(it[0], it[1])}, new int[]{it[2], it[3]});
+        put.accept(new int[]{X.applyAsInt(8, -4), y1 + 1, Z.applyAsInt(8, -4)}, new int[]{34, 1});   // its head
+        put.accept(new int[]{X.applyAsInt(6, 4), y1, Z.applyAsInt(6, 4)}, new int[]{64, 0});         // door, lower half
+        put.accept(new int[]{X.applyAsInt(6, 4), y1 + 1, Z.applyAsInt(6, 4)}, new int[]{64, 8});     // upper half
+
+        markerUndo.clear();
+        for (int[] p : place.values())
+            markerUndo.add(new int[]{p[0], p[1], p[2], mc.world.getBlockId(p[0], p[1], p[2]), mc.world.getBlockMeta(p[0], p[1], p[2])});
+        writeUndo();
+        for (int[] p : place.values()) mc.world.setBlockWithoutNotifyingNeighbors(p[0], p[1], p[2], p[3], p[4]);
+        dirtyAround(mc);
+        galleryView = true;
+        report.append("Shape gallery: ").append(place.size()).append(" blocks placed\n");
+    }
+
+    /** Put the recorded blocks back without triggering block updates, then delete the journal. */
+    private static void restoreQuietly(Minecraft mc) {
+        for (int[] b : markerUndo) mc.world.setBlockWithoutNotifyingNeighbors(b[0], b[1], b[2], b[3], b[4]);
+        dirtyAround(mc);
+        markerUndo.clear();
+        try {
+            Files.deleteIfExists(undoFile());
+        } catch (Exception e) {
+            BetaPT.LOGGER.error("Could not delete marker undo file", e);
+        }
+    }
+
+    /** Quiet block changes don't tell Beta's renderer to rebuild; do that by hand over the touched area. */
+    private static void dirtyAround(Minecraft mc) {
+        if (markerUndo.isEmpty()) return;
+        int x0 = Integer.MAX_VALUE, y0 = Integer.MAX_VALUE, z0 = Integer.MAX_VALUE, x1 = Integer.MIN_VALUE, y1 = Integer.MIN_VALUE, z1 = Integer.MIN_VALUE;
+        for (int[] b : markerUndo) {
+            x0 = Math.min(x0, b[0]); y0 = Math.min(y0, b[1]); z0 = Math.min(z0, b[2]);
+            x1 = Math.max(x1, b[0]); y1 = Math.max(y1, b[1]); z1 = Math.max(z1, b[2]);
+        }
+        mc.world.setBlocksDirty(x0 - 1, y0 - 1, z0 - 1, x1 + 1, y1 + 1, z1 + 1);
     }
 
     private static void writeUndo() {
@@ -367,7 +468,7 @@ public final class AutoTest {
 
     private static void keepLooking(Minecraft mc) {
         mc.player.yaw = mc.player.prevYaw = camYaw + panDegrees;
-        mc.player.pitch = mc.player.prevPitch = camPitch;
+        mc.player.pitch = mc.player.prevPitch = pitchNow();
         // Hold the player in place so walking during the test can't change the scene.
         mc.player.setPosition(lockX, lockY, lockZ);
         mc.player.prevX = mc.player.lastTickX = lockX;

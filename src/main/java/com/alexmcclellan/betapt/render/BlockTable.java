@@ -16,13 +16,17 @@ import java.nio.IntBuffer;
  * full cube. Built once from Beta's own Block classes, so modded or retextured blocks
  * follow automatically.
  *
- * Shapes the tracer understands in M3:
+ * Shapes the tracer understands:
  *   CUBE   full block
  *   CROSS  two diagonal planes (flowers, tall grass, saplings, sugar cane, crops, fire, cobweb)
- *   BOX    a single box smaller than the block (slabs, snow, torches, fences as a post, ...)
+ *   BOX    one or more boxes smaller than the block (M6: up to 12 per block, so stairs are
+ *          two boxes, a fence is a post plus bars, a lever is a base plus a handle...)
  *   LIQUID water and lava, see-through with a lowered surface
- * Stairs, doors, fences with connections, beds and other multi-part shapes are rough
- * approximations until M6.
+ *
+ * A box can carry a condition, checked by the shader against the neighbouring blocks, so
+ * shapes that depend on their surroundings (fence bars, portal orientation) need no
+ * per-block data on the GPU: e.g. "only if the block to the west is the same block".
+ * A box can also use its own texture tile (the lever's cobblestone base).
  */
 public final class BlockTable {
     public static final int AIR = 0, CUBE = 1, CROSS = 2, BOX = 3, LIQUID = 4, SKIP = 5;
@@ -33,7 +37,19 @@ public final class BlockTable {
     public static final int FLAG_BOX_UV = 2;      // texture follows the box, not the block (torches)
 
     private static final int ENTRIES = 256 * 16;
-    private static final int INTS = 8; // info, 6 face textures, spare
+    private static final int INTS = 8; // info, 6 face textures, box count
+    public static final int MAX_BOXES = 12;
+
+    // box conditions (see class comment)
+    public static final int IF_ALWAYS = 0, IF_SAME_WEST = 1, IF_SAME_EAST = 2, IF_SAME_NORTH = 3, IF_SAME_SOUTH = 4,
+            IF_SAME_EAST_OR_WEST = 5, IF_NOT_SAME_EAST_OR_WEST = 6;
+
+    /** One box: corners in block space (0..1), when it applies, and an optional texture tile. */
+    private record Part(float x0, float y0, float z0, float x1, float y1, float z1, int cond, int tile) {
+        Part(float x0, float y0, float z0, float x1, float y1, float z1) { this(x0, y0, z0, x1, y1, z1, IF_ALWAYS, -1); }
+        Part(float[] b) { this(b[0], b[1], b[2], b[3], b[4], b[5]); }
+        boolean full() { return x0 == 0 && y0 == 0 && z0 == 0 && x1 == 1 && y1 == 1 && z1 == 1 && cond == IF_ALWAYS; }
+    }
 
     private int infoBuffer, boxBuffer;
 
@@ -43,14 +59,14 @@ public final class BlockTable {
     public void build() {
         SingleBlockView view = new SingleBlockView();
         IntBuffer info = BufferUtils.createIntBuffer(ENTRIES * INTS);
-        FloatBuffer boxes = BufferUtils.createFloatBuffer(ENTRIES * 8);
-        int counted = 0;
+        FloatBuffer boxes = BufferUtils.createFloatBuffer(ENTRIES * MAX_BOXES * 8);
+        int counted = 0, multi = 0;
         for (int id = 0; id < 256; id++) {
             Block b = Block.BLOCKS[id];
             for (int meta = 0; meta < 16; meta++) {
                 int shape = AIR, tint = TINT_NONE, tintMask = 0, flags = 0;
                 int[] tex = new int[6];
-                float[] box = {0, 0, 0, 1, 1, 1};
+                java.util.List<Part> parts = java.util.List.of(new Part(0, 0, 0, 1, 1, 1));
                 if (b != null && id != 0) {
                     counted++;
                     int render = b.getRenderType();
@@ -76,13 +92,13 @@ public final class BlockTable {
                         }
                     }
                     if (shape == CUBE) {
-                        box = boundsFor(b, id, meta, render);
-                        boolean full = box[0] == 0 && box[1] == 0 && box[2] == 0 && box[3] == 1 && box[4] == 1 && box[5] == 1;
-                        if (!full) shape = BOX;
+                        parts = partsFor(b, id, meta, render, view);
+                        if (parts.size() != 1 || !parts.get(0).full()) shape = BOX;
+                        if (parts.size() > 1) multi++;
                     }
                     if (shape == LIQUID) {
                         int m = meta >= 8 ? 0 : meta;
-                        box = new float[]{0, 0, 0, 1, 1f - (m + 1) / 9f, 1};
+                        parts = java.util.List.of(new Part(0, 0, 0, 1, 1f - (m + 1) / 9f, 1));
                         if (id == 8 || id == 9) flags |= FLAG_TRANSLUCENT;
                     }
                     if (id == 79) flags |= FLAG_TRANSLUCENT; // ice
@@ -97,19 +113,108 @@ public final class BlockTable {
                 }
                 info.put(shape | tint << 4 | tintMask << 8 | flags << 16);
                 info.put(tex);
-                info.put(0);
-                boxes.put(new float[]{box[0], box[1], box[2], 0, box[3], box[4], box[5], 0});
+                info.put(parts.size());
+                for (int k = 0; k < MAX_BOXES; k++) {
+                    if (k < parts.size()) {
+                        Part p = parts.get(k);
+                        // min.w = condition, max.w = texture tile + 1 (0 = the block's own faces)
+                        boxes.put(new float[]{p.x0, p.y0, p.z0, p.cond, p.x1, p.y1, p.z1, p.tile + 1});
+                    } else {
+                        boxes.put(new float[8]);
+                    }
+                }
             }
         }
         info.flip();
         boxes.flip();
         infoBuffer = upload(info, null);
         boxBuffer = upload(null, boxes);
-        BetaPT.LOGGER.info("Block table built for {} block types", counted / 16);
+        BetaPT.LOGGER.info("Block table built for {} block types ({} multi-box shapes)", counted / 16, multi);
+    }
+
+    /** The boxes that make up a block's shape. Multi-part shapes are built here; single boxes come from boundsFor. */
+    private static java.util.List<Part> partsFor(Block b, int id, int meta, int render, SingleBlockView view) {
+        java.util.List<Part> p = new java.util.ArrayList<>();
+        final float H = 0.5f;
+        switch (render) {
+            case 10 -> { // stairs: a half-height slab plus a full-height back half (StairsBlock, Beta has no upside-down stairs)
+                switch (meta & 3) {
+                    case 0 -> { p.add(new Part(0, 0, 0, H, H, 1)); p.add(new Part(H, 0, 0, 1, 1, 1)); }
+                    case 1 -> { p.add(new Part(0, 0, 0, H, 1, 1)); p.add(new Part(H, 0, 0, 1, H, 1)); }
+                    case 2 -> { p.add(new Part(0, 0, 0, 1, H, H)); p.add(new Part(0, 0, H, 1, 1, 1)); }
+                    default -> { p.add(new Part(0, 0, 0, 1, 1, H)); p.add(new Part(0, 0, H, 1, H, 1)); }
+                }
+                return p;
+            }
+            case 11 -> { // fence: post, plus two bars toward each neighbouring fence (BlockRenderer.renderFence)
+                float a = 6 / 16f, c = 10 / 16f, b0 = 7 / 16f, b1 = 9 / 16f;
+                p.add(new Part(a, 0, a, c, 1, c));
+                float[][] bars = {{12 / 16f, 15 / 16f}, {6 / 16f, 9 / 16f}};
+                for (float[] y : bars) {
+                    p.add(new Part(0, y[0], b0, a, y[1], b1, IF_SAME_WEST, -1));
+                    p.add(new Part(c, y[0], b0, 1, y[1], b1, IF_SAME_EAST, -1));
+                    p.add(new Part(b0, y[0], 0, b1, y[1], a, IF_SAME_NORTH, -1));
+                    p.add(new Part(b0, y[0], c, b1, y[1], 1, IF_SAME_SOUTH, -1));
+                }
+                return p;
+            }
+            case 12 -> { // lever: cobblestone base plate plus the handle (shown straight rather than tilted)
+                int m = meta & 7;
+                float w = 2 / 16f, h = 3 / 16f;            // handle half-width, base thickness
+                switch (m) {
+                    case 1 -> { p.add(new Part(0, 0.25f, 0.3125f, h, 0.75f, 0.6875f, IF_ALWAYS, 16)); p.add(new Part(h, 0.5f - w / 2, 0.5f - w / 2, h + 0.5f, 0.5f + w / 2, 0.5f + w / 2)); }
+                    case 2 -> { p.add(new Part(1 - h, 0.25f, 0.3125f, 1, 0.75f, 0.6875f, IF_ALWAYS, 16)); p.add(new Part(0.5f - h, 0.5f - w / 2, 0.5f - w / 2, 1 - h, 0.5f + w / 2, 0.5f + w / 2)); }
+                    case 3 -> { p.add(new Part(0.3125f, 0.25f, 0, 0.6875f, 0.75f, h, IF_ALWAYS, 16)); p.add(new Part(0.5f - w / 2, 0.5f - w / 2, h, 0.5f + w / 2, 0.5f + w / 2, h + 0.5f)); }
+                    case 4 -> { p.add(new Part(0.3125f, 0.25f, 1 - h, 0.6875f, 0.75f, 1, IF_ALWAYS, 16)); p.add(new Part(0.5f - w / 2, 0.5f - w / 2, 0.5f - h, 0.5f + w / 2, 0.5f + w / 2, 1 - h)); }
+                    default -> { p.add(new Part(0.25f, 0, 0.3125f, 0.75f, h, 0.6875f, IF_ALWAYS, 16)); p.add(new Part(0.5f - w / 2, h, 0.5f - w / 2, 0.5f + w / 2, h + 0.5f, 0.5f + w / 2)); }
+                }
+                return p;
+            }
+            case 17 -> { // piston head: the plate (Beta's own bounds) plus the rod behind it
+                float[] plate = beta(b, meta, view);
+                p.add(new Part(plate));
+                float r0 = 6 / 16f, r1 = 10 / 16f;
+                switch (meta & 7) {
+                    case 0 -> p.add(new Part(r0, 0.25f, r0, r1, 1, r1));
+                    case 1 -> p.add(new Part(r0, 0, r0, r1, 0.75f, r1));
+                    case 2 -> p.add(new Part(r0, r0, 0.25f, r1, r1, 1));
+                    case 3 -> p.add(new Part(r0, r0, 0, r1, r1, 0.75f));
+                    case 4 -> p.add(new Part(0.25f, r0, r0, 1, r1, r1));
+                    default -> p.add(new Part(0, r0, r0, 0.75f, r1, r1));
+                }
+                return p;
+            }
+            default -> {}
+        }
+        if (id == 90) { // nether portal: a thin pane, turned to match the frame it sits in (NetherPortalBlock)
+            p.add(new Part(0, 0, 0.375f, 1, 1, 0.625f, IF_SAME_EAST_OR_WEST, -1));
+            p.add(new Part(0.375f, 0, 0, 0.625f, 1, 1, IF_NOT_SAME_EAST_OR_WEST, -1));
+            return p;
+        }
+        p.add(new Part(boundsFor(b, id, meta, render, view)));
+        return p;
+    }
+
+    /**
+     * Ask the block itself (Block.updateBoundingBox) what its box is for this metadata.
+     * That covers buttons, pressure plates, trapdoors, cake, pistons and anything else whose
+     * size depends on its state. The block's shared bounds are put back afterwards.
+     */
+    private static float[] beta(Block b, int meta, SingleBlockView view) {
+        double[] saved = {b.minX, b.minY, b.minZ, b.maxX, b.maxY, b.maxZ};
+        try {
+            view.meta = meta;
+            b.updateBoundingBox(view, 0, 64, 0);
+            return new float[]{(float) b.minX, (float) b.minY, (float) b.minZ, (float) b.maxX, (float) b.maxY, (float) b.maxZ};
+        } catch (Throwable t) {
+            return new float[]{(float) saved[0], (float) saved[1], (float) saved[2], (float) saved[3], (float) saved[4], (float) saved[5]};
+        } finally {
+            b.setBoundingBox((float) saved[0], (float) saved[1], (float) saved[2], (float) saved[3], (float) saved[4], (float) saved[5]);
+        }
     }
 
     /** Box size for blocks that aren't full cubes. Most come from Beta's own bounds; a few depend on metadata. */
-    private static float[] boundsFor(Block b, int id, int meta, int render) {
+    private static float[] boundsFor(Block b, int id, int meta, int render, SingleBlockView view) {
         switch (id) {
             case 78: { float h = 2 * (1 + (meta & 7)) / 16f; return new float[]{0, 0, 0, 1, h, 1}; } // snow layer
             case 44: return new float[]{0, 0, 0, 1, 0.5f, 1};                                       // slab
@@ -128,7 +233,6 @@ public final class BlockTable {
                 };
             }
             case 5: case 9: return new float[]{0, 0, 0, 1, 1 / 16f, 1};                     // redstone wire, rails
-            case 11: return new float[]{6 / 16f, 0, 6 / 16f, 10 / 16f, 1, 10 / 16f};        // fence post (no connections yet)
             case 13: return new float[]{1 / 16f, 0, 1 / 16f, 15 / 16f, 1, 15 / 16f};        // cactus
             case 14: return new float[]{0, 0, 0, 1, 9 / 16f, 1};                            // bed
             case 15: return new float[]{0, 0, 0, 1, 2 / 16f, 1};                            // repeater
@@ -152,11 +256,9 @@ public final class BlockTable {
                     default -> new float[]{0, 0, 0, 1, 1, 1};
                 };
             }
-            case 12: return new float[]{6 / 16f, 0, 6 / 16f, 10 / 16f, 8 / 16f, 10 / 16f};  // lever (rough)
-            case 10: return new float[]{0, 0, 0, 1, 1, 1};                                  // stairs: full cube until M6
             default: break;
         }
-        return new float[]{(float) b.minX, (float) b.minY, (float) b.minZ, (float) b.maxX, (float) b.maxY, (float) b.maxZ};
+        return beta(b, meta, view);
     }
 
     private static int upload(IntBuffer ints, FloatBuffer floats) {
