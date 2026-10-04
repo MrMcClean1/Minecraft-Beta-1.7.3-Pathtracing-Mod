@@ -92,7 +92,11 @@ public final class AutoTest {
         switch (stage) {
             case LOADING -> {
                 if (mc.world != null && mc.player != null && mc.currentScreen == null) {
-                    mc.player.setPositionAndAngles(mc.player.x, mc.player.y, mc.player.z,
+                    // Always test from the same spot: standing on the ground at the world spawn,
+                    // wherever the player was left last time.
+                    int sx = mc.world.getProperties().getSpawnX(), sz = mc.world.getProperties().getSpawnZ();
+                    int top = mc.world.getTopY(sx, sz);
+                    mc.player.setPositionAndAngles(sx + 0.5, top + 1.62, sz + 0.5,
                             BetaPTConfig.autotestYaw, BetaPTConfig.autotestPitch);
                     lockX = mc.player.x; lockY = mc.player.y; lockZ = mc.player.z;
                     if (BetaPTConfig.autotestFullscreen && !org.lwjgl.opengl.Display.isFullscreen()) mc.toggleFullscreen();
