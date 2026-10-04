@@ -32,7 +32,7 @@ public final class PathTracer {
     /** Path-traced views: the OpenGL tracer, or the same pipeline fed by the Vulkan hardware tracer. */
     public boolean pathView() { return view == View.PATH || view == View.VULKAN; }
     /** Mobs are traced (and Beta's models hidden) only by the OpenGL tracer so far. */
-    public boolean tracesMobs() { return entityShadows && !legacyFrame && view != View.VULKAN; }
+    public boolean tracesMobs() { return entityShadows && !legacyFrame; }
     public View view = View.PATH;
 
     /**
@@ -740,7 +740,10 @@ public final class PathTracer {
         }
         iv[0] = width; iv[1] = height; // in case the program left them out
         iv[8] = cur;                   // which of Vulkan's two geometry pictures is "this frame"
-        int[] tex = VkBridge.liveTrace(mc, voxels, blocks.cpuInfo, blocks.cpuBoxes, width, height, f, iv, voxels.lightFloats());
+        // mobs: the boxes uploaded for this frame just above (none when traced mobs are off)
+        int mobCount = entityCount > 0 ? EntityCapture.lastUploadedCount() : 0;
+        int[] tex = VkBridge.liveTrace(mc, voxels, blocks.cpuInfo, blocks.cpuBoxes, width, height, f, iv, voxels.lightFloats(),
+                EntityCapture.lastBoxes(), mobCount);
         if (tex == null) return false;
         // No copying: for the rest of this frame the denoiser, FSR and the screen read Vulkan's own pictures
         // (shared GPU memory). The usual textures come back at the end of the frame.

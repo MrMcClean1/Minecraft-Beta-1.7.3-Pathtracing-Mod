@@ -121,7 +121,8 @@ public final class VkBridge {
     // ------------------------------------------------------------------ M8c live tracer
 
     private static Object live;
-    private static Method mTrace, mSetChunk, mDropChunk, mTextures, mClose, mInfo;
+    private static Method mTrace, mSetChunk, mDropChunk, mTextures, mClose, mInfo, mSetMobs, mSetSkins;
+    private static int sentSkins;
     private static int liveW, liveH;
     private static final int[] sentVersion = new int[VoxelWorld.SLOTS * VoxelWorld.SLOTS];
     private static boolean liveFailed;
@@ -133,7 +134,12 @@ public final class VkBridge {
     public static String liveInfo = "";
     /** Chunks sent to Vulkan last frame. */
     public static int chunksSent;
-    private static final int CHUNKS_PER_FRAME = 32;
+    /** Chunks whose triangles Vulkan finished (on its worker thread) and put in the scene last frame. */
+    public static int chunksMeshed;
+    /** Main-thread time last frame: handing over chunks, mobs and skins / the whole Vulkan call, ms. */
+    public static double liveSendMs, liveCpuMs;
+    // chunks are only copied here; the triangles are made on Vulkan's own worker thread
+    private static final int CHUNKS_PER_FRAME = 256;
 
     /**
      * Traces one frame with the hardware tracer. Sends Vulkan any chunks that changed since last
@@ -141,8 +147,12 @@ public final class VkBridge {
      * albedo, extra, geometry A, depth, geometry B) or null if it can't run (reason in liveError).
      */
     public static int[] liveTrace(Minecraft mc, VoxelWorld voxels, int[] blockInfo, float[] blockBoxes, int w, int h,
-                                  float[] params, int[] iparams, float[] lights) {
+                                  float[] params, int[] iparams, float[] lights, float[] mobBoxes, int mobCount) {
         if (liveFailed) return null;
+        long t0 = System.nanoTime();
+        // new mob skins are read from OpenGL here (LWJGL 2), outside the Vulkan side
+        int skins = EntityCapture.skinCount();
+        int[] skinPx = live != null && skins != sentSkins ? EntityCapture.skinPixels() : null;
         try {
             return withLwjgl3(() -> {
                 if (live == null || w != liveW || h != liveH) {
@@ -161,9 +171,14 @@ public final class VkBridge {
                     mTextures = c.getMethod("glTextures");
                     mClose = c.getMethod("close");
                     mInfo = c.getMethod("info");
+                    mSetMobs = c.getMethod("setMobs", float[].class, int.class);
+                    mSetSkins = c.getMethod("setSkins", int[].class, int.class);
                     liveW = w; liveH = h;
                     java.util.Arrays.fill(sentVersion, -1);
+                    sentSkins = 0;
                 }
+                if (skinPx != null) { mSetSkins.invoke(live, skinPx, skins); sentSkins = skins; }
+                mSetMobs.invoke(live, mobBoxes, mobCount);
                 // chunks that are new, changed or gone since we last sent them
                 int sent = 0;
                 for (int s = 0; s < sentVersion.length && sent < CHUNKS_PER_FRAME; s++) {
@@ -176,8 +191,14 @@ public final class VkBridge {
                     sent++;
                 }
                 chunksSent = sent;
+                liveSendMs = (System.nanoTime() - t0) / 1e6;
                 liveGpuMs = (Double) mTrace.invoke(live, params, iparams, lights);
-                liveInfo = String.valueOf(mInfo.invoke(live));
+                @SuppressWarnings("unchecked")
+                Map<String, Object> info = (Map<String, Object>) mInfo.invoke(live);
+                Object m = info.get("meshedThisFrame");
+                chunksMeshed = m instanceof Integer ? (Integer) m : 0;
+                liveInfo = String.valueOf(info);
+                liveCpuMs = (System.nanoTime() - t0) / 1e6;
                 return (int[]) mTextures.invoke(live);
             });
         } catch (Throwable t) {
