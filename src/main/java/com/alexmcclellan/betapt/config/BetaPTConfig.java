@@ -15,6 +15,7 @@ import java.util.Properties;
  */
 public final class BetaPTConfig {
     public static boolean startEnabled = true;
+    public static boolean borderless = false; // fullscreen windowed on the primary monitor
 
     // Automated test run: load a fixed world, look a fixed way, measure, screenshot, quit.
     public static boolean autotest = false;
@@ -25,6 +26,7 @@ public final class BetaPTConfig {
     public static double autotestWarmupSeconds = 3;
     public static double autotestSampleSeconds = 5;
     public static boolean autotestQuit = true;
+    public static boolean autotestFullscreen = false; // switch to fullscreen (native monitor resolution) for the test
 
     private BetaPTConfig() {}
 
@@ -43,6 +45,7 @@ public final class BetaPTConfig {
             return;
         }
         startEnabled = bool(p, "enabled", startEnabled);
+        borderless = bool(p, "borderless", borderless);
         autotest = bool(p, "autotest", autotest);
         autotestWorld = p.getProperty("autotest.world", autotestWorld);
         autotestSeed = Long.parseLong(p.getProperty("autotest.seed", Long.toString(autotestSeed)).trim());
@@ -51,6 +54,7 @@ public final class BetaPTConfig {
         autotestWarmupSeconds = Double.parseDouble(p.getProperty("autotest.warmupSeconds", Double.toString(autotestWarmupSeconds)).trim());
         autotestSampleSeconds = Double.parseDouble(p.getProperty("autotest.sampleSeconds", Double.toString(autotestSampleSeconds)).trim());
         autotestQuit = bool(p, "autotest.quit", autotestQuit);
+        autotestFullscreen = bool(p, "autotest.fullscreen", autotestFullscreen);
         BetaPT.LOGGER.info("Loaded {} (autotest={})", file, autotest);
     }
 

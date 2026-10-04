@@ -9,7 +9,8 @@
     "MinecraftMixin",
     "InGameHudMixin",
     "GameRendererMixin",
-    "ChunkMixin"
+    "ChunkMixin",
+    "AppletCanvasMixin"
   ],
   "injectors": {
     "defaultRequire": 1

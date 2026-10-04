@@ -17,6 +17,13 @@ import org.spongepowered.asm.mixin.injection.callback.CallbackInfo;
  */
 @Mixin(Minecraft.class)
 public class MinecraftMixin {
+    @Inject(method = "init", at = @At("HEAD"))
+    private void betapt$beforeWindowSetup(CallbackInfo ci) {
+        if (com.alexmcclellan.betapt.config.BetaPTConfig.borderless) {
+            com.alexmcclellan.betapt.render.Borderless.apply(((Minecraft) (Object) this).canvas);
+        }
+    }
+
     @Inject(
             method = "init",
             at = @At(value = "INVOKE", target = "Lnet/minecraft/client/Minecraft;getRunDirectory()Ljava/io/File;")
