@@ -82,6 +82,7 @@ public final class AutoTest {
                     mc.player.setPositionAndAngles(mc.player.x, mc.player.y, mc.player.z,
                             BetaPTConfig.autotestYaw, BetaPTConfig.autotestPitch);
                     lockX = mc.player.x; lockY = mc.player.y; lockZ = mc.player.z;
+                    if (BetaPTConfig.autotestFullscreen && !org.lwjgl.opengl.Display.isFullscreen()) mc.toggleFullscreen();
                     testStartNanos = now;
                     PathTracer.INSTANCE.enabled = true;
                     mc.options.debugHud = true; // so the HUD screenshot shows our F3 lines
@@ -102,6 +103,8 @@ public final class AutoTest {
                 samples.add(ms);
                 if (now >= stageEndNanos && !captureHudNext) {
                     boolean pt = stage == Stage.SAMPLE_PT;
+                    MC_W = mc.displayWidth;
+                    MC_H = mc.displayHeight;
                     summarize(pt ? "Path tracer" : "Vanilla", pt);
                     screenshot(mc, pt ? "pathtracer" : "vanilla");
                     captureHudNext = true; // afterHud() grabs the same frame with the HUD drawn, then moves on
@@ -194,14 +197,16 @@ public final class AutoTest {
         BetaPT.LOGGER.info("Autotest: {}", s);
     }
 
+    private static int MC_W, MC_H;
+
     private static void summarize(String label, boolean pt) {
         double[] sorted = samples.stream().mapToDouble(Double::doubleValue).toArray();
         Arrays.sort(sorted);
         double avg = Arrays.stream(sorted).average().orElse(0);
         double p50 = sorted[sorted.length / 2];
         double p99 = sorted[(int) Math.min(sorted.length - 1, Math.floor(sorted.length * 0.99))];
-        String line = String.format("%s: %d frames, avg %.2f ms (%.0f fps), median %.2f ms, 99th pct %.2f ms%s%n",
-                label, sorted.length, avg, 1000.0 / avg, p50, p99,
+        String line = String.format("%s at %dx%d: %d frames, avg %.2f ms (%.0f fps), median %.2f ms, 99th pct %.2f ms%s%n",
+                label, MC_W, MC_H, sorted.length, avg, 1000.0 / avg, p50, p99,
                 pt ? String.format(", GPU time for our pass %.3f ms", PathTracer.INSTANCE.gpuMs()) : "");
         report.append(line);
         BetaPT.LOGGER.info("Autotest: {}", line.trim());
