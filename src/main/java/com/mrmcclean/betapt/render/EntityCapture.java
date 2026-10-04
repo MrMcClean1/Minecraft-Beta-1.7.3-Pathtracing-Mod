@@ -12,13 +12,15 @@ import java.util.HashMap;
 import java.util.Map;
 
 /**
- * M6: mobs in the path-traced world (shadows and bounce light for now).
+ * M6: mobs in the path-traced world.
  *
- * Every Beta mob is a handful of boxes (ModelPart): head, body, legs. While Beta draws
- * entities, ModelPartMixin reports each box as it's drawn, together with OpenGL's current
- * transform, which already has the walk animation, body turn, creeper swell and so on
- * baked in. We turn that into a box floating in the world (centre, axes, size), and the
- * next frame's shadow and bounce rays test against those boxes.
+ * Every Beta mob is a handful of boxes (ModelPart): head, body, legs. Each frame, before the
+ * path tracer runs, Beta's entity pass is run once "dry" (nothing drawn to the screen) and
+ * ModelPartMixin reports each box as it would be drawn, together with OpenGL's current
+ * transform, which already has the walk animation, body turn, creeper swell and so on baked
+ * in. We turn that into a box floating in the world (centre, axes, size) plus where its skin
+ * sits on the mob's texture, and the path tracer draws, lights and shadows those boxes like
+ * the rest of the world. Beta's own drawing of the boxes is then switched off.
  *
  * Boxes are grouped per entity with a bounding box around each group, so a ray only looks
  * at a mob's parts if it passes near that mob at all.
@@ -26,16 +28,18 @@ import java.util.Map;
 public final class EntityCapture {
     private EntityCapture() {}
 
-    public static boolean active;               // true only while Beta's entity pass runs
-    private static final int MAX_ENTITIES = 96, MAX_BOXES = 1024;
-    private static final double MAX_DISTANCE = 64;
+    public static boolean active;               // true only during the dry capture pass
+    public static boolean suppressModels;       // true during Beta's real entity pass: boxes are path traced instead
+    private static final int MAX_ENTITIES = 256, MAX_BOXES = 4096;
+    private static final double MAX_DISTANCE = 160;
 
     // this frame's camera, set by PathTracer when it reads Beta's matrices
     private static final double[] viewRows = new double[9];  // rows of the view rotation R
     private static final double[] viewT = new double[3];
     private static double camX, camY, camZ;                   // camera entity position the matrices are relative to
 
-    // collected boxes: centre (world), inverse axes (9), half size (3), albedo (3)
+    // collected boxes: centre (world), inverse axes (9), half size (3), albedo (3),
+    // skin layer, texture offset u/v, mirror flag, box size in texels (packed)
     private static final double[][] boxes = new double[MAX_BOXES][];
     private static int boxCount;
     private static final int[] entFirst = new int[MAX_ENTITIES], entCount = new int[MAX_ENTITIES];
@@ -98,7 +102,8 @@ public final class EntityCapture {
      * 1/16, pivot and angles are the part's own, exactly as ModelPart.render applies them.
      */
     public static void addPart(float x0, float y0, float z0, float x1, float y1, float z1, float scale,
-                               float px, float py, float pz, float pitch, float yaw, float roll) {
+                               float px, float py, float pz, float pitch, float yaw, float roll,
+                               int texU, int texV, int sx, int sy, int sz, boolean mirror) {
         if (!inEntity || boxCount >= MAX_BOXES) return;
         GL11.glGetFloat(GL11.GL_MODELVIEW_MATRIX, mvBuf);
         double[] m = new double[16];
@@ -128,19 +133,22 @@ public final class EntityCapture {
         double[] inv = invert3(a);
         if (inv == null) return;
         float[] alb = albedoOfBoundTexture();
+        int layer = skinLayerOfBoundTexture();
         boxes[boxCount++] = new double[]{wx, wy, wz, inv[0], inv[1], inv[2], inv[3], inv[4], inv[5], inv[6], inv[7], inv[8],
-                Math.abs(x1 - x0) * 0.5, Math.abs(y1 - y0) * 0.5, Math.abs(z1 - z0) * 0.5, alb[0], alb[1], alb[2]};
+                Math.abs(x1 - x0) * 0.5, Math.abs(y1 - y0) * 0.5, Math.abs(z1 - z0) * 0.5, alb[0], alb[1], alb[2],
+                layer, texU, texV, mirror ? 1 : 0, sx + sy * 256 + sz * 65536};
         entCount[entityCount]++;
     }
 
     /**
      * Upload last frame's boxes, positioned relative to this frame's camera block.
-     * Box buffer: 4 vec4 per box (centre + half x, inverse axes rows + half y/z, albedo).
+     * Box buffer: 6 vec4 per box (centre + half x, inverse axes rows + half y/z, albedo + skin
+     * layer, texture u/v + mirror + packed size).
      * Entity buffer: 2 vec4 per entity (bounding box min + first box, max + box count).
      */
     public static int upload(int camBlockX, int camBlockY, int camBlockZ) {
         if (boxBuffer == 0) { boxBuffer = GL15.glGenBuffers(); entityBuffer = GL15.glGenBuffers(); }
-        FloatBuffer b = BufferUtils.createFloatBuffer(Math.max(1, readyBoxCount) * 20);
+        FloatBuffer b = BufferUtils.createFloatBuffer(Math.max(1, readyBoxCount) * 24);
         FloatBuffer e = BufferUtils.createFloatBuffer(Math.max(1, readyEntityCount) * 8);
         for (int i = 0; i < readyBoxCount; i++) {
             double[] x = readyBoxes[i];
@@ -148,7 +156,8 @@ public final class EntityCapture {
             b.put((float) x[3]).put((float) x[4]).put((float) x[5]).put((float) x[13]);
             b.put((float) x[6]).put((float) x[7]).put((float) x[8]).put((float) x[14]);
             b.put((float) x[9]).put((float) x[10]).put((float) x[11]).put(0f);
-            b.put((float) x[15]).put((float) x[16]).put((float) x[17]).put(0f);
+            b.put((float) x[15]).put((float) x[16]).put((float) x[17]).put((float) x[18]);
+            b.put((float) x[19]).put((float) x[20]).put((float) x[21]).put((float) x[22]);
         }
         for (int i = 0; i < readyEntityCount; i++) {
             double[] lo = {1e9, 1e9, 1e9}, hi = {-1e9, -1e9, -1e9};
@@ -172,6 +181,38 @@ public final class EntityCapture {
     }
 
     public static int boxBuffer() { return boxBuffer; }
+    public static int skinArray() { return skinArray; }
+
+    // ---- skins: every 64 x 32 mob texture copied into one texture array the tracer can read ----
+    private static final int SKIN_W = 64, SKIN_H = 32, MAX_SKINS = 128;
+    private static int skinArray, skinCount;
+    private static final Map<Integer, Integer> skinLayers = new HashMap<>();
+
+    /** Layer of the texture Beta has bound right now (copied in the first time), or -1 if it isn't a 64 x 32 skin. */
+    private static int skinLayerOfBoundTexture() {
+        int tex = GL11.glGetInteger(GL11.GL_TEXTURE_BINDING_2D);
+        Integer known = skinLayers.get(tex);
+        if (known != null) return known;
+        int layer = -1;
+        int w = GL11.glGetTexLevelParameteri(GL11.GL_TEXTURE_2D, 0, GL11.GL_TEXTURE_WIDTH);
+        int h = GL11.glGetTexLevelParameteri(GL11.GL_TEXTURE_2D, 0, GL11.GL_TEXTURE_HEIGHT);
+        if (w == SKIN_W && h == SKIN_H && skinCount < MAX_SKINS) {
+            if (skinArray == 0) {
+                skinArray = GL11.glGenTextures();
+                int bound = GL11.glGetInteger(org.lwjgl.opengl.GL30.GL_TEXTURE_BINDING_2D_ARRAY);
+                GL11.glBindTexture(org.lwjgl.opengl.GL30.GL_TEXTURE_2D_ARRAY, skinArray);
+                org.lwjgl.opengl.GL42.glTexStorage3D(org.lwjgl.opengl.GL30.GL_TEXTURE_2D_ARRAY, 1, GL11.GL_RGBA8, SKIN_W, SKIN_H, MAX_SKINS);
+                GL11.glTexParameteri(org.lwjgl.opengl.GL30.GL_TEXTURE_2D_ARRAY, GL11.GL_TEXTURE_MIN_FILTER, GL11.GL_NEAREST);
+                GL11.glTexParameteri(org.lwjgl.opengl.GL30.GL_TEXTURE_2D_ARRAY, GL11.GL_TEXTURE_MAG_FILTER, GL11.GL_NEAREST);
+                GL11.glBindTexture(org.lwjgl.opengl.GL30.GL_TEXTURE_2D_ARRAY, bound);
+            }
+            layer = skinCount++;
+            org.lwjgl.opengl.GL43.glCopyImageSubData(tex, GL11.GL_TEXTURE_2D, 0, 0, 0, 0,
+                    skinArray, org.lwjgl.opengl.GL30.GL_TEXTURE_2D_ARRAY, 0, 0, 0, layer, SKIN_W, SKIN_H, 1);
+        }
+        skinLayers.put(tex, layer);
+        return layer;
+    }
     public static int entityBuffer() { return entityBuffer; }
     public static int lastBoxCount() { return readyBoxCount; }
 

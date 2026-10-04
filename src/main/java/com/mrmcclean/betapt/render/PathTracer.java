@@ -354,6 +354,7 @@ public final class PathTracer {
             GL20.glUniform1i(loc(pathProgram, "uEntityCount"), entityCount);
             GL30.glBindBufferBase(GL43.GL_SHADER_STORAGE_BUFFER, 7, EntityCapture.boxBuffer());
             GL30.glBindBufferBase(GL43.GL_SHADER_STORAGE_BUFFER, 8, EntityCapture.entityBuffer());
+            bindTexture(6, GL30.GL_TEXTURE_2D_ARRAY, EntityCapture.skinArray());
             // Beta end calibrated to vanilla's measured midnight (sand ~27/255); realistic end: no light floor at all
             GL20.glUniform1f(loc(pathProgram, "uAmbient"), look(0.005f, 0.008f, 0.0005f)); // light floor in caves / at night
             GL20.glUniform1f(loc(pathProgram, "uMoon"), look(0.013f, 0.02f, 0.006f));      // moonlight
@@ -417,6 +418,8 @@ public final class PathTracer {
             GL11.glBindTexture(GL11.GL_TEXTURE_2D, 0);
             GL11.glBindTexture(GL12.GL_TEXTURE_3D, 0);
         }
+        GL13.glActiveTexture(GL13.GL_TEXTURE0 + 6);
+        GL11.glBindTexture(GL30.GL_TEXTURE_2D_ARRAY, 0);
         GL13.glActiveTexture(GL13.GL_TEXTURE0); // Beta assumes texture unit 0 is active
         GL20.glUseProgram(0);
 
