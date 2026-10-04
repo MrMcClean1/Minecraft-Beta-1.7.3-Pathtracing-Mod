@@ -340,7 +340,11 @@ vec3 sunAndMoon(vec3 p, vec3 n, float maxT) {
     if (cosN > 0.0 && max(light.r, light.b) > 0.0) {
         vec3 l = coneSample(dir, 0.99985); // about 1 degree across: soft but defined shadows
         Hit s = trace(p + n * 1e-3, l, maxT, false);
-        if (!s.hit) result = light * s.transmit * cosN;
+        // "In between" sunset look: with the sun low, a real sun barely lights flat ground
+        // (cos 78 deg = 0.2), while Beta keeps it at full daylight. Flattening the angle
+        // falloff while the sun is low lifts that 0.2 to ~0.46; at midday it's untouched.
+        float k = day ? mix(0.45, 1.0, smoothstep(0.1, 0.5, uSunDir.y)) : 1.0;
+        if (!s.hit) result = light * s.transmit * pow(cosN, k);
     }
     return result;
 }
