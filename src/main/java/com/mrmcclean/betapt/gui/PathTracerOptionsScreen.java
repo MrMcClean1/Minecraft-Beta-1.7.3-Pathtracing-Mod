@@ -29,7 +29,12 @@ public class PathTracerOptionsScreen extends Screen {
                 v -> "Look: " + lookName(v), v -> pt.realism = v));
         this.buttons.add(new PtSlider(4, right, top + 24, (pt.brightness - 0.5f) / 1.5f, 30,
                 v -> "Brightness: " + Math.round((0.5f + v * 1.5f) * 100) + "%", v -> pt.brightness = 0.5f + v * 1.5f));
-        this.buttons.add(new ButtonWidget(5, left, top + 48, 150, 20, "Reset to defaults"));
+        // render scale 50..100% in 5% steps: the path tracer draws at this fraction of the window, then upscales
+        this.buttons.add(new PtSlider(6, left, top + 48, (pt.renderScale - 0.5f) / 0.5f, 10,
+                v -> "Render scale: " + Math.round((0.5f + v * 0.5f) * 100) + "%", v -> pt.renderScale = 0.5f + v * 0.5f));
+        this.buttons.add(new PtSlider(7, right, top + 48, pt.sharpen, 20,
+                v -> "Sharpening: " + (v < 0.001f ? "OFF" : Math.round(v * 100) + "%"), v -> pt.sharpen = v));
+        this.buttons.add(new ButtonWidget(5, left, top + 72, 150, 20, "Reset to defaults"));
         this.buttons.add(new ButtonWidget(200, this.width / 2 - 100, top + 168, 200, 20, "Done"));
     }
 
@@ -53,6 +58,8 @@ public class PathTracerOptionsScreen extends Screen {
                 pt.realism = PathTracer.DEFAULT_REALISM;
                 pt.brightness = 1f;
                 pt.denoise = true;
+                pt.renderScale = 1f;
+                pt.sharpen = 0.5f;
                 this.init(); // rebuild the widgets so they show the new values
             }
             case 200 -> {
@@ -67,10 +74,11 @@ public class PathTracerOptionsScreen extends Screen {
     public void render(int mouseX, int mouseY, float delta) {
         this.renderBackground();
         this.drawCenteredTextWithShadow(this.textRenderer, "Path Tracer Settings", this.width / 2, 20, 0xFFFFFF);
-        int y = this.height / 6 + 80;
+        int y = this.height / 6 + 100;
         this.drawCenteredTextWithShadow(this.textRenderer, "Look: Beta keeps Beta's brightness, nights and soft shadows.", this.width / 2, y, 0xA0A0A0);
         this.drawCenteredTextWithShadow(this.textRenderer, "Realistic: real moonlight, pitch-black caves, strong eye adjustment.", this.width / 2, y + 11, 0xA0A0A0);
-        this.drawCenteredTextWithShadow(this.textRenderer, "Hotkeys: F7 path tracer, F9 denoiser, F10 look.", this.width / 2, y + 28, 0xA0A0A0);
+        this.drawCenteredTextWithShadow(this.textRenderer, "Render scale: below 100% traces fewer pixels (faster) and upscales.", this.width / 2, y + 22, 0xA0A0A0);
+        this.drawCenteredTextWithShadow(this.textRenderer, "Hotkeys: F7 path tracer, F9 denoiser, F10 look.", this.width / 2, y + 39, 0xA0A0A0);
         super.render(mouseX, mouseY, delta);
     }
 }
