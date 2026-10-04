@@ -96,6 +96,30 @@ public final class PathTracer {
     private long fsrLastNanos;
     /** True when the last frame was upscaled by FSR 3.1 (for F3 and the test report). */
     public boolean fsrActive;
+    /** M8: shadows of Beta's clouds on the ground (menu: Cloud shadows). */
+    public boolean cloudShadows = true;
+    /** Cloud shadow strength used last frame (0 = off), and the cloud sheet (height, drift, texels per block, v offset). */
+    public float cloudStrength;
+    public final float[] cloud = new float[4];
+
+    /**
+     * Where Beta's cloud layer is and how it maps clouds.png onto the world, worked out the way
+     * WorldRenderer.renderClouds / renderFancyClouds draw it, so the shadows sit under the
+     * clouds you see and drift with them.
+     */
+    private void cloudUniforms(Minecraft mc, float tickDelta, int p) {
+        boolean fancy = mc.options.fancyGraphics;
+        int ticks = ((com.mrmcclean.betapt.mixin.WorldRendererAccessor) mc.worldRenderer).betapt$getTicks();
+        cloud[0] = mc.world.dimension.getCloudHeight() + 0.33f + (fancy ? 2f : 0f); // fancy clouds are 4 thick: use the middle
+        cloud[1] = (ticks + tickDelta) * 0.03f;                                    // the drift along +x
+        cloud[2] = fancy ? 1f / 12f : 256f / 2048f;                                // texels per block
+        cloud[3] = fancy ? 0.33f : 0f;
+        cloudStrength = cloudShadows && !mc.world.dimension.isNether ? look(0.35f, 0.55f, 0.85f) : 0f;
+        GL20.glUniform4f(loc(p, "uCloud"), cloud[0], cloud[1], cloud[2], cloud[3]);
+        GL20.glUniform1f(loc(p, "uCloudShadow"), cloudStrength);
+        bindTexture(7, GL11.GL_TEXTURE_2D, mc.textureManager.getTextureId("/environment/clouds.png"));
+    }
+
     /** M8b: last frame's camera, sun and ray range, for the Vulkan probe to trace the same view. */
     public Camera lastCam;
     public final float[] sunDir = new float[3];
@@ -431,6 +455,7 @@ public final class PathTracer {
             GL20.glUniform1f(loc(pathProgram, "uAmbient"), look(0.005f, 0.008f, 0.0005f)); // light floor in caves / at night
             GL20.glUniform1f(loc(pathProgram, "uMoon"), look(0.013f, 0.02f, 0.006f));      // moonlight
             GL20.glUniform1f(loc(pathProgram, "uSkyFill"), look(1.8f, 1.0f, 1.0f));        // daylight in shadows: Beta barely has shadows
+            cloudUniforms(mc, tickDelta, pathProgram);
             GL20.glUniform1f(loc(pathProgram, "uLowSunK"), look(0.2f, 0.45f, 1.0f));       // sunset ground: stays lit .. real angle
             GL20.glUniform1f(loc(pathProgram, "uSkySat"), look(0.4f, 0.6f, 1.0f));         // sky light: soft .. Beta's full blue
             GL20.glUniform1f(loc(pathProgram, "uRain"), mc.world.getRainGradient(tickDelta));
@@ -499,6 +524,8 @@ public final class PathTracer {
 
         for (int u = 0; u < 8; u++) GL42.glBindImageTexture(u, 0, 0, false, 0, GL15.GL_READ_ONLY, GL11.GL_RGBA8);
         for (int b = 1; b <= 8; b++) GL30.glBindBufferBase(GL43.GL_SHADER_STORAGE_BUFFER, b, 0);
+        GL13.glActiveTexture(GL13.GL_TEXTURE0 + 7);
+        GL11.glBindTexture(GL11.GL_TEXTURE_2D, 0);
         for (int unit = 5; unit >= 1; unit--) {
             GL13.glActiveTexture(GL13.GL_TEXTURE0 + unit);
             GL11.glBindTexture(GL11.GL_TEXTURE_2D, 0);
