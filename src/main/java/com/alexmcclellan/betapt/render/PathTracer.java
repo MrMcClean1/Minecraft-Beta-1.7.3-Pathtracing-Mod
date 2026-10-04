@@ -185,6 +185,31 @@ public final class PathTracer {
         return GL20.glGetUniformLocation(program, name);
     }
 
+    // ---- Frame pacing ------------------------------------------------------------
+    // With nothing holding it back, the CPU can queue several frames for the GPU before
+    // the first one is shown. The mouse movement for a frame is read when the CPU starts
+    // it, so every queued frame adds delay between moving the mouse and seeing it.
+    // Fix: drop a fence after each frame, and before reading input for the next one,
+    // wait until the GPU has finished the previous frame. At most one frame in flight.
+    private org.lwjgl.opengl.GLSync lastFrameFence;
+    public double fenceWaitMs;
+
+    /** Start of a frame, before Beta reads the mouse. */
+    public void beginFrame() {
+        if (lastFrameFence == null) return;
+        long t0 = System.nanoTime();
+        org.lwjgl.opengl.GL32.glClientWaitSync(lastFrameFence, org.lwjgl.opengl.GL32.GL_SYNC_FLUSH_COMMANDS_BIT, 100_000_000L);
+        org.lwjgl.opengl.GL32.glDeleteSync(lastFrameFence);
+        lastFrameFence = null;
+        fenceWaitMs = fenceWaitMs * 0.95 + (System.nanoTime() - t0) / 1.0e6 * 0.05;
+    }
+
+    /** End of a frame, after the HUD is drawn. */
+    public void endFrame() {
+        if (!active() || program == 0) return;
+        lastFrameFence = org.lwjgl.opengl.GL32.glFenceSync(org.lwjgl.opengl.GL32.GL_SYNC_GPU_COMMANDS_COMPLETE, 0);
+    }
+
     public double gpuMs() {
         return timer == null ? 0 : timer.smoothedMs;
     }
