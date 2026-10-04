@@ -43,10 +43,11 @@ import static org.lwjgl.vulkan.VK12.*;
  */
 public final class VkLive extends VkBase {
     public static final int SLOTS = 1024;
-    private static final int OUTPUTS = 6; // light, sky/fog, albedo, extra, geometry, depth
+    private static final int OUTPUTS = 7; // light, sky/fog, albedo, extra, geometry A, depth, geometry B
     private static final int[] FORMATS = {VK_FORMAT_R16G16B16A16_SFLOAT, VK_FORMAT_R16G16B16A16_SFLOAT, VK_FORMAT_R16G16B16A16_SFLOAT,
-            VK_FORMAT_R16G16B16A16_SFLOAT, VK_FORMAT_R16G16B16A16_SFLOAT, VK_FORMAT_R32_SFLOAT};
-    private static final int[] GL_FORMATS = {GL30C.GL_RGBA16F, GL30C.GL_RGBA16F, GL30C.GL_RGBA16F, GL30C.GL_RGBA16F, GL30C.GL_RGBA16F, GL30C.GL_R32F};
+            VK_FORMAT_R16G16B16A16_SFLOAT, VK_FORMAT_R16G16B16A16_SFLOAT, VK_FORMAT_R32_SFLOAT, VK_FORMAT_R16G16B16A16_SFLOAT};
+    private static final int[] GL_FORMATS = {GL30C.GL_RGBA16F, GL30C.GL_RGBA16F, GL30C.GL_RGBA16F, GL30C.GL_RGBA16F, GL30C.GL_RGBA16F, GL30C.GL_R32F, GL30C.GL_RGBA16F};
+    private static final int INSTANCES = SLOTS * 2; // per chunk: solid blocks, and water/ice
 
     private final boolean windows = Platform.get() == Platform.WINDOWS;
     private int width, height;
@@ -58,9 +59,13 @@ public final class VkLive extends VkBase {
     private long tlasScratchAddr, chunkScratchAddr, chunkScratchSize;
     private double nsPerTick;
     private int[] blockInfo;
+    private float[] blockBoxes;
 
-    /** Per chunk slot: {geometry buffer, memory, BLAS buffer, BLAS memory, BLAS handle, BLAS address}, or null. */
-    private final long[][] slot = new long[SLOTS][];
+    /**
+     * Per chunk slot and part (index slot * 2 + 0 solid, + 1 water/ice): {geometry buffer, memory, BLAS buffer,
+     * BLAS memory, BLAS handle, BLAS address, triangle table address, first cutout triangle}, or null.
+     */
+    private final long[][] slot = new long[INSTANCES][];
     private final int[] slotX = new int[SLOTS], slotZ = new int[SLOTS];
     private VkCommandBuffer pending;               // chunk builds recorded but not yet submitted
     private final List<long[]> retired = new ArrayList<>(); // chunk resources to free once the GPU is done with them
@@ -84,7 +89,7 @@ public final class VkLive extends VkBase {
         }
     }
 
-    /** OpenGL textures holding the six outputs (light, sky/fog, albedo, extra, geometry, depth). */
+    /** OpenGL textures holding the outputs (light, sky/fog, albedo, extra, geometry A, depth, geometry B). */
     public int[] glTextures() { return glTex.clone(); }
     public Map<String, Object> info() { return out; }
 
@@ -92,6 +97,7 @@ public final class VkLive extends VkBase {
         width = (Integer) in.get("width");
         height = (Integer) in.get("height");
         blockInfo = (int[]) in.get("blockInfo");
+        blockBoxes = (float[]) in.get("blockBox");
 
         GLCapabilities caps;
         try { caps = GL.getCapabilities(); } catch (IllegalStateException e) { caps = GL.createCapabilities(); }
@@ -159,10 +165,10 @@ public final class VkLive extends VkBase {
         // ---- buffers ----
         params = hostBuffer(256, VK_BUFFER_USAGE_UNIFORM_BUFFER_BIT);
         lightBuf = hostBuffer(256 * 16, VK_BUFFER_USAGE_STORAGE_BUFFER_BIT);
-        chunkTable = fastHostBuffer(SLOTS * 16L, VK_BUFFER_USAGE_STORAGE_BUFFER_BIT);
-        MemoryUtil.memSet(map(chunkTable), 0, SLOTS * 16L); unmap(chunkTable);
+        chunkTable = fastHostBuffer(INSTANCES * 16L, VK_BUFFER_USAGE_STORAGE_BUFFER_BIT);
+        MemoryUtil.memSet(map(chunkTable), 0, INSTANCES * 16L); unmap(chunkTable);
         int asInput = VK_BUFFER_USAGE_ACCELERATION_STRUCTURE_BUILD_INPUT_READ_ONLY_BIT_KHR | VK_BUFFER_USAGE_SHADER_DEVICE_ADDRESS_BIT;
-        instBuf = hostBuffer((long) SLOTS * VkAccelerationStructureInstanceKHR.SIZEOF, asInput);
+        instBuf = hostBuffer((long) INSTANCES * VkAccelerationStructureInstanceKHR.SIZEOF, asInput);
         createTlas();
         chunkScratchSize = 32L << 20;
         chunkScratch = buffer(chunkScratchSize + 256, VK_BUFFER_USAGE_STORAGE_BUFFER_BIT | VK_BUFFER_USAGE_SHADER_DEVICE_ADDRESS_BIT, VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT);
@@ -197,7 +203,7 @@ public final class VkLive extends VkBase {
         try (MemoryStack stack = MemoryStack.stackPush()) {
             VkAccelerationStructureBuildGeometryInfoKHR info = tlasInfo(stack);
             VkAccelerationStructureBuildSizesInfoKHR sizes = VkAccelerationStructureBuildSizesInfoKHR.calloc(stack).sType$Default();
-            vkGetAccelerationStructureBuildSizesKHR(device, VK_ACCELERATION_STRUCTURE_BUILD_TYPE_DEVICE_KHR, info, stack.ints(SLOTS), sizes);
+            vkGetAccelerationStructureBuildSizesKHR(device, VK_ACCELERATION_STRUCTURE_BUILD_TYPE_DEVICE_KHR, info, stack.ints(INSTANCES), sizes);
             long[] storage = buffer(sizes.accelerationStructureSize(),
                     VK_BUFFER_USAGE_ACCELERATION_STRUCTURE_STORAGE_BIT_KHR | VK_BUFFER_USAGE_SHADER_DEVICE_ADDRESS_BIT, VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT);
             LongBuffer lp = stack.mallocLong(1);
@@ -225,7 +231,7 @@ public final class VkLive extends VkBase {
             int[] types = {VK_DESCRIPTOR_TYPE_ACCELERATION_STRUCTURE_KHR, VK_DESCRIPTOR_TYPE_STORAGE_IMAGE, VK_DESCRIPTOR_TYPE_STORAGE_IMAGE,
                     VK_DESCRIPTOR_TYPE_STORAGE_IMAGE, VK_DESCRIPTOR_TYPE_STORAGE_IMAGE, VK_DESCRIPTOR_TYPE_STORAGE_IMAGE, VK_DESCRIPTOR_TYPE_STORAGE_IMAGE,
                     VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER,
-                    VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER};
+                    VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, VK_DESCRIPTOR_TYPE_STORAGE_IMAGE};
             VkDescriptorSetLayoutBinding.Buffer b = VkDescriptorSetLayoutBinding.calloc(types.length, stack);
             VkDescriptorPoolSize.Buffer sizes = VkDescriptorPoolSize.calloc(types.length, stack);
             for (int i = 0; i < types.length; i++) {
@@ -261,9 +267,11 @@ public final class VkLive extends VkBase {
             VkWriteDescriptorSetAccelerationStructureKHR asWrite = VkWriteDescriptorSetAccelerationStructureKHR.calloc(stack)
                     .sType$Default().pAccelerationStructures(stack.longs(tlas[2]));
             w.get(0).sType$Default().pNext(asWrite.address()).dstSet(set).dstBinding(0).descriptorCount(1).descriptorType(types[0]);
-            for (int i = 0; i < OUTPUTS; i++)
-                w.get(1 + i).sType$Default().dstSet(set).dstBinding(1 + i).descriptorCount(1).descriptorType(VK_DESCRIPTOR_TYPE_STORAGE_IMAGE)
+            for (int i = 0; i < OUTPUTS; i++) {
+                int binding = i < 6 ? 1 + i : 12; // geometry B is binding 12
+                w.get(binding).sType$Default().dstSet(set).dstBinding(binding).descriptorCount(1).descriptorType(VK_DESCRIPTOR_TYPE_STORAGE_IMAGE)
                         .pImageInfo(VkDescriptorImageInfo.calloc(1, stack).imageView(outView[i]).imageLayout(VK_IMAGE_LAYOUT_GENERAL));
+            }
             w.get(7).sType$Default().dstSet(set).dstBinding(7).descriptorCount(1).descriptorType(types[7])
                     .pBufferInfo(VkDescriptorBufferInfo.calloc(1, stack).buffer(params[0]).range(VK_WHOLE_SIZE));
             w.get(8).sType$Default().dstSet(set).dstBinding(8).descriptorCount(1).descriptorType(types[8])
@@ -295,52 +303,66 @@ public final class VkLive extends VkBase {
 
     /**
      * Hands over one chunk: ids and meta as Beta stores them, biome tints per column (x * 16 + z).
-     * The search tree is recorded now and built at the next flushChunks().
+     * Its two search trees (solid blocks; water and ice) are recorded now and built at the next flushChunks().
      */
     public void setChunk(int s, int cx, int cz, byte[] ids, byte[] meta, int[] grass, int[] foliage) {
         dropChunk(s);
-        ChunkMesher m = new ChunkMesher(ids, meta, grass, foliage, blockInfo);
-        int faces = m.opaqueFaces + m.cutoutFaces;
         slotX[s] = cx;
         slotZ[s] = cz;
-        if (faces == 0) return;
+        ChunkMesher m = new ChunkMesher(ids, meta, grass, foliage, blockInfo, blockBoxes);
+        slot[s * 2] = buildPart(new ChunkMesher.Group[]{m.opaque, m.cutout}, new boolean[]{true, false});
+        slot[s * 2 + 1] = buildPart(new ChunkMesher.Group[]{m.clear}, new boolean[]{false});
+    }
+
+    /** One search tree from up to two groups of squares (geometry 0 and 1); null if they're all empty. */
+    private long[] buildPart(ChunkMesher.Group[] groups, boolean[] opaque) {
+        int quads = 0;
+        for (ChunkMesher.Group g : groups) quads += g.quads;
+        if (quads == 0) return null;
         try (MemoryStack stack = MemoryStack.stackPush()) {
-            long vBytes = (long) m.verts.length * 4, iBytes = (long) m.indices.length * 4, nBytes = (long) m.info.length * 4;
+            long vBytes = quads * 48L, iBytes = quads * 24L, nBytes = (long) quads * 2 * ChunkMesher.INTS_PER_TRI * 4;
             long iOff = vBytes, nOff = (vBytes + iBytes + 15) / 16 * 16;
             long[] geo = fastHostBuffer(nOff + nBytes, VK_BUFFER_USAGE_ACCELERATION_STRUCTURE_BUILD_INPUT_READ_ONLY_BIT_KHR
                     | VK_BUFFER_USAGE_SHADER_DEVICE_ADDRESS_BIT | VK_BUFFER_USAGE_STORAGE_BUFFER_BIT);
             long ptr = map(geo);
-            MemoryUtil.memFloatBuffer(ptr, m.verts.length).put(m.verts);
-            MemoryUtil.memIntBuffer(ptr + iOff, m.indices.length).put(m.indices);
-            MemoryUtil.memIntBuffer(ptr + nOff, m.info.length).put(m.info);
+            int q0 = 0;
+            for (ChunkMesher.Group g : groups) { // groups one after the other; indices shifted to the shared vertex list
+                MemoryUtil.memFloatBuffer(ptr + q0 * 48L, g.quads * 12).put(g.v, 0, g.quads * 12);
+                IntBuffer ib = MemoryUtil.memIntBuffer(ptr + iOff + q0 * 24L, g.quads * 6);
+                for (int i = 0; i < g.quads * 6; i++) ib.put(g.idx[i] + q0 * 4);
+                MemoryUtil.memIntBuffer(ptr + nOff + q0 * 2L * ChunkMesher.INTS_PER_TRI * 4, g.quads * 2 * ChunkMesher.INTS_PER_TRI)
+                        .put(g.tri, 0, g.quads * 2 * ChunkMesher.INTS_PER_TRI);
+                q0 += g.quads;
+            }
             unmap(geo);
             long base = address(geo[0]);
 
-            int nGeo = (m.opaqueFaces > 0 ? 1 : 0) + (m.cutoutFaces > 0 ? 1 : 0);
-            VkAccelerationStructureGeometryKHR.Buffer g = VkAccelerationStructureGeometryKHR.calloc(nGeo, stack);
+            int nGeo = 0;
+            for (ChunkMesher.Group g : groups) if (g.quads > 0) nGeo++;
+            VkAccelerationStructureGeometryKHR.Buffer gb = VkAccelerationStructureGeometryKHR.calloc(nGeo, stack);
             VkAccelerationStructureBuildRangeInfoKHR.Buffer range = VkAccelerationStructureBuildRangeInfoKHR.calloc(nGeo, stack);
             IntBuffer counts = stack.mallocInt(nGeo);
-            int gi = 0;
-            for (int kind = 0; kind < 2; kind++) {
-                int fc = kind == 0 ? m.opaqueFaces : m.cutoutFaces;
-                if (fc == 0) continue;
-                long firstIndex = kind == 0 ? 0 : (long) m.opaqueFaces * 6;
-                g.get(gi).sType$Default().geometryType(VK_GEOMETRY_TYPE_TRIANGLES_KHR).flags(kind == 0 ? VK_GEOMETRY_OPAQUE_BIT_KHR : 0);
-                g.get(gi).geometry().triangles().sType$Default().vertexFormat(VK_FORMAT_R32G32B32_SFLOAT)
-                        .vertexData(VkDeviceOrHostAddressConstKHR.calloc(stack).deviceAddress(base)).vertexStride(12)
-                        .maxVertex(faces * 4 - 1).indexType(VK_INDEX_TYPE_UINT32)
-                        .indexData(VkDeviceOrHostAddressConstKHR.calloc(stack).deviceAddress(base + iOff + firstIndex * 4));
-                range.get(gi).primitiveCount(fc * 2);
-                counts.put(gi, fc * 2);
-                gi++;
+            int gi = 0, first = 0, cutoutBase = 0;
+            for (int k = 0; k < groups.length; k++) {
+                ChunkMesher.Group g = groups[k];
+                if (g.quads > 0) {
+                    if (gi == 1) cutoutBase = first * 2; // the shader adds this for geometry 1
+                    gb.get(gi).sType$Default().geometryType(VK_GEOMETRY_TYPE_TRIANGLES_KHR).flags(opaque[k] ? VK_GEOMETRY_OPAQUE_BIT_KHR : 0);
+                    gb.get(gi).geometry().triangles().sType$Default().vertexFormat(VK_FORMAT_R32G32B32_SFLOAT)
+                            .vertexData(VkDeviceOrHostAddressConstKHR.calloc(stack).deviceAddress(base)).vertexStride(12)
+                            .maxVertex(quads * 4 - 1).indexType(VK_INDEX_TYPE_UINT32)
+                            .indexData(VkDeviceOrHostAddressConstKHR.calloc(stack).deviceAddress(base + iOff + first * 24L));
+                    range.get(gi).primitiveCount(g.quads * 2);
+                    counts.put(gi, g.quads * 2);
+                    gi++;
+                }
+                first += g.quads;
             }
-            // the cutout geometry is always the second one when there are both; with only cutout faces it is
-            // geometry 0, so its triangles start at 0 in the info table either way
-            int cutoutBase = m.opaqueFaces > 0 ? m.opaqueFaces * 2 : 0;
+            // only the cutout group present: it's geometry 0, but its triangles still sit after the (empty) opaque ones, at 0
             VkAccelerationStructureBuildGeometryInfoKHR.Buffer info = VkAccelerationStructureBuildGeometryInfoKHR.calloc(1, stack);
             info.get(0).sType$Default().type(VK_ACCELERATION_STRUCTURE_TYPE_BOTTOM_LEVEL_KHR)
                     .flags(VK_BUILD_ACCELERATION_STRUCTURE_PREFER_FAST_TRACE_BIT_KHR).mode(VK_BUILD_ACCELERATION_STRUCTURE_MODE_BUILD_KHR)
-                    .geometryCount(nGeo).pGeometries(g);
+                    .geometryCount(nGeo).pGeometries(gb);
             VkAccelerationStructureBuildSizesInfoKHR sizes = VkAccelerationStructureBuildSizesInfoKHR.calloc(stack).sType$Default();
             vkGetAccelerationStructureBuildSizesKHR(device, VK_ACCELERATION_STRUCTURE_BUILD_TYPE_DEVICE_KHR, info.get(0), counts, sizes);
             long[] storage = buffer(sizes.accelerationStructureSize(),
@@ -349,9 +371,8 @@ public final class VkLive extends VkBase {
             check(vkCreateAccelerationStructureKHR(device, VkAccelerationStructureCreateInfoKHR.calloc(stack).sType$Default()
                     .buffer(storage[0]).size(sizes.accelerationStructureSize()).type(VK_ACCELERATION_STRUCTURE_TYPE_BOTTOM_LEVEL_KHR), null, lp), "BLAS");
             long handle = lp.get(0);
-
             long scratchAddr = chunkScratchAddr;
-            if (sizes.buildScratchSize() > chunkScratchSize) { // unusually big chunk: its own scratch space
+            if (sizes.buildScratchSize() > chunkScratchSize) {
                 long[] big = buffer(sizes.buildScratchSize() + 256, VK_BUFFER_USAGE_STORAGE_BUFFER_BIT | VK_BUFFER_USAGE_SHADER_DEVICE_ADDRESS_BIT,
                         VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT);
                 retired.add(new long[]{big[0], big[1], 0});
@@ -366,20 +387,21 @@ public final class VkLive extends VkBase {
                 vkCmdPipelineBarrier(pending, VK_PIPELINE_STAGE_ACCELERATION_STRUCTURE_BUILD_BIT_KHR,
                         VK_PIPELINE_STAGE_ACCELERATION_STRUCTURE_BUILD_BIT_KHR, 0, mb, null, null);
             }
-            PointerBuffer ranges = stack.mallocPointer(1).put(0, range.address());
-            vkCmdBuildAccelerationStructuresKHR(pending, info, ranges);
+            vkCmdBuildAccelerationStructuresKHR(pending, info, stack.mallocPointer(1).put(0, range.address()));
             long addr = vkGetAccelerationStructureDeviceAddressKHR(device, VkAccelerationStructureDeviceAddressInfoKHR.calloc(stack)
                     .sType$Default().accelerationStructure(handle));
-            slot[s] = new long[]{geo[0], geo[1], storage[0], storage[1], handle, addr, base + nOff, cutoutBase};
+            return new long[]{geo[0], geo[1], storage[0], storage[1], handle, addr, base + nOff, cutoutBase};
         }
     }
 
     /** Removes a chunk (unloaded, or about to be replaced). */
     public void dropChunk(int s) {
-        long[] r = slot[s];
-        if (r == null) return;
-        retired.add(r);
-        slot[s] = null;
+        for (int part = 0; part < 2; part++) {
+            long[] r = slot[s * 2 + part];
+            if (r == null) continue;
+            retired.add(r);
+            slot[s * 2 + part] = null;
+        }
     }
 
     /** Builds everything setChunk recorded, waits, and frees replaced chunks. */
@@ -396,13 +418,13 @@ public final class VkLive extends VkBase {
             }
             retired.clear();
         }
-        // table the shader reads: where each chunk's triangle info is
-        ByteBuffer t = MemoryUtil.memByteBuffer(map(chunkTable), SLOTS * 16);
-        for (int s = 0; s < SLOTS; s++) {
-            long[] r = slot[s];
-            t.putLong(s * 16, r == null ? 0 : r[6]);
-            t.putInt(s * 16 + 8, r == null ? 0 : (int) r[7]);
-            t.putInt(s * 16 + 12, 0);
+        // table the shader reads: where each chunk part's triangle info is
+        ByteBuffer t = MemoryUtil.memByteBuffer(map(chunkTable), INSTANCES * 16);
+        for (int i = 0; i < INSTANCES; i++) {
+            long[] r = slot[i];
+            t.putLong(i * 16, r == null ? 0 : r[6]);
+            t.putInt(i * 16 + 8, r == null ? 0 : (int) r[7]);
+            t.putInt(i * 16 + 12, 0);
         }
         unmap(chunkTable);
         out.put("chunks", count());
@@ -426,7 +448,7 @@ public final class VkLive extends VkBase {
         try (MemoryStack stack = MemoryStack.stackPush()) {
             ByteBuffer p = MemoryUtil.memByteBuffer(map(params), 256);
             for (int i = 0; i < 44; i++) p.putFloat(i * 4, f[i]);
-            for (int i = 0; i < 8; i++) p.putInt(176 + i * 4, iv[i]);
+            for (int i = 0; i < Math.min(iv.length, 12); i++) p.putInt(176 + i * 4, iv[i]);
             unmap(params);
             int nl = Math.min(lights.length / 4, 256);
             if (nl > 0) { MemoryUtil.memFloatBuffer(map(lightBuf), nl * 4).put(lights, 0, nl * 4); unmap(lightBuf); }
@@ -435,15 +457,16 @@ public final class VkLive extends VkBase {
             int camX = iv[4], camY = iv[5], camZ = iv[6];
             long ip = map(instBuf);
             int n = 0;
-            for (int s = 0; s < SLOTS; s++) {
-                long[] r = slot[s];
+            for (int i = 0; i < INSTANCES; i++) {
+                long[] r = slot[i];
                 if (r == null) continue;
+                int s = i / 2;
                 VkAccelerationStructureInstanceKHR inst = VkAccelerationStructureInstanceKHR.create(ip + (long) n * VkAccelerationStructureInstanceKHR.SIZEOF);
                 VkTransformMatrixKHR m = inst.transform();
                 for (int k = 0; k < 12; k++) m.matrix(k, 0f);
                 m.matrix(0, 1f); m.matrix(5, 1f); m.matrix(10, 1f);
                 m.matrix(3, slotX[s] * 16 - camX); m.matrix(7, -camY); m.matrix(11, slotZ[s] * 16 - camZ);
-                inst.instanceCustomIndex(s).mask(0xFF).instanceShaderBindingTableRecordOffset(0)
+                inst.instanceCustomIndex(i).mask((i & 1) == 0 ? 1 : 2).instanceShaderBindingTableRecordOffset(0) // mask: solid 1, water/ice 2
                         .flags(VK_GEOMETRY_INSTANCE_TRIANGLE_FACING_CULL_DISABLE_BIT_KHR).accelerationStructureReference(r[5]);
                 n++;
             }

@@ -550,6 +550,7 @@ public final class PathTracer {
         }
         GL13.glActiveTexture(GL13.GL_TEXTURE0);
         GL11.glBindTexture(GL11.GL_TEXTURE_2D, savedTex0);
+        restoreAfterVulkan();
         timer.end();
     }
 
@@ -667,6 +668,15 @@ public final class PathTracer {
      * (read back from the program, so the two can't drift apart), then copies its six pictures
      * into the textures the denoiser reads. False if Vulkan can't run.
      */
+    private int[] vkSaved; // this tracer's own textures while Vulkan's stand in for them
+
+    private void restoreAfterVulkan() {
+        if (vkSaved == null) return;
+        light = vkSaved[0]; skyFog = vkSaved[1]; albedoTex = vkSaved[2]; extraTex = vkSaved[3];
+        geom[0] = vkSaved[4]; geom[1] = vkSaved[5]; depthTex = vkSaved[6];
+        vkSaved = null;
+    }
+
     private boolean vulkanTrace(Minecraft mc) {
         float[] f = new float[44];
         int k = 0;
@@ -680,7 +690,7 @@ public final class PathTracer {
             }
             k += n;
         }
-        int[] iv = new int[8];
+        int[] iv = new int[12];
         String[][] ints = {{"uResolution", "2"}, {"uFrame", "1"}, {"uLightCount", "1"}, {"uCamBlock", "3"}, {"uDebugMask", "1"}};
         k = 0;
         for (String[] u : ints) {
@@ -694,11 +704,14 @@ public final class PathTracer {
             k += n;
         }
         iv[0] = width; iv[1] = height; // in case the program left them out
-        int[] tex = VkBridge.liveTrace(mc, voxels, blocks.cpuInfo, width, height, f, iv, voxels.lightFloats());
+        iv[8] = cur;                   // which of Vulkan's two geometry pictures is "this frame"
+        int[] tex = VkBridge.liveTrace(mc, voxels, blocks.cpuInfo, blocks.cpuBoxes, width, height, f, iv, voxels.lightFloats());
         if (tex == null) return false;
-        int[] dst = {light, skyFog, albedoTex, extraTex, geom[cur], depthTex};
-        for (int i = 0; i < 6; i++)
-            org.lwjgl.opengl.GL43.glCopyImageSubData(tex[i], GL11.GL_TEXTURE_2D, 0, 0, 0, 0, dst[i], GL11.GL_TEXTURE_2D, 0, 0, 0, 0, width, height, 1);
+        // No copying: for the rest of this frame the denoiser, FSR and the screen read Vulkan's own pictures
+        // (shared GPU memory). The usual textures come back at the end of the frame.
+        vkSaved = new int[]{light, skyFog, albedoTex, extraTex, geom[0], geom[1], depthTex};
+        light = tex[0]; skyFog = tex[1]; albedoTex = tex[2]; extraTex = tex[3];
+        geom[0] = tex[4]; geom[1] = tex[6]; depthTex = tex[5];
         return true;
     }
 

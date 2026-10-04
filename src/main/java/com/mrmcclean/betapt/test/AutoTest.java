@@ -323,7 +323,7 @@ public final class AutoTest {
                 if (pt.view == PathTracer.View.VULKAN && stageEndNanos - now < 1_400_000_000L)
                     vkLiveSamples.add(new double[]{pt.frameMs, com.mrmcclean.betapt.render.VkBridge.liveGpuMs});
                 if (now >= stageEndNanos) {
-                    report.append("Vulkan path tracer (RT hardware, cube blocks only; same denoiser, FSR and screen as the normal tracer):\n");
+                    report.append("Vulkan path tracer (RT hardware, no mobs yet; same denoiser, FSR and screen as the normal tracer):\n");
                     if (pt.view != PathTracer.View.VULKAN) {
                         report.append("  failed: ").append(com.mrmcclean.betapt.render.VkBridge.liveError).append('\n');
                     } else {
@@ -332,7 +332,7 @@ public final class AutoTest {
                         int n = Math.max(1, vkLiveSamples.size());
                         report.append("  ").append(com.mrmcclean.betapt.render.VkBridge.liveInfo).append('\n');
                         report.append(String.format("  frame %.2f ms (whole game frame), Vulkan %.2f ms GPU (top tree + trace), over %d frames%n", f / n, g / n, vkLiveSamples.size()));
-                        report.append("  OpenGL stages: ").append(pt.stageWindowSummary()).append(" (trace = copying Vulkan's pictures)\n");
+                        report.append("  OpenGL stages: ").append(pt.stageWindowSummary()).append(" (trace = handing over to Vulkan and back)\n");
                         screenshot(mc, "vk-live");
                     }
                     pt.view = PathTracer.View.PATH;
