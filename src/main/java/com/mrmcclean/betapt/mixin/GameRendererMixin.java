@@ -60,8 +60,14 @@ public class GameRendererMixin {
         AutoTest.afterWorld(this.client);
     }
 
+    @Inject(method = "onFrameUpdate", at = @At("HEAD"))
+    private void betapt$frameStart(float tickDelta, CallbackInfo ci) {
+        PathTracer.INSTANCE.beginFrame(); // wait for the previous frame before the mouse is read
+    }
+
     @Inject(method = "onFrameUpdate", at = @At("RETURN"))
     private void betapt$afterHud(float tickDelta, CallbackInfo ci) {
         AutoTest.afterHud(this.client);
+        PathTracer.INSTANCE.endFrame();
     }
 }
