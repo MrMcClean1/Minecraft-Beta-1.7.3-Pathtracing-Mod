@@ -142,7 +142,7 @@ public final class AutoTest {
         int vd = PROBES[probeIndex].viewDistance;
         mc.options.viewDistance = vd >= 0 ? vd : probeSavedViewDistance;
         PathTracer.INSTANCE.debugMask = PROBES[probeIndex].mask & ~(32 | 64 | 128);
-        PathTracer.INSTANCE.cloudShadows = (PROBES[probeIndex].mask & 128) == 0;
+        PathTracer.INSTANCE.cloudShadows = (PROBES[probeIndex].mask & 128) == 0 ? PathTracer.DEFAULT_CLOUD_SHADOWS : 0f;
         PathTracer.INSTANCE.upscaler = (PROBES[probeIndex].mask & 64) != 0 ? PathTracer.UPSCALER_BASIC : PathTracer.UPSCALER_FSR;
         PathTracer.INSTANCE.entityShadows = (PROBES[probeIndex].mask & 32) == 0;
         PathTracer.INSTANCE.legacyFrame = PROBES[probeIndex].legacy;
@@ -220,8 +220,8 @@ public final class AutoTest {
                     // The test always runs with the default look, so runs stay comparable; your menu settings come back after.
                     savedLook = new float[]{PathTracer.INSTANCE.realism, PathTracer.INSTANCE.brightness, PathTracer.INSTANCE.denoise ? 1 : 0,
                             PathTracer.INSTANCE.renderScale, PathTracer.INSTANCE.sharpen, PathTracer.INSTANCE.upscaler,
-                            PathTracer.INSTANCE.cloudShadows ? 1 : 0};
-                    PathTracer.INSTANCE.cloudShadows = true;
+                            PathTracer.INSTANCE.cloudShadows};
+                    PathTracer.INSTANCE.cloudShadows = PathTracer.DEFAULT_CLOUD_SHADOWS;
                     PathTracer.INSTANCE.renderScale = 1f;
                     PathTracer.INSTANCE.upscaler = PathTracer.UPSCALER_FSR;
                     PathTracer.INSTANCE.sharpen = 0.5f;
@@ -347,7 +347,7 @@ public final class AutoTest {
                         PathTracer.INSTANCE.legacyFrame = false;
                         PathTracer.INSTANCE.renderScale = 1f;
                         PathTracer.INSTANCE.upscaler = PathTracer.UPSCALER_FSR;
-                        PathTracer.INSTANCE.cloudShadows = true;
+                        PathTracer.INSTANCE.cloudShadows = PathTracer.DEFAULT_CLOUD_SHADOWS;
                         PathTracer.INSTANCE.entityShadows = true;
                         mc.options.viewDistance = probeSavedViewDistance;
                         next(Stage.VK_PROBE, 0.3);
@@ -971,7 +971,7 @@ public final class AutoTest {
             PathTracer.INSTANCE.renderScale = savedLook[3];
             PathTracer.INSTANCE.sharpen = savedLook[4];
             PathTracer.INSTANCE.upscaler = (int) savedLook[5];
-            PathTracer.INSTANCE.cloudShadows = savedLook[6] != 0;
+            PathTracer.INSTANCE.cloudShadows = savedLook[6];
             PathTracer.INSTANCE.entityShadows = savedMobShadows;
             savedLook = null;
         }
