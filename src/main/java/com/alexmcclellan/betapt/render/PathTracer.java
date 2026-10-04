@@ -35,6 +35,9 @@ public final class PathTracer {
     private int program;      // debug map
     private int traceProgram; // primary rays only, flat lighting (M3)
     private int pathProgram, exposureProgram, tonemapProgram; // M4
+    // TEMPORARY A/B experiment: the autotest times the M5 trace code against the current one
+    private int pathAbProgram;
+    public boolean abTrace;
     private int hdr;          // linear light, 16-bit float per channel
     private int skyFog;       // sky colour as Beta shows it (unaffected by exposure), alpha = how much of the pixel it covers
     private int exposureBuffer;
@@ -57,6 +60,9 @@ public final class PathTracer {
     private int image, fbo;
     private int width, height;
     private GpuTimer timer;
+    private StageTimer stages;
+    /** GPU time per stage, e.g. "trace 6.12, temporal 0.21, ..." (path traced view only). */
+    public String stageSummary() { return stages == null ? "" : stages.summary(); }
     private long lastFrameNanos;
     public double frameMs;
 
@@ -70,6 +76,7 @@ public final class PathTracer {
         program = ShaderUtil.loadCompute("voxel_map.comp");
         traceProgram = ShaderUtil.loadCompute("primary.comp");
         pathProgram = ShaderUtil.loadCompute("pathtrace.comp");
+        pathAbProgram = ShaderUtil.loadCompute("pathtrace_ab.comp");
         exposureProgram = ShaderUtil.loadCompute("exposure.comp");
         tonemapProgram = ShaderUtil.loadCompute("tonemap.comp");
         temporalProgram = ShaderUtil.loadCompute("temporal.comp");
@@ -81,6 +88,7 @@ public final class PathTracer {
             return;
         }
         timer = new GpuTimer();
+        stages = new StageTimer();
         exposureBuffer = org.lwjgl.opengl.GL15.glGenBuffers();
         GL15.glBindBuffer(GL43.GL_SHADER_STORAGE_BUFFER, exposureBuffer);
         GL15.glBufferData(GL43.GL_SHADER_STORAGE_BUFFER, org.lwjgl.BufferUtils.createFloatBuffer(4), GL15.GL_DYNAMIC_COPY);
@@ -186,6 +194,7 @@ public final class PathTracer {
             GL42.glMemoryBarrier(GL42.GL_SHADER_IMAGE_ACCESS_BARRIER_BIT);
             input = filt[0];
         }
+        stages.stamp(); // end of temporal
 
         GL20.glUseProgram(atrousProgram);
         cameraUniforms(atrousProgram, cam);
@@ -205,6 +214,7 @@ public final class PathTracer {
             GL42.glMemoryBarrier(GL42.GL_SHADER_IMAGE_ACCESS_BARRIER_BIT | GL42.GL_TEXTURE_FETCH_BARRIER_BIT);
             input = out;
         }
+        stages.stamp(); // end of spatial
 
         historyValid = denoise; // with the denoiser off, nothing was accumulated: start fresh when it comes back
         prevCam = cam;
@@ -231,7 +241,9 @@ public final class PathTracer {
         timer.begin();
         int groupsX = (width + 7) / 8, groupsY = (height + 7) / 8;
         if (view == View.PATH) {
+            stages.begin();
             // 1. trace into the HDR image
+            int pathProgram = abTrace && pathAbProgram != 0 ? pathAbProgram : this.pathProgram;
             setupScene(mc, cam, tickDelta, pathProgram);
             voxels.gatherLights((int) Math.floor(cam.x), (int) Math.floor(cam.y), (int) Math.floor(cam.z));
             GL20.glUniform1i(loc(pathProgram, "uLightCount"), voxels.lightCount);
@@ -249,6 +261,7 @@ public final class PathTracer {
             GL43.glDispatchCompute(groupsX, groupsY, 1);
             GL42.glMemoryBarrier(GL42.GL_TEXTURE_FETCH_BARRIER_BIT | GL42.GL_SHADER_IMAGE_ACCESS_BARRIER_BIT | GL43.GL_SHADER_STORAGE_BARRIER_BIT);
 
+            stages.stamp(); // end of trace
             // 1b. denoise the light and combine it with the textures into the HDR image
             denoiseAndCompose(cam, now, groupsX, groupsY);
 
@@ -272,6 +285,7 @@ public final class PathTracer {
             GL43.glDispatchCompute(groupsX, groupsY, 1);
             GL42.glMemoryBarrier(GL42.GL_FRAMEBUFFER_BARRIER_BIT);
             GL42.glBindImageTexture(1, 0, 0, false, 0, GL15.GL_READ_ONLY, GL30.GL_RGBA16F);
+            stages.stamp(); // end of exposure + tone map
         } else {
             if (view == View.FLAT) setupScene(mc, cam, tickDelta, traceProgram);
             else setupMap(cam);
