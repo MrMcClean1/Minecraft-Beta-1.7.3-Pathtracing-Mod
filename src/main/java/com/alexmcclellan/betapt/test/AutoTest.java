@@ -28,7 +28,13 @@ import java.util.Arrays;
  * comparison, writes a report to .minecraft/betapt/, and quits.
  */
 public final class AutoTest {
-    private enum Stage { WAIT_TITLE, LOADING, WARMUP, SAMPLE_PT, MARKER_PLACED, MARKER_RESTORED, SWITCH_VANILLA, SAMPLE_VANILLA, DONE }
+    private enum Stage { WAIT_TITLE, LOADING, WARMUP, SAMPLE_PT, MARKER_PLACED, MARKER_RESTORED, SWEEP_PT, SWITCH_VANILLA, SAMPLE_VANILLA, SWEEP_VANILLA, DONE }
+
+    // Times of day photographed in both renderers: Beta time 6000 is noon, 12000 sunset, 18000 midnight.
+    private static final long[] SWEEP_TIMES = {6000, 12000, 12800, 18000, 23300};
+    private static final String[] SWEEP_NAMES = {"noon", "sunset", "dusk", "midnight", "sunrise"};
+    private static int sweepIndex;
+    private static long originalTime;
 
     private static Stage stage = Stage.WAIT_TITLE;
     private static long stageEndNanos;
@@ -124,8 +130,32 @@ public final class AutoTest {
                 keepLooking(mc);
                 if (--frameCountdown <= 0) {
                     screenshot(mc, "map-restored");
-                    PathTracer.INSTANCE.enabled = false;
-                    next(Stage.SWITCH_VANILLA, 3); // give vanilla time to rebuild its chunk meshes
+                    originalTime = mc.world.getTime();
+                    startSweep(mc, Stage.SWEEP_PT);
+                }
+            }
+            case SWEEP_PT, SWEEP_VANILLA -> {
+                keepLooking(mc);
+                mc.world.setTime(SWEEP_TIMES[sweepIndex]); // hold the time still while exposure settles
+                if (now >= stageEndNanos) {
+                    boolean pt = stage == Stage.SWEEP_PT;
+                    screenshot(mc, (pt ? "pt-" : "vanilla-") + SWEEP_NAMES[sweepIndex]);
+                    if (pt) {
+                        float[] e = PathTracer.INSTANCE.exposureState();
+                        report.append(String.format("  %s: exposure %.3f, average scene light %.4f%n", SWEEP_NAMES[sweepIndex], e[0], e[1]));
+                    }
+                    sweepIndex++;
+                    if (sweepIndex < SWEEP_TIMES.length) {
+                        stageEndNanos = now + 2_500_000_000L;
+                    } else {
+                        mc.world.setTime(originalTime);
+                        if (pt) {
+                            PathTracer.INSTANCE.enabled = false;
+                            next(Stage.SWITCH_VANILLA, 3); // give vanilla time to rebuild its chunk meshes
+                        } else {
+                            finish(mc);
+                        }
+                    }
                 }
             }
             case SWITCH_VANILLA -> {
@@ -147,7 +177,8 @@ public final class AutoTest {
             frameCountdown = 1; // the very next frame must already show it
         } else if (stage == Stage.SAMPLE_VANILLA) {
             screenshot(mc, "vanilla-hud");
-            finish(mc);
+            originalTime = mc.world.getTime();
+            startSweep(mc, Stage.SWEEP_VANILLA);
         }
     }
 
@@ -177,6 +208,12 @@ public final class AutoTest {
     private static void restoreMarker(Minecraft mc) {
         for (int[] b : markerUndo) mc.world.setBlock(b[0], b[1], b[2], b[3], b[4]);
         markerUndo.clear();
+    }
+
+    private static void startSweep(Minecraft mc, Stage s) {
+        next(s, 2.5); // 2.5 s per time of day: lets auto exposure settle
+        sweepIndex = 0;
+        mc.world.setTime(SWEEP_TIMES[0]);
     }
 
     private static void keepLooking(Minecraft mc) {

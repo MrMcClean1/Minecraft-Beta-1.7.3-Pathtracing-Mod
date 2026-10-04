@@ -25,15 +25,19 @@ public final class PathTracer {
     public boolean enabled = true;
     public boolean broken; // set if the shader failed to load; we then fall back to vanilla
 
-    /** F8 cycles: traced view, debug map (surface), debug map (cutaway at eye level). */
-    public enum View { TRACED, MAP_SURFACE, MAP_CUTAWAY }
-    public View view = View.TRACED;
+    /** F8 cycles: path traced, flat (M3 look), debug map (surface), debug map (cutaway at eye level). */
+    public enum View { PATH, FLAT, MAP_SURFACE, MAP_CUTAWAY }
+    public View view = View.PATH;
 
     public final VoxelWorld voxels = new VoxelWorld();
     private final BlockPalette palette = new BlockPalette();
     private final BlockTable blocks = new BlockTable();
     private int program;      // debug map
-    private int traceProgram; // primary rays
+    private int traceProgram; // primary rays only, flat lighting (M3)
+    private int pathProgram, exposureProgram, tonemapProgram; // M4
+    private int hdr;          // linear light, 16-bit float per channel
+    private int exposureBuffer;
+    private int frameIndex;
     private int image, fbo;
     private int width, height;
     private GpuTimer timer;
@@ -49,12 +53,19 @@ public final class PathTracer {
     private void init(Minecraft mc) {
         program = ShaderUtil.loadCompute("voxel_map.comp");
         traceProgram = ShaderUtil.loadCompute("primary.comp");
-        if (program == 0 || traceProgram == 0) {
+        pathProgram = ShaderUtil.loadCompute("pathtrace.comp");
+        exposureProgram = ShaderUtil.loadCompute("exposure.comp");
+        tonemapProgram = ShaderUtil.loadCompute("tonemap.comp");
+        if (program == 0 || traceProgram == 0 || pathProgram == 0 || exposureProgram == 0 || tonemapProgram == 0) {
             broken = true;
             BetaPT.LOGGER.error("Path tracer disabled: shader did not load");
             return;
         }
         timer = new GpuTimer();
+        exposureBuffer = org.lwjgl.opengl.GL15.glGenBuffers();
+        GL15.glBindBuffer(GL43.GL_SHADER_STORAGE_BUFFER, exposureBuffer);
+        GL15.glBufferData(GL43.GL_SHADER_STORAGE_BUFFER, org.lwjgl.BufferUtils.createFloatBuffer(4), GL15.GL_DYNAMIC_COPY);
+        GL15.glBindBuffer(GL43.GL_SHADER_STORAGE_BUFFER, 0);
         palette.build(mc);
         blocks.build();
     }
@@ -62,6 +73,7 @@ public final class PathTracer {
     private void resize(int w, int h) {
         if (image != 0) {
             GL11.glDeleteTextures(image);
+            GL11.glDeleteTextures(hdr);
             GL30.glDeleteFramebuffers(fbo);
         }
         width = w;
@@ -69,6 +81,11 @@ public final class PathTracer {
         image = GL11.glGenTextures();
         GL11.glBindTexture(GL11.GL_TEXTURE_2D, image);
         GL42.glTexStorage2D(GL11.GL_TEXTURE_2D, 1, GL11.GL_RGBA8, w, h);
+        hdr = GL11.glGenTextures();
+        GL11.glBindTexture(GL11.GL_TEXTURE_2D, hdr);
+        GL42.glTexStorage2D(GL11.GL_TEXTURE_2D, 1, GL30.GL_RGBA16F, w, h);
+        GL11.glTexParameteri(GL11.GL_TEXTURE_2D, GL11.GL_TEXTURE_MIN_FILTER, GL11.GL_LINEAR);
+        GL11.glTexParameteri(GL11.GL_TEXTURE_2D, GL11.GL_TEXTURE_MAG_FILTER, GL11.GL_LINEAR);
         GL11.glBindTexture(GL11.GL_TEXTURE_2D, 0);
 
         fbo = GL30.glGenFramebuffers();
@@ -98,15 +115,50 @@ public final class PathTracer {
         voxels.update(mc.world, cam.x, cam.z);
 
         timer.begin();
-        if (view == View.TRACED) setupTrace(mc, cam, tickDelta);
-        else setupMap(cam);
+        int groupsX = (width + 7) / 8, groupsY = (height + 7) / 8;
+        if (view == View.PATH) {
+            // 1. trace into the HDR image
+            setupScene(mc, cam, tickDelta, pathProgram);
+            voxels.gatherLights((int) Math.floor(cam.x), (int) Math.floor(cam.y), (int) Math.floor(cam.z));
+            GL20.glUniform1i(loc(pathProgram, "uLightCount"), voxels.lightCount);
+            GL20.glUniform1i(loc(pathProgram, "uFrame"), frameIndex++);
+            GL20.glUniform1f(loc(pathProgram, "uRain"), mc.world.getRainGradient(tickDelta));
+            float[] sunrise = mc.world.dimension.getBackgroundColor(mc.world.getTime(tickDelta), tickDelta);
+            if (sunrise != null) GL20.glUniform4f(loc(pathProgram, "uSunrise"), sunrise[0], sunrise[1], sunrise[2], sunrise[3]);
+            else GL20.glUniform4f(loc(pathProgram, "uSunrise"), 0, 0, 0, 0);
+            GL30.glBindBufferBase(GL43.GL_SHADER_STORAGE_BUFFER, 5, voxels.lightBuffer());
+            GL42.glBindImageTexture(0, hdr, 0, false, 0, GL15.GL_WRITE_ONLY, GL30.GL_RGBA16F);
+            GL43.glDispatchCompute(groupsX, groupsY, 1);
+            GL42.glMemoryBarrier(GL42.GL_TEXTURE_FETCH_BARRIER_BIT | GL43.GL_SHADER_STORAGE_BARRIER_BIT);
 
-        GL42.glBindImageTexture(0, image, 0, false, 0, GL15.GL_WRITE_ONLY, GL11.GL_RGBA8);
-        GL43.glDispatchCompute((width + 7) / 8, (height + 7) / 8, 1);
-        GL42.glMemoryBarrier(GL42.GL_FRAMEBUFFER_BARRIER_BIT);
+            // 2. adapt exposure to the scene
+            GL20.glUseProgram(exposureProgram);
+            bindTexture(1, GL11.GL_TEXTURE_2D, hdr);
+            GL30.glBindBufferBase(GL43.GL_SHADER_STORAGE_BUFFER, 6, exposureBuffer);
+            GL20.glUniform1f(loc(exposureProgram, "uDeltaTime"), (float) Math.min(0.1, frameMs / 1000.0));
+            GL20.glUniform1f(loc(exposureProgram, "uKey"), 0.5f);
+            GL20.glUniform1f(loc(exposureProgram, "uAdapt"), 0.45f);
+            GL20.glUniform1f(loc(exposureProgram, "uMinExposure"), 0.1f);
+            GL20.glUniform1f(loc(exposureProgram, "uMaxExposure"), 3.0f);
+            GL43.glDispatchCompute(1, 1, 1);
+            GL42.glMemoryBarrier(GL43.GL_SHADER_STORAGE_BARRIER_BIT);
+
+            // 3. tone map into the 8-bit image that gets shown
+            GL20.glUseProgram(tonemapProgram);
+            GL20.glUniform2i(loc(tonemapProgram, "uResolution"), width, height);
+            GL42.glBindImageTexture(0, image, 0, false, 0, GL15.GL_WRITE_ONLY, GL11.GL_RGBA8);
+            GL43.glDispatchCompute(groupsX, groupsY, 1);
+            GL42.glMemoryBarrier(GL42.GL_FRAMEBUFFER_BARRIER_BIT);
+        } else {
+            if (view == View.FLAT) setupScene(mc, cam, tickDelta, traceProgram);
+            else setupMap(cam);
+            GL42.glBindImageTexture(0, image, 0, false, 0, GL15.GL_WRITE_ONLY, GL11.GL_RGBA8);
+            GL43.glDispatchCompute(groupsX, groupsY, 1);
+            GL42.glMemoryBarrier(GL42.GL_FRAMEBUFFER_BARRIER_BIT);
+        }
 
         GL42.glBindImageTexture(0, 0, 0, false, 0, GL15.GL_WRITE_ONLY, GL11.GL_RGBA8);
-        for (int b = 1; b <= 4; b++) GL30.glBindBufferBase(GL43.GL_SHADER_STORAGE_BUFFER, b, 0);
+        for (int b = 1; b <= 6; b++) GL30.glBindBufferBase(GL43.GL_SHADER_STORAGE_BUFFER, b, 0);
         for (int unit = 4; unit >= 1; unit--) {
             GL13.glActiveTexture(GL13.GL_TEXTURE0 + unit);
             GL11.glBindTexture(GL11.GL_TEXTURE_2D, 0);
@@ -138,8 +190,8 @@ public final class PathTracer {
         GL30.glBindBufferBase(GL43.GL_SHADER_STORAGE_BUFFER, 2, voxels.slotBuffer());
     }
 
-    private void setupTrace(Minecraft mc, Camera cam, float tickDelta) {
-        int p = traceProgram;
+    /** Uniforms and bindings shared by the flat (M3) and path traced (M4) shaders. */
+    private void setupScene(Minecraft mc, Camera cam, float tickDelta, int p) {
         GL20.glUseProgram(p);
         GL20.glUniform2i(loc(p, "uResolution"), width, height);
         int bx = (int) Math.floor(cam.x), by = (int) Math.floor(cam.y), bz = (int) Math.floor(cam.z);
@@ -208,6 +260,16 @@ public final class PathTracer {
     public void endFrame() {
         if (!active() || program == 0) return;
         lastFrameFence = org.lwjgl.opengl.GL32.glFenceSync(org.lwjgl.opengl.GL32.GL_SYNC_GPU_COMMANDS_COMPLETE, 0);
+    }
+
+    /** Current auto exposure and average scene brightness (reads back from the GPU; debug use). */
+    public float[] exposureState() {
+        if (exposureBuffer == 0) return new float[]{0, 0};
+        java.nio.FloatBuffer b = org.lwjgl.BufferUtils.createFloatBuffer(2);
+        GL15.glBindBuffer(GL43.GL_SHADER_STORAGE_BUFFER, exposureBuffer);
+        GL15.glGetBufferSubData(GL43.GL_SHADER_STORAGE_BUFFER, 0, b);
+        GL15.glBindBuffer(GL43.GL_SHADER_STORAGE_BUFFER, 0);
+        return new float[]{b.get(0), b.get(1)};
     }
 
     public double gpuMs() {

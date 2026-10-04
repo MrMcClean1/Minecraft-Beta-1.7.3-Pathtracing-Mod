@@ -45,6 +45,13 @@ public final class VoxelWorld {
     private int grassTexture, foliageTexture; // biome tint per column, 512 x 512, same wrapping as the blocks
     private int slotBuffer;
     private final Chunk[] slotChunk = new Chunk[SLOTS * SLOTS];
+    /** Light-emitting blocks in each slot's chunk, packed as x | z << 4 | y << 8 | id << 16. */
+    private final int[][] slotLights = new int[SLOTS * SLOTS][];
+    private final int[] lightScratch = new int[16 * 16 * HEIGHT];
+    public static final int MAX_LIGHTS = 1024;
+    private int lightBuffer;
+    public int lightCount;
+    private final java.nio.FloatBuffer lightUpload = BufferUtils.createFloatBuffer(MAX_LIGHTS * 4);
     private final int[] slotCoords = new int[SLOTS * SLOTS * 2]; // chunk x, chunk z per slot
     private final IntBuffer slotUpload = BufferUtils.createIntBuffer(SLOTS * SLOTS * 2);
     private final ShortBuffer chunkData = BufferUtils.createShortBuffer(16 * HEIGHT * 16);
@@ -62,6 +69,7 @@ public final class VoxelWorld {
     }
 
     public int texture() { return texture; }
+    public int lightBuffer() { return lightBuffer; }
     public int grassTexture() { return grassTexture; }
     public int foliageTexture() { return foliageTexture; }
     public int slotBuffer() { return slotBuffer; }
@@ -78,6 +86,7 @@ public final class VoxelWorld {
         foliageTexture = makeTint();
 
         slotBuffer = GL15.glGenBuffers();
+        lightBuffer = GL15.glGenBuffers();
         clearSlots();
         BetaPT.LOGGER.info("Voxel world allocated: {}x{}x{} blocks, {} MB", SIZE, HEIGHT, SIZE, SIZE * HEIGHT * SIZE * 2 / (1024 * 1024));
     }
@@ -94,6 +103,7 @@ public final class VoxelWorld {
 
     private void clearSlots() {
         java.util.Arrays.fill(slotChunk, null);
+        java.util.Arrays.fill(slotLights, null);
         java.util.Arrays.fill(slotCoords, EMPTY);
     }
 
@@ -136,7 +146,7 @@ public final class VoxelWorld {
                     boolean stale = slotChunk[slot] != chunk || DIRTY.contains(chunk);
                     if (stale && budget > 0) {
                         DIRTY.remove(chunk);
-                        upload(chunk, cx & (SLOTS - 1), cz & (SLOTS - 1));
+                        slotLights[slot] = upload(chunk, cx & (SLOTS - 1), cz & (SLOTS - 1));
                         slotChunk[slot] = chunk;
                         slotCoords[slot * 2] = cx;
                         slotCoords[slot * 2 + 1] = cz;
@@ -188,17 +198,23 @@ public final class VoxelWorld {
         b.put((byte) (rgb >> 16)).put((byte) (rgb >> 8)).put((byte) rgb).put((byte) 255);
     }
 
-    /** Copy one 16 x 128 x 16 chunk into its slot. Beta stores blocks as [x][z][y]; the texture wants x fastest, then y, then z. */
-    private void upload(Chunk chunk, int sx, int sz) {
+    /**
+     * Copy one 16 x 128 x 16 chunk into its slot. Beta stores blocks as [x][z][y]; the
+     * texture wants x fastest, then y, then z. Returns the chunk's light-emitting blocks.
+     */
+    private int[] upload(Chunk chunk, int sx, int sz) {
         byte[] ids = chunk.blocks;
         byte[] meta = chunk.meta.bytes;
+        int lights = 0;
         chunkData.clear();
         for (int z = 0; z < 16; z++) {
             for (int y = 0; y < HEIGHT; y++) {
                 for (int x = 0; x < 16; x++) {
                     int i = x << 11 | z << 7 | y;
                     int m = (i & 1) == 0 ? meta[i >> 1] & 15 : meta[i >> 1] >> 4 & 15;
-                    chunkData.put((short) ((ids[i] & 255) | m << 8));
+                    int id = ids[i] & 255;
+                    chunkData.put((short) (id | m << 8));
+                    if (net.minecraft.block.Block.BLOCKS_LIGHT_LUMINANCE[id] > 0) lightScratch[lights++] = x | z << 4 | y << 8 | id << 16;
                 }
             }
         }
@@ -207,5 +223,43 @@ public final class VoxelWorld {
                 GL30.GL_RED_INTEGER, GL11.GL_UNSIGNED_SHORT, chunkData);
         uploadBiomeTint(chunk, sx, sz);
         totalUploads++;
+        return java.util.Arrays.copyOf(lightScratch, lights);
+    }
+
+    /**
+     * Collect the light-emitting blocks within 64 blocks of the camera into a GPU list,
+     * nearest first, positions relative to the camera's block. The shader picks from
+     * this list to aim shadow rays at torches, lava, glowstone and so on.
+     */
+    public void gatherLights(int camBX, int camBY, int camBZ) {
+        int pcx = camBX >> 4, pcz = camBZ >> 4;
+        java.util.ArrayList<float[]> found = new java.util.ArrayList<>();
+        for (int dz = -4; dz <= 4; dz++) {
+            for (int dx = -4; dx <= 4; dx++) {
+                int cx = pcx + dx, cz = pcz + dz;
+                int slot = (cx & (SLOTS - 1)) + (cz & (SLOTS - 1)) * SLOTS;
+                if (slotCoords[slot * 2] != cx || slotCoords[slot * 2 + 1] != cz || slotLights[slot] == null) continue;
+                for (int packed : slotLights[slot]) {
+                    float x = cx * 16 + (packed & 15) - camBX;
+                    float z = cz * 16 + (packed >> 4 & 15) - camBZ;
+                    float y = (packed >> 8 & 127) - camBY;
+                    float d2 = x * x + y * y + z * z;
+                    if (d2 > 64 * 64) continue;
+                    found.add(new float[]{x, y, z, packed >>> 16, d2});
+                }
+            }
+        }
+        if (found.size() > MAX_LIGHTS) found.sort((a, b) -> Float.compare(a[4], b[4]));
+        lightCount = Math.min(found.size(), MAX_LIGHTS);
+        lightUpload.clear();
+        for (int i = 0; i < lightCount; i++) {
+            float[] l = found.get(i);
+            lightUpload.put(l[0]).put(l[1]).put(l[2]).put(l[3]);
+        }
+        if (lightCount == 0) lightUpload.put(new float[]{0, -999, 0, 0});
+        lightUpload.flip();
+        GL15.glBindBuffer(GL43.GL_SHADER_STORAGE_BUFFER, lightBuffer);
+        GL15.glBufferData(GL43.GL_SHADER_STORAGE_BUFFER, lightUpload, GL15.GL_DYNAMIC_DRAW);
+        GL15.glBindBuffer(GL43.GL_SHADER_STORAGE_BUFFER, 0);
     }
 }
