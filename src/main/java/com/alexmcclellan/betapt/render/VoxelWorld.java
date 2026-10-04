@@ -42,11 +42,14 @@ public final class VoxelWorld {
     private static final Set<Chunk> DIRTY = Collections.synchronizedSet(Collections.newSetFromMap(new IdentityHashMap<>()));
 
     private int texture;
+    private int grassTexture, foliageTexture; // biome tint per column, 512 x 512, same wrapping as the blocks
     private int slotBuffer;
     private final Chunk[] slotChunk = new Chunk[SLOTS * SLOTS];
     private final int[] slotCoords = new int[SLOTS * SLOTS * 2]; // chunk x, chunk z per slot
     private final IntBuffer slotUpload = BufferUtils.createIntBuffer(SLOTS * SLOTS * 2);
     private final ShortBuffer chunkData = BufferUtils.createShortBuffer(16 * HEIGHT * 16);
+    private final java.nio.ByteBuffer grassData = BufferUtils.createByteBuffer(16 * 16 * 4);
+    private final java.nio.ByteBuffer foliageData = BufferUtils.createByteBuffer(16 * 16 * 4);
     private World lastWorld;
 
     public int uploadsLastFrame;
@@ -59,6 +62,8 @@ public final class VoxelWorld {
     }
 
     public int texture() { return texture; }
+    public int grassTexture() { return grassTexture; }
+    public int foliageTexture() { return foliageTexture; }
     public int slotBuffer() { return slotBuffer; }
 
     private void init() {
@@ -69,9 +74,22 @@ public final class VoxelWorld {
         GL11.glTexParameteri(GL12.GL_TEXTURE_3D, GL11.GL_TEXTURE_MAG_FILTER, GL11.GL_NEAREST);
         GL11.glBindTexture(GL12.GL_TEXTURE_3D, 0);
 
+        grassTexture = makeTint();
+        foliageTexture = makeTint();
+
         slotBuffer = GL15.glGenBuffers();
         clearSlots();
         BetaPT.LOGGER.info("Voxel world allocated: {}x{}x{} blocks, {} MB", SIZE, HEIGHT, SIZE, SIZE * HEIGHT * SIZE * 2 / (1024 * 1024));
+    }
+
+    private static int makeTint() {
+        int t = GL11.glGenTextures();
+        GL11.glBindTexture(GL11.GL_TEXTURE_2D, t);
+        GL42.glTexStorage2D(GL11.GL_TEXTURE_2D, 1, GL11.GL_RGBA8, SIZE, SIZE);
+        GL11.glTexParameteri(GL11.GL_TEXTURE_2D, GL11.GL_TEXTURE_MIN_FILTER, GL11.GL_NEAREST);
+        GL11.glTexParameteri(GL11.GL_TEXTURE_2D, GL11.GL_TEXTURE_MAG_FILTER, GL11.GL_NEAREST);
+        GL11.glBindTexture(GL11.GL_TEXTURE_2D, 0);
+        return t;
     }
 
     private void clearSlots() {
@@ -94,6 +112,7 @@ public final class VoxelWorld {
         uploadsLastFrame = 0;
         loadedSlots = 0;
 
+        int prev2D = GL11.glGetInteger(GL11.GL_TEXTURE_BINDING_2D); // Beta tracks its own bound texture; put it back after
         GL11.glBindTexture(GL12.GL_TEXTURE_3D, texture);
         GL11.glPixelStorei(GL11.GL_UNPACK_ALIGNMENT, 1);
 
@@ -129,12 +148,44 @@ public final class VoxelWorld {
             }
         }
         GL11.glBindTexture(GL12.GL_TEXTURE_3D, 0);
+        GL11.glBindTexture(GL11.GL_TEXTURE_2D, prev2D);
 
         slotUpload.clear();
         slotUpload.put(slotCoords).flip();
         GL15.glBindBuffer(GL43.GL_SHADER_STORAGE_BUFFER, slotBuffer);
         GL15.glBufferData(GL43.GL_SHADER_STORAGE_BUFFER, slotUpload, GL15.GL_DYNAMIC_DRAW);
         GL15.glBindBuffer(GL43.GL_SHADER_STORAGE_BUFFER, 0);
+    }
+
+    /**
+     * Grass and leaf colours for the chunk's 16 x 16 columns, the same way GrassBlock and
+     * LeavesBlock compute them: temperature and rainfall from the biome source, looked up
+     * in grasscolor.png / foliagecolor.png.
+     */
+    private void uploadBiomeTint(Chunk chunk, int sx, int sz) {
+        net.minecraft.world.biome.source.BiomeSource biomes = chunk.world.method_1781();
+        biomes.getBiomesInArea(chunk.x * 16, chunk.z * 16, 16, 16);
+        grassData.clear();
+        foliageData.clear();
+        for (int z = 0; z < 16; z++) {
+            for (int x = 0; x < 16; x++) {
+                int i = x * 16 + z; // BiomeSource fills x-major
+                double t = biomes.temperatureMap[i], d = biomes.downfallMap[i];
+                putRgb(grassData, net.minecraft.client.color.world.GrassColors.getColor(t, d));
+                putRgb(foliageData, net.minecraft.client.color.world.FoliageColors.getColor(t, d));
+            }
+        }
+        grassData.flip();
+        foliageData.flip();
+        GL11.glBindTexture(GL11.GL_TEXTURE_2D, grassTexture);
+        GL11.glTexSubImage2D(GL11.GL_TEXTURE_2D, 0, sx * 16, sz * 16, 16, 16, GL11.GL_RGBA, GL11.GL_UNSIGNED_BYTE, grassData);
+        GL11.glBindTexture(GL11.GL_TEXTURE_2D, foliageTexture);
+        GL11.glTexSubImage2D(GL11.GL_TEXTURE_2D, 0, sx * 16, sz * 16, 16, 16, GL11.GL_RGBA, GL11.GL_UNSIGNED_BYTE, foliageData);
+        GL11.glBindTexture(GL12.GL_TEXTURE_3D, texture); // the caller is still uploading chunks
+    }
+
+    private static void putRgb(java.nio.ByteBuffer b, int rgb) {
+        b.put((byte) (rgb >> 16)).put((byte) (rgb >> 8)).put((byte) rgb).put((byte) 255);
     }
 
     /** Copy one 16 x 128 x 16 chunk into its slot. Beta stores blocks as [x][z][y]; the texture wants x fastest, then y, then z. */
@@ -154,6 +205,7 @@ public final class VoxelWorld {
         chunkData.flip();
         GL12.glTexSubImage3D(GL12.GL_TEXTURE_3D, 0, sx * 16, 0, sz * 16, 16, HEIGHT, 16,
                 GL30.GL_RED_INTEGER, GL11.GL_UNSIGNED_SHORT, chunkData);
+        uploadBiomeTint(chunk, sx, sz);
         totalUploads++;
     }
 }

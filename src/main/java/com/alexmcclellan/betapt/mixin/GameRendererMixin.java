@@ -49,9 +49,12 @@ public class GameRendererMixin {
         if (down && !betapt$toggleHeld) PathTracer.INSTANCE.enabled = !PathTracer.INSTANCE.enabled;
         betapt$toggleHeld = down;
 
-        // F8 switches the debug map between surface and cutaway (everything above eye level removed).
+        // F8 cycles the traced view and the two debug maps.
         boolean f8 = keysAllowed && Keyboard.isKeyDown(Keyboard.KEY_F8);
-        if (f8 && !betapt$cutawayHeld) PathTracer.INSTANCE.cutaway = !PathTracer.INSTANCE.cutaway;
+        if (f8 && !betapt$cutawayHeld) {
+            PathTracer.View[] views = PathTracer.View.values();
+            PathTracer.INSTANCE.view = views[(PathTracer.INSTANCE.view.ordinal() + 1) % views.length];
+        }
         betapt$cutawayHeld = f8;
 
         AutoTest.afterWorld(this.client);

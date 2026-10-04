@@ -46,8 +46,12 @@ public abstract class InGameHudMixin extends DrawContext {
                     pt.frameMs, pt.gpuMs(), this.minecraft.displayWidth, this.minecraft.displayHeight), 2, y += 10, info);
             this.drawTextWithShadow(text, String.format("Voxels: %d/1024 chunks on GPU, %d uploads this frame, %d total",
                     pt.voxels.loadedSlots, pt.voxels.uploadsLastFrame, pt.voxels.totalUploads), 2, y += 10, info);
-            this.drawTextWithShadow(text, "Debug map: " + (pt.cutaway ? "cutaway at eye level" : "surface") + " (F8 to switch)",
-                    2, y += 10, info);
+            String v = switch (pt.view) {
+                case TRACED -> "traced";
+                case MAP_SURFACE -> "debug map, surface";
+                case MAP_CUTAWAY -> "debug map, cutaway at eye level";
+            };
+            this.drawTextWithShadow(text, "View: " + v + " (F8 to switch)", 2, y += 10, info);
         }
     }
 

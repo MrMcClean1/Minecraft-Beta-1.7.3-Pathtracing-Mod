@@ -150,11 +150,11 @@ public final class AutoTest {
 
     /**
      * Block-update test: build a 15 x 15 red wool ring with a glowstone centre, 24 blocks
-     * north of the player, sitting on the ground. The map screenshot on the very next
+     * south of the player (in view), sitting on the ground. The screenshot on the very next
      * frame must show it, and the one after restoring must not.
      */
     private static void placeMarker(Minecraft mc) {
-        int cx = (int) Math.floor(mc.player.x), cz = (int) Math.floor(mc.player.z) - 24;
+        int cx = (int) Math.floor(mc.player.x), cz = (int) Math.floor(mc.player.z) + 24; // in front of the camera (yaw 0 looks south)
         markerUndo.clear();
         for (int dz = -7; dz <= 7; dz++) {
             for (int dx = -7; dx <= 7; dx++) {

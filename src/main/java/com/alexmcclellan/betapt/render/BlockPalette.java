@@ -26,6 +26,7 @@ public final class BlockPalette {
 
     public void build(Minecraft mc) {
         int tex = mc.textureManager.getTextureId("/terrain.png");
+        int prev2D = GL11.glGetInteger(GL11.GL_TEXTURE_BINDING_2D);
         GL11.glBindTexture(GL11.GL_TEXTURE_2D, tex);
         int w = GL11.glGetTexLevelParameteri(GL11.GL_TEXTURE_2D, 0, GL11.GL_TEXTURE_WIDTH);
         int h = GL11.glGetTexLevelParameteri(GL11.GL_TEXTURE_2D, 0, GL11.GL_TEXTURE_HEIGHT);
@@ -33,6 +34,7 @@ public final class BlockPalette {
         GL11.glPixelStorei(GL11.GL_PACK_ALIGNMENT, 1);
         GL11.glGetTexImage(GL11.GL_TEXTURE_2D, 0, GL11.GL_RGBA, GL11.GL_UNSIGNED_BYTE, px);
         int tile = w / 16;
+        GL11.glBindTexture(GL11.GL_TEXTURE_2D, prev2D);
 
         FloatBuffer colors = BufferUtils.createFloatBuffer(256 * 16 * 4);
         for (int id = 0; id < 256; id++) {
