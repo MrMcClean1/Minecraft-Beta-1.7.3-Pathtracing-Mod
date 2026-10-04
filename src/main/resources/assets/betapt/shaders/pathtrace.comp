@@ -43,6 +43,7 @@ uniform ivec3 uCamBlock;
 uniform vec3  uCamFrac;
 uniform vec3  uCamForward, uCamRight, uCamUp;
 uniform float uTanHalfFov;
+uniform vec2  uJitter;       // M8: sub-pixel camera nudge for FSR, pixels (0 without FSR)
 uniform vec3  uSkyColor, uFogColor;
 uniform vec4  uSunrise;      // Beta's sunrise/sunset glow colour, alpha = strength
 uniform vec3  uSunDir;       // towards the sun
@@ -239,7 +240,9 @@ bool traceEntities(vec3 o, vec3 d, inout float maxT, out vec3 n, out vec3 albedo
             if (a4.w >= 0.0) {
                 vec3 f = clamp((lo3 + ld * th + hs) / (2.0 * hs), 0.0, 1.0); // where on the box, 0..1 per axis
                 vec4 tex = skinTexel(entBox[k * 6 + 5], a4.w, f, ln);
-                if (tex.a < 0.5) {
+                // bn < 0: the ray starts inside this box (light rays from a far face it hit), so its
+                // near face is behind it and only the far face counts
+                if (bn < 1e-4 || tex.a < 0.5) {
                     // see-through pixel: Beta draws a box's far faces too, so look at the far face from
                     // inside (a chicken's legs and feet are painted on the back and bottom faces)
                     th = bf;
@@ -607,7 +610,7 @@ void main() {
     if (px.x >= uResolution.x || px.y >= uResolution.y) return;
     rngState = pcg(uint(px.x) * 1973u + uint(px.y) * 9277u + uint(uFrame) * 26699u) | 1u;
 
-    vec2 ndc = (vec2(px) + 0.5) / vec2(uResolution) * 2.0 - 1.0;
+    vec2 ndc = (vec2(px) + 0.5 + uJitter) / vec2(uResolution) * 2.0 - 1.0;
     float aspect = float(uResolution.x) / float(uResolution.y);
     vec3 d = normalize(uCamForward + ndc.x * uTanHalfFov * aspect * uCamRight + ndc.y * uTanHalfFov * uCamUp);
 
