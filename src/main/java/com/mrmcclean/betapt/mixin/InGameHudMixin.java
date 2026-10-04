@@ -51,7 +51,7 @@ public abstract class InGameHudMixin extends DrawContext {
                 case FLAT -> "flat (M3 look)";
                 case MAP_SURFACE -> "debug map, surface";
                 case MAP_CUTAWAY -> "debug map, cutaway at eye level";
-                case VULKAN -> "path traced on RT hardware (Vulkan, cube blocks only so far)";
+                case VULKAN -> "path traced on RT hardware (Vulkan; Beta draws mobs for now)";
             };
             this.drawTextWithShadow(text, "View: " + v + " (F8 to switch), " + pt.voxels.lightCount + " light blocks nearby", 2, y += 10, info);
             this.drawTextWithShadow(text, "Denoiser: " + (pt.denoise ? "on" : "off") + " (F9 to switch), look: "
