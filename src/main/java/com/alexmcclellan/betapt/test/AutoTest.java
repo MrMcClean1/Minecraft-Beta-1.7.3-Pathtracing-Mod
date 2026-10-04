@@ -67,7 +67,7 @@ public final class AutoTest {
         for (int i = 0; i < galleryMobEntities.size(); i++) { // gallery animals: stay put, face the camera
             net.minecraft.entity.Entity e = galleryMobEntities.get(i);
             double[] p = galleryMobs.get(i);
-            e.setPositionAndAngles(p[0], p[1], p[2], camYaw + 180f, 0f);
+            e.setPositionAndAngles(p[0], p[1], p[2], (float) p[3], 0f);
             e.prevX = e.lastTickX = p[0]; e.prevY = e.lastTickY = p[1]; e.prevZ = e.lastTickZ = p[2];
             e.prevYaw = e.yaw;
             e.velocityX = e.velocityY = e.velocityZ = 0;
@@ -125,6 +125,7 @@ public final class AutoTest {
                     chooseView(mc, sx + 0.5, top + 1.62, sz + 0.5);
                     mc.player.setPositionAndAngles(sx + 0.5, top + 1.62 + camLift, sz + 0.5, camYaw, camPitch);
                     lockX = mc.player.x; lockY = mc.player.y; lockZ = mc.player.z;
+                    spawnHerd(mc);
                     if (BetaPTConfig.autotestFullscreen && !org.lwjgl.opengl.Display.isFullscreen()) mc.toggleFullscreen();
                     testStartNanos = now;
                     PathTracer.INSTANCE.enabled = true;
@@ -379,6 +380,8 @@ public final class AutoTest {
 
         // M6: a few animals in front of the blocks (peaceful mode removes monsters straight away).
         // afterTick holds them in place, facing the camera, so both shots show the same pose.
+        for (net.minecraft.entity.Entity e : galleryMobEntities) e.markDead(); // the herd would stand inside the gallery
+        galleryMobEntities.clear();
         galleryMobs.clear();
         net.minecraft.entity.Entity[] mobs = {
                 new net.minecraft.entity.passive.PigEntity(mc.world), new net.minecraft.entity.passive.SheepEntity(mc.world),
@@ -389,11 +392,45 @@ public final class AutoTest {
             double x = X.applyAsInt(3, cols[i]) + 0.5, z = Z.applyAsInt(3, cols[i]) + 0.5;
             mobs[i].setPositionAndAngles(x, y1, z, camYaw + 180f, 0f);
             mc.world.spawnEntity(mobs[i]);
-            galleryMobs.add(new double[]{x, y1, z});
+            galleryMobs.add(new double[]{x, y1, z, camYaw + 180f});
             galleryMobEntities.add(mobs[i]);
         }
         galleryView = true;
         report.append("Shape gallery: ").append(place.size()).append(" blocks placed\n");
+    }
+
+    /**
+     * Animals scattered through the test view, 6 to 30 blocks out, so every shot (path traced,
+     * vanilla, each time of day) has some to compare. Held in place each tick like the
+     * player, so they don't wander between shots, and removed when the test ends.
+     */
+    private static void spawnHerd(Minecraft mc) {
+        double fx = -Math.sin(Math.toRadians(camYaw)), fz = Math.cos(Math.toRadians(camYaw));
+        double rx = -fz, rz = fx; // screen right
+        double[][] spots = {{6, -3}, {8, 3}, {10, -6}, {12, 1}, {14, 6}, {17, -2}, {20, 4}, {24, -5}, {28, 2}, {32, -1}};
+        float[] turn = {0, 60, 150, 220, 300, 30, 110, 260, 190, 330};
+        int placed = 0;
+        for (int i = 0; i < spots.length; i++) {
+            double x = lockX + fx * spots[i][0] + rx * spots[i][1], z = lockZ + fz * spots[i][0] + rz * spots[i][1];
+            int bx = (int) Math.floor(x), bz = (int) Math.floor(z);
+            int top = mc.world.getTopY(bx, bz);
+            int below = mc.world.getBlockId(bx, top - 1, bz);
+            if (below == 0 || below == 8 || below == 9 || below == 10 || below == 11) continue; // only on dry ground
+            net.minecraft.entity.Entity e = switch (i % 5) {
+                case 0 -> new net.minecraft.entity.passive.PigEntity(mc.world);
+                case 1 -> new net.minecraft.entity.passive.SheepEntity(mc.world);
+                case 2 -> new net.minecraft.entity.passive.CowEntity(mc.world);
+                case 3 -> new net.minecraft.entity.passive.ChickenEntity(mc.world);
+                default -> new net.minecraft.entity.passive.WolfEntity(mc.world);
+            };
+            float yaw = camYaw + turn[i];
+            e.setPositionAndAngles(bx + 0.5, top, bz + 0.5, yaw, 0f);
+            mc.world.spawnEntity(e);
+            galleryMobs.add(new double[]{bx + 0.5, top, bz + 0.5, yaw});
+            galleryMobEntities.add(e);
+            placed++;
+        }
+        report.append("Animals placed in view: ").append(placed).append('\n');
     }
 
     /** Put the recorded blocks back without triggering block updates, then delete the journal. */
@@ -563,6 +600,9 @@ public final class AutoTest {
 
     private static void finish(Minecraft mc) {
         stage = Stage.DONE;
+        for (net.minecraft.entity.Entity e : galleryMobEntities) e.markDead(); // in case the gallery never ran
+        galleryMobEntities.clear();
+        galleryMobs.clear();
         if (savedDifficulty >= 0) {
             mc.options.difficulty = savedDifficulty;
             if (mc.world != null) mc.world.difficulty = savedDifficulty;
