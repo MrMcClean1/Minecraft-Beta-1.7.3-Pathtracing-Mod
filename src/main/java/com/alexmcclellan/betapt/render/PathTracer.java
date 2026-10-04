@@ -145,7 +145,7 @@ public final class PathTracer {
             GL20.glUniform1f(loc(exposureProgram, "uKey"), 0.5f);
             GL20.glUniform1f(loc(exposureProgram, "uAdapt"), 0.45f);
             GL20.glUniform1f(loc(exposureProgram, "uMinExposure"), 0.1f);
-            GL20.glUniform1f(loc(exposureProgram, "uMaxExposure"), 3.0f);
+            GL20.glUniform1f(loc(exposureProgram, "uMaxExposure"), 2.0f); // caps how far nights get brightened (Beta-faithful default)
             GL43.glDispatchCompute(1, 1, 1);
             GL42.glMemoryBarrier(GL43.GL_SHADER_STORAGE_BARRIER_BIT);
 
