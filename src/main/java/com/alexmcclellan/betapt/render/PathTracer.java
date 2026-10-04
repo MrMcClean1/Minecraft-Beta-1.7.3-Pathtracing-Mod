@@ -38,6 +38,21 @@ public final class PathTracer {
     private int hdr;          // linear light, 16-bit float per channel
     private int skyFog;       // sky colour as Beta shows it (unaffected by exposure), alpha = how much of the pixel it covers
     private int exposureBuffer;
+
+    // ---- M5 denoiser ----
+    /** F9 toggles the denoiser, to compare against the raw 1-sample image. */
+    public boolean denoise = true;
+    private int temporalProgram, atrousProgram;
+    private int light, albedoTex, extraTex;              // written by the path tracer each frame
+    private final int[] geom = new int[2];               // this frame's and last frame's geometry (swapped each frame)
+    private final int[] accum = new int[2], moments = new int[2]; // running averages, same swapping
+    private final int[] filt = new int[2];               // spatial filter ping-pong
+    private int cur;                                     // which of each pair is "this frame"
+    private boolean historyValid;
+    private long lastPathNanos;
+    private Camera prevCam;
+    private float tanHalfFov, prevTanHalfFov;
+    private static final int[] ATROUS_STEPS = {1, 2, 4, 8, 16};
     private int frameIndex;
     private int image, fbo;
     private int width, height;
@@ -57,7 +72,10 @@ public final class PathTracer {
         pathProgram = ShaderUtil.loadCompute("pathtrace.comp");
         exposureProgram = ShaderUtil.loadCompute("exposure.comp");
         tonemapProgram = ShaderUtil.loadCompute("tonemap.comp");
-        if (program == 0 || traceProgram == 0 || pathProgram == 0 || exposureProgram == 0 || tonemapProgram == 0) {
+        temporalProgram = ShaderUtil.loadCompute("temporal.comp");
+        atrousProgram = ShaderUtil.loadCompute("atrous.comp");
+        if (program == 0 || traceProgram == 0 || pathProgram == 0 || exposureProgram == 0 || tonemapProgram == 0
+                || temporalProgram == 0 || atrousProgram == 0) {
             broken = true;
             BetaPT.LOGGER.error("Path tracer disabled: shader did not load");
             return;
@@ -76,6 +94,8 @@ public final class PathTracer {
             GL11.glDeleteTextures(image);
             GL11.glDeleteTextures(hdr);
             GL11.glDeleteTextures(skyFog);
+            for (int t : new int[]{light, albedoTex, extraTex, geom[0], geom[1], accum[0], accum[1], moments[0], moments[1], filt[0], filt[1]})
+                GL11.glDeleteTextures(t);
             GL30.glDeleteFramebuffers(fbo);
         }
         width = w;
@@ -92,6 +112,11 @@ public final class PathTracer {
         GL11.glBindTexture(GL11.GL_TEXTURE_2D, skyFog);
         GL42.glTexStorage2D(GL11.GL_TEXTURE_2D, 1, GL30.GL_RGBA16F, w, h);
         GL11.glBindTexture(GL11.GL_TEXTURE_2D, 0);
+        light = newImage(w, h); albedoTex = newImage(w, h); extraTex = newImage(w, h);
+        for (int i = 0; i < 2; i++) {
+            geom[i] = newImage(w, h); accum[i] = newImage(w, h); moments[i] = newImage(w, h); filt[i] = newImage(w, h);
+        }
+        historyValid = false;
 
         fbo = GL30.glGenFramebuffers();
         GL30.glBindFramebuffer(GL30.GL_READ_FRAMEBUFFER, fbo);
@@ -103,6 +128,89 @@ public final class PathTracer {
             broken = true;
         }
         BetaPT.LOGGER.info("Path tracer output resized to {}x{}", w, h);
+    }
+
+    /** A full-screen RGBA16F image for compute shaders (read and written with imageLoad/imageStore). */
+    private static int newImage(int w, int h) {
+        int t = GL11.glGenTextures();
+        GL11.glBindTexture(GL11.GL_TEXTURE_2D, t);
+        GL42.glTexStorage2D(GL11.GL_TEXTURE_2D, 1, GL30.GL_RGBA16F, w, h);
+        GL11.glTexParameteri(GL11.GL_TEXTURE_2D, GL11.GL_TEXTURE_MIN_FILTER, GL11.GL_NEAREST);
+        GL11.glTexParameteri(GL11.GL_TEXTURE_2D, GL11.GL_TEXTURE_MAG_FILTER, GL11.GL_NEAREST);
+        GL11.glBindTexture(GL11.GL_TEXTURE_2D, 0);
+        return t;
+    }
+
+    private static void bindImage(int unit, int tex, int access) {
+        GL42.glBindImageTexture(unit, tex, 0, false, 0, access, GL30.GL_RGBA16F);
+    }
+
+    private void cameraUniforms(int p, Camera cam) {
+        GL20.glUniform2i(loc(p, "uResolution"), width, height);
+        GL20.glUniform3f(loc(p, "uCamForward"), cam.fx, cam.fy, cam.fz);
+        GL20.glUniform3f(loc(p, "uCamRight"), cam.rx, cam.ry, cam.rz);
+        GL20.glUniform3f(loc(p, "uCamUp"), cam.ux, cam.uy, cam.uz);
+        GL20.glUniform1f(loc(p, "uTanHalfFov"), tanHalfFov);
+    }
+
+    /**
+     * M5: turn the noisy 1-sample light into a clean one, then combine it with the
+     * texture colours into the HDR image. See temporal.comp and atrous.comp.
+     */
+    private void denoiseAndCompose(Camera cam, long now, int groupsX, int groupsY) {
+        int prev = cur ^ 1;
+        final int R = GL15.GL_READ_ONLY, W = GL15.GL_WRITE_ONLY;
+        int input = light;
+        if (denoise) {
+            boolean valid = historyValid && prevCam != null && now - lastPathNanos < 250_000_000L
+                    && Math.abs(cam.x - prevCam.x) + Math.abs(cam.y - prevCam.y) + Math.abs(cam.z - prevCam.z) < 8.0;
+            GL20.glUseProgram(temporalProgram);
+            cameraUniforms(temporalProgram, cam);
+            Camera pc = prevCam != null ? prevCam : cam;
+            GL20.glUniform3f(loc(temporalProgram, "uPrevForward"), pc.fx, pc.fy, pc.fz);
+            GL20.glUniform3f(loc(temporalProgram, "uPrevRight"), pc.rx, pc.ry, pc.rz);
+            GL20.glUniform3f(loc(temporalProgram, "uPrevUp"), pc.ux, pc.uy, pc.uz);
+            GL20.glUniform1f(loc(temporalProgram, "uPrevTanHalfFov"), prevCam != null ? prevTanHalfFov : tanHalfFov);
+            GL20.glUniform3f(loc(temporalProgram, "uEyeDelta"), (float) (cam.x - pc.x), (float) (cam.y - pc.y), (float) (cam.z - pc.z));
+            GL20.glUniform1i(loc(temporalProgram, "uHistoryValid"), valid ? 1 : 0);
+            GL20.glUniform1f(loc(temporalProgram, "uMaxHistory"), 24f);
+            bindImage(0, light, R);
+            bindImage(1, geom[cur], R);
+            bindImage(2, accum[prev], R);
+            bindImage(3, moments[prev], R);
+            bindImage(4, geom[prev], R);
+            bindImage(5, accum[cur], W);
+            bindImage(6, moments[cur], W);
+            bindImage(7, filt[0], W);
+            GL43.glDispatchCompute(groupsX, groupsY, 1);
+            GL42.glMemoryBarrier(GL42.GL_SHADER_IMAGE_ACCESS_BARRIER_BIT);
+            input = filt[0];
+        }
+
+        GL20.glUseProgram(atrousProgram);
+        cameraUniforms(atrousProgram, cam);
+        bindImage(1, geom[cur], R);
+        bindImage(3, albedoTex, R);
+        bindImage(4, extraTex, R);
+        bindImage(5, hdr, W);
+        int passes = denoise ? ATROUS_STEPS.length : 1;
+        for (int i = 0; i < passes; i++) {
+            boolean last = i == passes - 1;
+            GL20.glUniform1i(loc(atrousProgram, "uStep"), denoise ? ATROUS_STEPS[i] : 0);
+            GL20.glUniform1i(loc(atrousProgram, "uFinal"), last ? 1 : 0);
+            int out = filt[(i + 1) & 1];
+            bindImage(0, input, R);
+            bindImage(2, out, W);
+            GL43.glDispatchCompute(groupsX, groupsY, 1);
+            GL42.glMemoryBarrier(GL42.GL_SHADER_IMAGE_ACCESS_BARRIER_BIT | GL42.GL_TEXTURE_FETCH_BARRIER_BIT);
+            input = out;
+        }
+
+        historyValid = denoise; // with the denoiser off, nothing was accumulated: start fresh when it comes back
+        prevCam = cam;
+        prevTanHalfFov = tanHalfFov;
+        lastPathNanos = now;
+        cur ^= 1;
     }
 
     /** Called from GameRendererMixin in place of Beta's world rendering. */
@@ -132,10 +240,16 @@ public final class PathTracer {
             if (sunrise != null) GL20.glUniform4f(loc(pathProgram, "uSunrise"), sunrise[0], sunrise[1], sunrise[2], sunrise[3]);
             else GL20.glUniform4f(loc(pathProgram, "uSunrise"), 0, 0, 0, 0);
             GL30.glBindBufferBase(GL43.GL_SHADER_STORAGE_BUFFER, 5, voxels.lightBuffer());
-            GL42.glBindImageTexture(0, hdr, 0, false, 0, GL15.GL_WRITE_ONLY, GL30.GL_RGBA16F);
-            GL42.glBindImageTexture(1, skyFog, 0, false, 0, GL15.GL_WRITE_ONLY, GL30.GL_RGBA16F);
+            bindImage(0, light, GL15.GL_WRITE_ONLY);
+            bindImage(1, skyFog, GL15.GL_WRITE_ONLY);
+            bindImage(2, albedoTex, GL15.GL_WRITE_ONLY);
+            bindImage(3, extraTex, GL15.GL_WRITE_ONLY);
+            bindImage(4, geom[cur], GL15.GL_WRITE_ONLY);
             GL43.glDispatchCompute(groupsX, groupsY, 1);
             GL42.glMemoryBarrier(GL42.GL_TEXTURE_FETCH_BARRIER_BIT | GL42.GL_SHADER_IMAGE_ACCESS_BARRIER_BIT | GL43.GL_SHADER_STORAGE_BARRIER_BIT);
+
+            // 1b. denoise the light and combine it with the textures into the HDR image
+            denoiseAndCompose(cam, now, groupsX, groupsY);
 
             // 2. adapt exposure to the scene
             GL20.glUseProgram(exposureProgram);
@@ -145,7 +259,7 @@ public final class PathTracer {
             GL20.glUniform1f(loc(exposureProgram, "uKey"), 0.5f);
             GL20.glUniform1f(loc(exposureProgram, "uAdapt"), 0.45f);
             GL20.glUniform1f(loc(exposureProgram, "uMinExposure"), 0.1f);
-            GL20.glUniform1f(loc(exposureProgram, "uMaxExposure"), 2.0f); // caps how far nights get brightened (Beta-faithful default)
+            GL20.glUniform1f(loc(exposureProgram, "uMaxExposure"), 1.25f); // caps how far nights get brightened (Beta-faithful default)
             GL43.glDispatchCompute(1, 1, 1);
             GL42.glMemoryBarrier(GL43.GL_SHADER_STORAGE_BARRIER_BIT);
 
@@ -165,7 +279,7 @@ public final class PathTracer {
             GL42.glMemoryBarrier(GL42.GL_FRAMEBUFFER_BARRIER_BIT);
         }
 
-        GL42.glBindImageTexture(0, 0, 0, false, 0, GL15.GL_WRITE_ONLY, GL11.GL_RGBA8);
+        for (int u = 0; u < 8; u++) GL42.glBindImageTexture(u, 0, 0, false, 0, GL15.GL_READ_ONLY, GL11.GL_RGBA8);
         for (int b = 1; b <= 6; b++) GL30.glBindBufferBase(GL43.GL_SHADER_STORAGE_BUFFER, b, 0);
         for (int unit = 4; unit >= 1; unit--) {
             GL13.glActiveTexture(GL13.GL_TEXTURE0 + unit);
@@ -209,7 +323,8 @@ public final class PathTracer {
         GL20.glUniform3f(loc(p, "uCamRight"), cam.rx, cam.ry, cam.rz);
         GL20.glUniform3f(loc(p, "uCamUp"), cam.ux, cam.uy, cam.uz);
         float fov = mc.camera.isInFluid(net.minecraft.block.material.Material.WATER) ? 60f : 70f;
-        GL20.glUniform1f(loc(p, "uTanHalfFov"), (float) Math.tan(Math.toRadians(fov) / 2.0));
+        tanHalfFov = (float) Math.tan(Math.toRadians(fov) / 2.0);
+        GL20.glUniform1f(loc(p, "uTanHalfFov"), tanHalfFov);
 
         net.minecraft.util.math.Vec3d skyC = mc.world.getSkyColor(mc.camera, tickDelta);
         net.minecraft.util.math.Vec3d fogC = mc.world.getFogColor(tickDelta);

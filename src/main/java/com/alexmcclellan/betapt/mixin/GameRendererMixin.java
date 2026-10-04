@@ -25,6 +25,7 @@ public class GameRendererMixin {
     @Shadow private Minecraft client;
     @Unique private static boolean betapt$toggleHeld;
     @Unique private static boolean betapt$cutawayHeld;
+    @Unique private static boolean betapt$denoiseHeld;
 
     @Inject(
             method = "renderFrame",
@@ -56,6 +57,11 @@ public class GameRendererMixin {
             PathTracer.INSTANCE.view = views[(PathTracer.INSTANCE.view.ordinal() + 1) % views.length];
         }
         betapt$cutawayHeld = f8;
+
+        // F9 turns the denoiser on and off (to compare with the raw grainy image).
+        boolean f9 = keysAllowed && Keyboard.isKeyDown(Keyboard.KEY_F9);
+        if (f9 && !betapt$denoiseHeld) PathTracer.INSTANCE.denoise = !PathTracer.INSTANCE.denoise;
+        betapt$denoiseHeld = f9;
 
         AutoTest.afterWorld(this.client);
     }
