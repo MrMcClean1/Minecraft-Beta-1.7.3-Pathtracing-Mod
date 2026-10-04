@@ -26,7 +26,8 @@ public final class PathTracer {
     public boolean broken; // set if the shader failed to load; we then fall back to vanilla
 
     /** F8 cycles: path traced, flat (M3 look), debug map (surface), debug map (cutaway at eye level). */
-    public enum View { PATH, FLAT, MAP_SURFACE, MAP_CUTAWAY }
+    public enum View { PATH, FLAT, MAP_SURFACE, MAP_CUTAWAY, VULKAN }
+    private int vkFbo, vkFboTex; // M8c: framebuffer around the texture the Vulkan tracer draws into
     public View view = View.PATH;
 
     /**
@@ -475,6 +476,19 @@ public final class PathTracer {
             fsrActive = useFsr && fsrUpscale(cam, now);
             if (!fsrActive) upscaleAndSharpen();
             stages.stamp(); // end of upscale + sharpen
+        } else if (view == View.VULKAN) {
+            // M8c: the GPU's ray-tracing hardware draws the frame through Vulkan (flat colours for now)
+            setupScene(mc, cam, tickDelta, traceProgram); // works out the field of view, sun and ray range
+            GL20.glUseProgram(0);
+            int tex = VkBridge.liveFrame(mc, cam, tanHalfFov, sunDir, maxDist, outW, outH, frameIndex++);
+            if (tex == 0) view = View.PATH; // couldn't run: back to the normal tracer (F3 shows why)
+            else if (tex != vkFboTex) {
+                if (vkFbo == 0) vkFbo = GL30.glGenFramebuffers();
+                GL30.glBindFramebuffer(GL30.GL_READ_FRAMEBUFFER, vkFbo);
+                GL30.glFramebufferTexture2D(GL30.GL_READ_FRAMEBUFFER, GL30.GL_COLOR_ATTACHMENT0, GL11.GL_TEXTURE_2D, tex, 0);
+                GL30.glBindFramebuffer(GL30.GL_READ_FRAMEBUFFER, 0);
+                vkFboTex = tex;
+            }
         } else {
             if (view == View.FLAT) setupScene(mc, cam, tickDelta, traceProgram);
             else setupMap(cam);
@@ -497,6 +511,12 @@ public final class PathTracer {
 
         if (view == View.PATH && !legacyFrame) {
             present();
+        } else if (view == View.VULKAN) {
+            GL30.glBindFramebuffer(GL30.GL_READ_FRAMEBUFFER, vkFbo);
+            GL30.glBindFramebuffer(GL30.GL_DRAW_FRAMEBUFFER, 0);
+            GL30.glBlitFramebuffer(0, 0, outW, outH, 0, 0, outW, outH, GL11.GL_COLOR_BUFFER_BIT, GL11.GL_NEAREST);
+            GL30.glBindFramebuffer(GL30.GL_FRAMEBUFFER, 0);
+            GL11.glClear(GL11.GL_DEPTH_BUFFER_BIT);
         } else {
             // Debug views: copy the image and clear depth, so Beta's entities draw on top of everything.
             GL30.glBindFramebuffer(GL30.GL_READ_FRAMEBUFFER, fbo);
