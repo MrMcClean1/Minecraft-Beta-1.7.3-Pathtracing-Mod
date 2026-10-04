@@ -1,10 +1,10 @@
 package com.alexmcclellan.betapt.render;
 
 import com.alexmcclellan.betapt.BetaPT;
-import net.minecraft.block.material.Material;
 import net.minecraft.client.Minecraft;
-import net.minecraft.entity.LivingEntity;
 import org.lwjgl.opengl.GL11;
+import org.lwjgl.opengl.GL12;
+import org.lwjgl.opengl.GL13;
 import org.lwjgl.opengl.GL15;
 import org.lwjgl.opengl.GL20;
 import org.lwjgl.opengl.GL30;
@@ -25,6 +25,11 @@ public final class PathTracer {
     public boolean enabled = true;
     public boolean broken; // set if the shader failed to load; we then fall back to vanilla
 
+    /** F8: map shows the surface (false) or cuts away everything above eye level (true). */
+    public boolean cutaway;
+
+    public final VoxelWorld voxels = new VoxelWorld();
+    private final BlockPalette palette = new BlockPalette();
     private int program;
     private int image, fbo;
     private int width, height;
@@ -38,14 +43,15 @@ public final class PathTracer {
         return enabled && !broken;
     }
 
-    private void init() {
-        program = ShaderUtil.loadCompute("test_pattern.comp");
+    private void init(Minecraft mc) {
+        program = ShaderUtil.loadCompute("voxel_map.comp");
         if (program == 0) {
             broken = true;
             BetaPT.LOGGER.error("Path tracer disabled: shader did not load");
             return;
         }
         timer = new GpuTimer();
+        palette.build(mc);
     }
 
     private void resize(int w, int h) {
@@ -74,7 +80,7 @@ public final class PathTracer {
 
     /** Called from GameRendererMixin in place of Beta's world rendering. */
     public void renderFrame(Minecraft mc, float tickDelta) {
-        if (program == 0 && !broken) init();
+        if (program == 0 && !broken) init(mc);
         if (broken) return;
         if (mc.displayWidth != width || mc.displayHeight != height) resize(mc.displayWidth, mc.displayHeight);
         if (broken) return;
@@ -84,26 +90,31 @@ public final class PathTracer {
         lastFrameNanos = now;
 
         Camera cam = Camera.from(mc.camera, tickDelta);
-        LivingEntity eye = mc.camera;
-        float fov = eye.isInFluid(Material.WATER) ? 60f : 70f;
-        float sunAngle = mc.world.getTime(tickDelta) * (float) (Math.PI * 2.0);
+        voxels.update(mc.world, cam.x, cam.z);
 
         timer.begin();
         GL20.glUseProgram(program);
         GL20.glUniform2i(loc("uResolution"), width, height);
         GL20.glUniform3f(loc("uCamPos"), (float) cam.x, (float) cam.y, (float) cam.z);
-        GL20.glUniform3f(loc("uCamForward"), cam.fx, cam.fy, cam.fz);
-        GL20.glUniform3f(loc("uCamRight"), cam.rx, cam.ry, cam.rz);
-        GL20.glUniform3f(loc("uCamUp"), cam.ux, cam.uy, cam.uz);
-        GL20.glUniform1f(loc("uTanHalfFov"), (float) Math.tan(Math.toRadians(fov) / 2.0));
-        GL20.glUniform1f(loc("uTime"), (now % 1_000_000_000_000L) / 1.0e9f);
-        GL20.glUniform3f(loc("uSunDir"), (float) -Math.sin(sunAngle), (float) Math.cos(sunAngle), 0f);
+        GL20.glUniform2f(loc("uCamDirXZ"), cam.fx, cam.fz);
+        GL20.glUniform1f(loc("uBlocksPerPixel"), 320f / height); // about 320 blocks top to bottom
+        GL20.glUniform1i(loc("uStartY"), cutaway ? Math.min(127, (int) Math.floor(cam.y) + 1) : 127);
+
+        GL13.glActiveTexture(GL13.GL_TEXTURE1);
+        GL11.glBindTexture(GL12.GL_TEXTURE_3D, voxels.texture());
+        GL20.glUniform1i(loc("uVoxels"), 1);
+        GL30.glBindBufferBase(GL43.GL_SHADER_STORAGE_BUFFER, 1, palette.buffer());
+        GL30.glBindBufferBase(GL43.GL_SHADER_STORAGE_BUFFER, 2, voxels.slotBuffer());
 
         GL42.glBindImageTexture(0, image, 0, false, 0, GL15.GL_WRITE_ONLY, GL11.GL_RGBA8);
         GL43.glDispatchCompute((width + 7) / 8, (height + 7) / 8, 1);
         GL42.glMemoryBarrier(GL42.GL_FRAMEBUFFER_BARRIER_BIT);
 
         GL42.glBindImageTexture(0, 0, 0, false, 0, GL15.GL_WRITE_ONLY, GL11.GL_RGBA8);
+        GL30.glBindBufferBase(GL43.GL_SHADER_STORAGE_BUFFER, 1, 0);
+        GL30.glBindBufferBase(GL43.GL_SHADER_STORAGE_BUFFER, 2, 0);
+        GL11.glBindTexture(GL12.GL_TEXTURE_3D, 0);
+        GL13.glActiveTexture(GL13.GL_TEXTURE0); // Beta assumes texture unit 0 is active
         GL20.glUseProgram(0);
 
         // Copy the traced image onto the screen.
