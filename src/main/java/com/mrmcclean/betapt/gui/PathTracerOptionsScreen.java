@@ -47,7 +47,7 @@ public class PathTracerOptionsScreen extends Screen {
     }
 
     private String enabledText() { return "Path tracer: " + (PathTracer.INSTANCE.enabled ? "ON" : "OFF"); }
-    private String mobText() { return "Mob shadows: " + (PathTracer.INSTANCE.entityShadows ? "ON" : "OFF"); }
+    private String mobText() { return "Path-traced mobs: " + (PathTracer.INSTANCE.entityShadows ? "ON" : "OFF"); }
     private String denoiseText() { return "Denoiser: " + (PathTracer.INSTANCE.denoise ? "ON" : "OFF"); }
 
     @Override
