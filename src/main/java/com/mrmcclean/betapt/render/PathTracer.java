@@ -334,7 +334,7 @@ public final class PathTracer {
 
         for (int u = 0; u < 8; u++) GL42.glBindImageTexture(u, 0, 0, false, 0, GL15.GL_READ_ONLY, GL11.GL_RGBA8);
         for (int b = 1; b <= 6; b++) GL30.glBindBufferBase(GL43.GL_SHADER_STORAGE_BUFFER, b, 0);
-        for (int unit = 4; unit >= 1; unit--) {
+        for (int unit = 5; unit >= 1; unit--) {
             GL13.glActiveTexture(GL13.GL_TEXTURE0 + unit);
             GL11.glBindTexture(GL11.GL_TEXTURE_2D, 0);
             GL11.glBindTexture(GL12.GL_TEXTURE_3D, 0);
@@ -438,6 +438,7 @@ public final class PathTracer {
         bindTexture(1, GL12.GL_TEXTURE_3D, voxels.texture());
         bindTexture(3, GL11.GL_TEXTURE_2D, voxels.grassTexture());
         bindTexture(4, GL11.GL_TEXTURE_2D, voxels.foliageTexture());
+        bindTexture(5, GL12.GL_TEXTURE_3D, voxels.brickTexture());
         GL30.glBindBufferBase(GL43.GL_SHADER_STORAGE_BUFFER, 2, voxels.slotBuffer());
         GL30.glBindBufferBase(GL43.GL_SHADER_STORAGE_BUFFER, 3, blocks.infoBuffer());
         GL30.glBindBufferBase(GL43.GL_SHADER_STORAGE_BUFFER, 4, blocks.boxBuffer());

@@ -26,6 +26,7 @@ layout(binding = 1) uniform usampler3D uVoxels;
 layout(binding = 2) uniform sampler2D uAtlas;
 layout(binding = 3) uniform sampler2D uGrass;
 layout(binding = 4) uniform sampler2D uFoliage;
+layout(binding = 5) uniform usampler3D uBricks; // M7: 1 = something in this 4x4x4 brick, 0 = all air
 
 layout(std430, binding = 2) readonly buffer Slots  { ivec2 slotChunk[]; };
 layout(std430, binding = 3) readonly buffer Info   { uint blockInfo[]; };
@@ -77,6 +78,12 @@ float rnd() { rngState = pcg(rngState); return float(rngState) * (1.0 / 42949672
 bool chunkLoaded(ivec3 b) {
     ivec2 c = ivec2(b.x >> 4, b.z >> 4);
     return slotChunk[(c.x & (SLOTS - 1)) + (c.y & (SLOTS - 1)) * SLOTS] == c;
+}
+// True if the 4x4x4 brick around cell b (relative to uCamBlock) is all air, or not loaded.
+bool brickEmpty(ivec3 b) {
+    ivec3 w = b + uCamBlock;
+    if (w.y < 0 || w.y >= 128 || !chunkLoaded(w)) return true;
+    return texelFetch(uBricks, ivec3((w.x & (SIZE - 1)) >> 2, w.y >> 2, (w.z & (SIZE - 1)) >> 2), 0).r == 0u;
 }
 uint voxel(ivec3 b) { // b relative to uCamBlock
     ivec3 w = b + uCamBlock;
@@ -183,6 +190,19 @@ Hit trace(vec3 o, vec3 d, float maxT, bool primary) {
         float tExit = min(min(tMax.x, tMax.y), tMax.z);
         int wy = cell.y + uCamBlock.y;
         if ((wy < 0 && stepDir.y <= 0) || (wy >= 128 && stepDir.y >= 0) || t > maxT) break;
+
+        // M7 empty-space skipping: a whole brick of air is crossed in one hop to where the ray leaves it.
+        if (brickEmpty(cell)) {
+            insideTranslucent = 0u;
+            if (waterEnter >= 0.0) { h.transmit *= exp(-WATER_ABSORB * max(t - waterEnter, 0.0)); waterEnter = -1.0; }
+            vec3 bmin = vec3(((cell + uCamBlock) & ivec3(~3)) - uCamBlock);
+            vec3 exitPlane = mix(bmin, bmin + 4.0, greaterThan(d, vec3(0.0)));
+            vec3 tExit3 = (exitPlane - o) * invD;
+            t = max(min(min(tExit3.x, tExit3.y), tExit3.z), t);
+            cell = ivec3(floor(o + d * (t + 1e-4)));
+            tMax = (vec3(cell) + vec3(max(stepDir, ivec3(0))) - o) * invD;
+            continue;
+        }
 
         uint v = voxel(cell);
         uint id = v & 255u;
