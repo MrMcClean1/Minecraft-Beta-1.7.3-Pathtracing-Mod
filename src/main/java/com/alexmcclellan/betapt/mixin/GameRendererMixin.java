@@ -32,6 +32,7 @@ public class GameRendererMixin {
     @Unique private static boolean betapt$toggleHeld;
     @Unique private static boolean betapt$cutawayHeld;
     @Unique private static boolean betapt$denoiseHeld;
+    @Unique private static boolean betapt$lookHeld;
 
     /** The first glClear wipes colour and depth before Beta draws: the path tracer fills both itself. */
     @Redirect(method = "renderFrame", at = @At(value = "INVOKE", target = "Lorg/lwjgl/opengl/GL11;glClear(I)V", ordinal = 0))
@@ -85,6 +86,14 @@ public class GameRendererMixin {
         boolean f9 = keysAllowed && Keyboard.isKeyDown(Keyboard.KEY_F9);
         if (f9 && !betapt$denoiseHeld) PathTracer.INSTANCE.denoise = !PathTracer.INSTANCE.denoise;
         betapt$denoiseHeld = f9;
+
+        // F10 steps the look slider: 0% (Beta) -> 25% (default) -> 50% -> 75% -> 100% (realistic) -> 0%.
+        boolean f10 = keysAllowed && Keyboard.isKeyDown(Keyboard.KEY_F10);
+        if (f10 && !betapt$lookHeld) {
+            float r = Math.round(PathTracer.INSTANCE.realism * 4f) / 4f + 0.25f;
+            PathTracer.INSTANCE.realism = r > 1.001f ? 0f : r;
+        }
+        betapt$lookHeld = f10;
 
         AutoTest.afterWorld(this.client);
     }
