@@ -42,10 +42,20 @@ public class PathTracerOptionsScreen extends Screen {
         // trace distance: Auto (Beta's render distance), then 32 .. 240 blocks in 16s, then 248 (the most the GPU copy holds)
         this.buttons.add(new PtSlider(11, right, top + 96, distanceToSlider(pt.traceDistance), 15,
                 v -> "Trace distance: " + distanceName(sliderToDistance(v)), v -> pt.traceDistance = sliderToDistance(v)));
+        // presets: Beta -> Faithful -> Realistic; shows "Custom" once something is changed by hand
+        presetButton = new ButtonWidget(12, left, top + 120, 310, 20, presetText());
+        this.buttons.add(presetButton);
         // Reset and Done share the last row: at 2560x1440 with GUI Scale on Auto the screen is only
         // 240 units tall, and a separate Done row below the help text would fall off the bottom
-        this.buttons.add(new ButtonWidget(5, left, top + 120, 150, 20, "Reset to defaults"));
-        this.buttons.add(new ButtonWidget(200, right, top + 120, 150, 20, "Done"));
+        this.buttons.add(new ButtonWidget(5, left, top + 144, 150, 20, "Reset to defaults"));
+        this.buttons.add(new ButtonWidget(200, right, top + 144, 150, 20, "Done"));
+    }
+
+    private ButtonWidget presetButton;
+
+    private String presetText() {
+        PathTracer.Preset p = PathTracer.INSTANCE.preset();
+        return "Preset: " + (p == null ? "Custom" : p.label);
     }
 
     static int sliderToDistance(float v) {
@@ -81,6 +91,12 @@ public class PathTracerOptionsScreen extends Screen {
             case 1 -> { pt.enabled = !pt.enabled; b.text = enabledText(); }
             case 2 -> { pt.denoise = !pt.denoise; b.text = denoiseText(); }
             case 8 -> { pt.entityShadows = !pt.entityShadows; b.text = mobText(); }
+            case 12 -> {
+                PathTracer.Preset p = pt.preset();
+                PathTracer.Preset[] all = PathTracer.Preset.values();
+                pt.apply(p == null ? PathTracer.Preset.FAITHFUL : all[(p.ordinal() + 1) % all.length]);
+                this.init(); // the sliders move to the preset's values
+            }
             case 9 -> { pt.upscaler = (pt.upscaler + 1) % 3; b.text = upscalerText(); } // FSR -> Basic -> OFF
             case 5 -> {
                 pt.realism = PathTracer.DEFAULT_REALISM;
@@ -106,11 +122,10 @@ public class PathTracerOptionsScreen extends Screen {
     public void render(int mouseX, int mouseY, float delta) {
         this.renderBackground();
         this.drawCenteredTextWithShadow(this.textRenderer, "Path Tracer Settings", this.width / 2, 20, 0xFFFFFF);
-        int y = this.height / 6 + 146;
-        this.drawCenteredTextWithShadow(this.textRenderer, "Look: Beta keeps Beta's brightness, nights and soft shadows.", this.width / 2, y, 0xA0A0A0);
-        this.drawCenteredTextWithShadow(this.textRenderer, "Realistic: real moonlight, pitch-black caves, strong eye adjustment.", this.width / 2, y + 11, 0xA0A0A0);
-        this.drawCenteredTextWithShadow(this.textRenderer, "Render scale: under 100% is faster; FSR 3.1 restores the detail.", this.width / 2, y + 22, 0xA0A0A0);
-        this.drawCenteredTextWithShadow(this.textRenderer, "Hotkeys: F7 path tracer, F9 denoiser, F10 look.", this.width / 2, y + 39, 0xA0A0A0);
+        if (presetButton != null) presetButton.text = presetText(); // turns to "Custom" as soon as a slider moves
+        int y = this.height / 6 + 170;
+        this.drawCenteredTextWithShadow(this.textRenderer, "Presets set the look, light, cloud shadows and mobs.", this.width / 2, y, 0xA0A0A0);
+        this.drawCenteredTextWithShadow(this.textRenderer, "Hotkeys: F7 path tracer, F9 denoiser, F10 look.", this.width / 2, y + 11, 0xA0A0A0);
         super.render(mouseX, mouseY, delta);
     }
 }
