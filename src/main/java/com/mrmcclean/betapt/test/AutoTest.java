@@ -97,8 +97,8 @@ public final class AutoTest {
                     // wherever the player was left last time.
                     int sx = mc.world.getProperties().getSpawnX(), sz = mc.world.getProperties().getSpawnZ();
                     int top = mc.world.getTopY(sx, sz);
-                    mc.player.setPositionAndAngles(sx + 0.5, top + 1.62, sz + 0.5,
-                            BetaPTConfig.autotestYaw, BetaPTConfig.autotestPitch);
+                    chooseView(mc, sx + 0.5, top + 1.62, sz + 0.5);
+                    mc.player.setPositionAndAngles(sx + 0.5, top + 1.62 + camLift, sz + 0.5, camYaw, camPitch);
                     lockX = mc.player.x; lockY = mc.player.y; lockZ = mc.player.z;
                     if (BetaPTConfig.autotestFullscreen && !org.lwjgl.opengl.Display.isFullscreen()) mc.toggleFullscreen();
                     testStartNanos = now;
@@ -108,7 +108,8 @@ public final class AutoTest {
                             .append("GPU: ").append(GlProbe.renderer).append(" | GL ").append(GlProbe.glVersion).append('\n')
                             .append("Window: ").append(mc.displayWidth).append('x').append(mc.displayHeight).append('\n')
                             .append(String.format("Player: x=%.2f y=%.2f z=%.2f yaw=%.1f pitch=%.1f%n",
-                                    mc.player.x, mc.player.y, mc.player.z, BetaPTConfig.autotestYaw, BetaPTConfig.autotestPitch));
+                                    mc.player.x, mc.player.y, mc.player.z, camYaw, camPitch))
+                            .append(viewNote).append('\n');
                     next(Stage.WARMUP, BetaPTConfig.autotestWarmupSeconds);
                 }
             }
@@ -200,7 +201,10 @@ public final class AutoTest {
      * frame must show it, and the one after restoring must not.
      */
     private static void placeMarker(Minecraft mc) {
-        int cx = (int) Math.floor(mc.player.x), cz = (int) Math.floor(mc.player.z) + 24; // in front of the camera (yaw 0 looks south)
+        // Straight ahead of the camera, close enough to be in the open part of the view.
+        double fx = -Math.sin(Math.toRadians(camYaw)), fz = Math.cos(Math.toRadians(camYaw));
+        double dist = Math.max(10, Math.min(24, camOpen * 0.5));
+        int cx = (int) Math.floor(mc.player.x + fx * dist), cz = (int) Math.floor(mc.player.z + fz * dist);
         markerUndo.clear();
         for (int dz = -7; dz <= 7; dz++) {
             for (int dx = -7; dx <= 7; dx++) {
@@ -266,6 +270,47 @@ public final class AutoTest {
         }
     }
 
+    private static float camYaw, camPitch;
+    private static double camLift, camOpen;
+    private static String viewNote = "";
+
+    /**
+     * Picks where the camera looks. A benchmark that stares at a wall 3 blocks away only
+     * measures the easy case (every ray stops at once), so with autotest.yaw=auto we try
+     * 16 compass directions at 3 heights and keep the one that sees farthest.
+     */
+    private static void chooseView(Minecraft mc, double x, double eyeY, double z) {
+        camPitch = BetaPTConfig.autotestPitch;
+        if (!Float.isNaN(BetaPTConfig.autotestYaw)) {
+            camYaw = BetaPTConfig.autotestYaw; camLift = 0; camOpen = 24;
+            viewNote = "View: fixed yaw from config";
+            return;
+        }
+        double bestScore = -1;
+        for (double lift : new double[]{0, 4, 8}) {
+            for (int i = 0; i < 16; i++) {
+                float yaw = i * 22.5f;
+                double open = sightline(mc, x, eyeY + lift, z, yaw, 0) + sightline(mc, x, eyeY + lift, z, yaw, 6);
+                double score = open - lift * 4; // prefer standing on the ground when it is nearly as good
+                if (score > bestScore) { bestScore = score; camYaw = yaw; camLift = lift; camOpen = open * 0.5; }
+            }
+        }
+        viewNote = String.format("View: auto, yaw %.1f, %.0f blocks above ground, sees ~%.0f blocks", camYaw, camLift, camOpen);
+    }
+
+    /** How far a ray from (x, y, z) travels before it enters a non-air block, capped at 96. */
+    private static double sightline(Minecraft mc, double x, double y, double z, float yaw, float pitchDown) {
+        double p = Math.toRadians(pitchDown), w = Math.toRadians(yaw);
+        double dx = -Math.sin(w) * Math.cos(p), dy = -Math.sin(p), dz = Math.cos(w) * Math.cos(p);
+        for (double t = 0.5; t < 96; t += 0.5) {
+            int by = (int) Math.floor(y + dy * t);
+            if (by < 0) return t;
+            if (by > 127) return 96;
+            if (mc.world.getBlockId((int) Math.floor(x + dx * t), by, (int) Math.floor(z + dz * t)) != 0) return t;
+        }
+        return 96;
+    }
+
     private static void startSweep(Minecraft mc, Stage s) {
         next(s, 2.5); // 2.5 s per time of day: lets auto exposure settle
         sweepIndex = 0;
@@ -273,14 +318,15 @@ public final class AutoTest {
     }
 
     private static void keepLooking(Minecraft mc) {
-        mc.player.yaw = mc.player.prevYaw = BetaPTConfig.autotestYaw;
-        mc.player.pitch = mc.player.prevPitch = BetaPTConfig.autotestPitch;
+        mc.player.yaw = mc.player.prevYaw = camYaw;
+        mc.player.pitch = mc.player.prevPitch = camPitch;
         // Hold the player in place so walking during the test can't change the scene.
         mc.player.setPosition(lockX, lockY, lockZ);
         mc.player.prevX = mc.player.lastTickX = lockX;
         mc.player.prevY = mc.player.lastTickY = lockY;
         mc.player.prevZ = mc.player.lastTickZ = lockZ;
         mc.player.velocityX = mc.player.velocityY = mc.player.velocityZ = 0;
+        mc.player.fallDistance = 0; // the camera may hover a few blocks up; no fall damage when released
     }
 
     private static void next(Stage s, double seconds) {
