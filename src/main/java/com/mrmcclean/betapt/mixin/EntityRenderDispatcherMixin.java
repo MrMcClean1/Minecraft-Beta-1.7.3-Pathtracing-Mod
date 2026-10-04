@@ -13,7 +13,7 @@ import org.spongepowered.asm.mixin.injection.callback.CallbackInfo;
 public class EntityRenderDispatcherMixin {
     @Inject(method = "render(Lnet/minecraft/entity/Entity;DDDFF)V", at = @At("HEAD"))
     private void betapt$entityStart(Entity entity, double x, double y, double z, float yaw, float tickDelta, CallbackInfo ci) {
-        EntityCapture.beginEntity(x, y, z);
+        EntityCapture.beginEntity(entity, tickDelta, x, y, z);
     }
 
     @Inject(method = "render(Lnet/minecraft/entity/Entity;DDDFF)V", at = @At("RETURN"))

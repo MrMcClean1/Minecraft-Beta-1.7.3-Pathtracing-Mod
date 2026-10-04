@@ -81,6 +81,22 @@ public final class EntityCapture {
         readyEntityCount = entityCount;
     }
 
+    private static float entityBrightness = 1f;
+    private static final FloatBuffer colorBuf = BufferUtils.createFloatBuffer(16);
+
+    /**
+     * Beta passes its own lighting (the mob's light level) through the drawing colour for
+     * overlays like sheep wool and the red hurt flash. We divide it back out, because the
+     * path tracer does its own lighting.
+     */
+    public static void beginEntity(net.minecraft.entity.Entity entity, float tickDelta, double x, double y, double z) {
+        entityBrightness = 1f;
+        if (active && entity != null) {
+            try { entityBrightness = Math.max(0.05f, entity.getBrightnessAtEyes(tickDelta)); } catch (Throwable ignored) {}
+        }
+        beginEntity(x, y, z);
+    }
+
     public static void beginEntity(double x, double y, double z) {
         inEntity = false;
         if (!active || entityCount >= MAX_ENTITIES) return;
@@ -132,11 +148,28 @@ public final class EntityCapture {
         }
         double[] inv = invert3(a);
         if (inv == null) return;
-        float[] alb = albedoOfBoundTexture();
-        int layer = skinLayerOfBoundTexture();
+        // the drawing colour, with Beta's lighting divided back out (dyed wool, hurt flash, creeper flash)
+        GL11.glGetFloat(GL11.GL_CURRENT_COLOR, colorBuf);
+        double tr = Math.min(1.0, colorBuf.get(0) / entityBrightness), tg = Math.min(1.0, colorBuf.get(1) / entityBrightness),
+                tb = Math.min(1.0, colorBuf.get(2) / entityBrightness), alpha = colorBuf.get(3);
+        tr = Math.pow(tr, 2.2); tg = Math.pow(tg, 2.2); tb = Math.pow(tb, 2.2);
+        boolean textured = GL11.glIsEnabled(GL11.GL_TEXTURE_2D);
+        double layer, cr, cg, cb;
+        if (!textured) {
+            // an untextured overlay drawn over the mob (red hurt flash, white creeper flash): a tint, not a box of its own
+            layer = -2; cr = tr; cg = tg; cb = tb;
+        } else {
+            layer = skinLayerOfBoundTexture();
+            if (layer < 0) {
+                float[] alb = albedoOfBoundTexture();
+                cr = alb[0] * tr; cg = alb[1] * tg; cb = alb[2] * tb;
+            } else {
+                cr = tr; cg = tg; cb = tb; // multiplies the skin's own colours
+            }
+        }
         boxes[boxCount++] = new double[]{wx, wy, wz, inv[0], inv[1], inv[2], inv[3], inv[4], inv[5], inv[6], inv[7], inv[8],
-                Math.abs(x1 - x0) * 0.5, Math.abs(y1 - y0) * 0.5, Math.abs(z1 - z0) * 0.5, alb[0], alb[1], alb[2],
-                layer, texU, texV, mirror ? 1 : 0, sx + sy * 256 + sz * 65536};
+                Math.abs(x1 - x0) * 0.5, Math.abs(y1 - y0) * 0.5, Math.abs(z1 - z0) * 0.5, cr, cg, cb,
+                layer, texU, texV, mirror ? 1 : 0, sx + sy * 256 + sz * 65536, alpha};
         entCount[entityCount]++;
     }
 
@@ -155,7 +188,7 @@ public final class EntityCapture {
             b.put((float) (x[0] - camBlockX)).put((float) (x[1] - camBlockY)).put((float) (x[2] - camBlockZ)).put((float) x[12]);
             b.put((float) x[3]).put((float) x[4]).put((float) x[5]).put((float) x[13]);
             b.put((float) x[6]).put((float) x[7]).put((float) x[8]).put((float) x[14]);
-            b.put((float) x[9]).put((float) x[10]).put((float) x[11]).put(0f);
+            b.put((float) x[9]).put((float) x[10]).put((float) x[11]).put((float) x[23]); // .w: overlay opacity
             b.put((float) x[15]).put((float) x[16]).put((float) x[17]).put((float) x[18]);
             b.put((float) x[19]).put((float) x[20]).put((float) x[21]).put((float) x[22]);
         }
