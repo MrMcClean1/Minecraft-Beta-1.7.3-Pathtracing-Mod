@@ -131,7 +131,8 @@ public final class AutoTest {
                     mc.world.difficulty = 0;
                     // Always test from the same spot: standing on the ground at the world spawn,
                     // wherever the player was left last time.
-                    int sx = mc.world.getProperties().getSpawnX(), sz = mc.world.getProperties().getSpawnZ();
+                    int sx = BetaPTConfig.autotestX != null ? BetaPTConfig.autotestX : mc.world.getProperties().getSpawnX();
+                    int sz = BetaPTConfig.autotestZ != null ? BetaPTConfig.autotestZ : mc.world.getProperties().getSpawnZ();
                     int top = mc.world.getTopY(sx, sz);
                     chooseView(mc, sx + 0.5, top + 1.62, sz + 0.5);
                     mc.player.setPositionAndAngles(sx + 0.5, top + 1.62 + camLift, sz + 0.5, camYaw, camPitch);

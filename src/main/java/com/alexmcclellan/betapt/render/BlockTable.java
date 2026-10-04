@@ -111,7 +111,7 @@ public final class BlockTable {
                         // Prefer the world-aware lookup: grass, furnaces, dispensers, chests and stairs
                         // only give the right face textures that way.
                         try {
-                            tex[side] = b.getTextureId(view, 0, 64, 0, side) & 255;
+                            tex[side] = Math.abs(b.getTextureId(view, 0, 64, 0, side)) & 255; // doors return a negative tile to mean "mirrored"
                         } catch (Throwable t) {
                             try {
                                 tex[side] = b.getTexture(side, meta) & 255;
