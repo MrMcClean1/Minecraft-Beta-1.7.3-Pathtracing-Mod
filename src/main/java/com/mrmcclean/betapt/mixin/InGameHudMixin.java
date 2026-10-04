@@ -51,7 +51,7 @@ public abstract class InGameHudMixin extends DrawContext {
                 case FLAT -> "flat (M3 look)";
                 case MAP_SURFACE -> "debug map, surface";
                 case MAP_CUTAWAY -> "debug map, cutaway at eye level";
-                case VULKAN -> "path traced on RT hardware (Vulkan; Beta draws mobs for now)";
+                case VULKAN -> "path traced on RT hardware (Vulkan)";
             };
             this.drawTextWithShadow(text, "View: " + v + " (F8 to switch), " + pt.voxels.lightCount + " light blocks nearby", 2, y += 10, info);
             this.drawTextWithShadow(text, "Denoiser: " + (pt.denoise ? "on" : "off") + " (F9 to switch), look: "
@@ -59,8 +59,9 @@ public abstract class InGameHudMixin extends DrawContext {
             if (pt.view == PathTracer.View.VULKAN || com.mrmcclean.betapt.render.VkBridge.liveError != null)
                 this.drawTextWithShadow(text, com.mrmcclean.betapt.render.VkBridge.liveError != null
                         ? "Vulkan: " + com.mrmcclean.betapt.render.VkBridge.liveError
-                        : String.format("Vulkan trace %.2f ms GPU, %d chunks sent this frame", com.mrmcclean.betapt.render.VkBridge.liveGpuMs,
-                        com.mrmcclean.betapt.render.VkBridge.chunksSent), 2, y += 10, info);
+                        : String.format("Vulkan %.2f ms GPU, %.2f ms CPU, chunks %d sent / %d built", com.mrmcclean.betapt.render.VkBridge.liveGpuMs,
+                        com.mrmcclean.betapt.render.VkBridge.liveCpuMs, com.mrmcclean.betapt.render.VkBridge.chunksSent,
+                        com.mrmcclean.betapt.render.VkBridge.chunksMeshed), 2, y += 10, info);
             if (pt.pathView()) this.drawTextWithShadow(text, "GPU stages: " + pt.stageSummary(), 2, y += 10, info);
             if (pt.pathView()) this.drawTextWithShadow(text, "Upscaler: " + (pt.upscaler == PathTracer.UPSCALER_OFF ? "off (native)" : (pt.fsrActive ? "AMD FSR 3.1" : "basic")
                     + ", render scale " + Math.round(pt.renderScale * 100) + "%") + ", trace distance " + Math.round(pt.maxDist) + " blocks"

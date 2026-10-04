@@ -28,7 +28,7 @@ import java.util.Arrays;
  * comparison, writes a report to .minecraft/betapt/, and quits.
  */
 public final class AutoTest {
-    private enum Stage { WAIT_TITLE, LOADING, WARMUP, SAMPLE_PT, PROBE_PT, VK_PROBE, VK_LIVE, RAW_PT, MARKER_PLACED, MARKER_RESTORED, PAN_PT, SWEEP_PT, LOOK_PT, SWITCH_VANILLA, SAMPLE_VANILLA, SWEEP_VANILLA, GALLERY_VANILLA, GALLERY_PT, FLASH_PT, FLASH_VANILLA, MENU, DONE }
+    private enum Stage { WAIT_TITLE, LOADING, WARMUP, SAMPLE_PT, PROBE_PT, VK_PROBE, VK_LIVE, RAW_PT, MARKER_PLACED, MARKER_RESTORED, PAN_PT, SWEEP_PT, LOOK_PT, SWITCH_VANILLA, SAMPLE_VANILLA, SWEEP_VANILLA, GALLERY_VANILLA, GALLERY_PT, FLASH_PT, FLASH_VK, FLASH_VANILLA, MENU, DONE }
 
     // Times of day photographed in both renderers: Beta time 6000 is noon, 12000 sunset, 18000 midnight.
     private static final long[] SWEEP_TIMES = {6000, 12000, 12800, 18000, 23300};
@@ -205,7 +205,7 @@ public final class AutoTest {
     /** Called after the world has been drawn each frame (by either renderer), before the HUD. */
     public static void afterWorld(Minecraft mc) {
         if (!BetaPTConfig.autotest || stage == Stage.DONE) return;
-        PathTracer.INSTANCE.snapExposure = stage == Stage.SWEEP_PT || stage == Stage.LOOK_PT || stage == Stage.GALLERY_PT || stage == Stage.FLASH_PT;
+        PathTracer.INSTANCE.snapExposure = stage == Stage.SWEEP_PT || stage == Stage.LOOK_PT || stage == Stage.GALLERY_PT || stage == Stage.FLASH_PT || stage == Stage.FLASH_VK;
         if (mc.world != null && mc.world.isRemote && stage != Stage.WAIT_TITLE) {
             // Joined a server mid-test: the test only makes sense in its own singleplayer world.
             BetaPT.LOGGER.warn("Autotest stopped: switched to multiplayer");
@@ -321,17 +321,27 @@ public final class AutoTest {
                 PathTracer pt = PathTracer.INSTANCE;
                 if (now >= stageEndNanos - 1_500_000_000L && now < stageEndNanos - 1_400_000_000L) pt.resetStageWindow();
                 if (pt.view == PathTracer.View.VULKAN && stageEndNanos - now < 1_400_000_000L)
-                    vkLiveSamples.add(new double[]{pt.frameMs, com.mrmcclean.betapt.render.VkBridge.liveGpuMs});
+                    vkLiveSamples.add(new double[]{System.nanoTime(), com.mrmcclean.betapt.render.VkBridge.liveGpuMs, com.mrmcclean.betapt.render.VkBridge.liveCpuMs, com.mrmcclean.betapt.render.VkBridge.liveSendMs,
+                            com.mrmcclean.betapt.render.VkBridge.chunksSent, com.mrmcclean.betapt.render.VkBridge.chunksMeshed});
                 if (now >= stageEndNanos) {
-                    report.append("Vulkan path tracer (RT hardware, no mobs yet; same denoiser, FSR and screen as the normal tracer):\n");
+                    report.append("Vulkan path tracer (RT hardware, mobs included; same denoiser, FSR and screen as the normal tracer):\n");
                     if (pt.view != PathTracer.View.VULKAN) {
                         report.append("  failed: ").append(com.mrmcclean.betapt.render.VkBridge.liveError).append('\n');
                     } else {
-                        double f = 0, g = 0;
-                        for (double[] v : vkLiveSamples) { f += v[0]; g += v[1]; }
+                        double g = 0, cpu = 0, send = 0, sent = 0, meshed = 0, worst = 0;
+                        for (int i = 0; i < vkLiveSamples.size(); i++) {
+                            double[] v = vkLiveSamples.get(i);
+                            g += v[1]; cpu += v[2]; send += v[3]; sent += v[4]; meshed += v[5];
+                            if (i > 0) worst = Math.max(worst, (v[0] - vkLiveSamples.get(i - 1)[0]) / 1e6);
+                        }
                         int n = Math.max(1, vkLiveSamples.size());
+                        // true average: time between the first and last sampled frame / frames in between
+                        double frame = n > 1 ? (vkLiveSamples.get(n - 1)[0] - vkLiveSamples.get(0)[0]) / 1e6 / (n - 1) : 0;
                         report.append("  ").append(com.mrmcclean.betapt.render.VkBridge.liveInfo).append('\n');
-                        report.append(String.format("  frame %.2f ms (whole game frame), Vulkan %.2f ms GPU (top tree + trace), over %d frames%n", f / n, g / n, vkLiveSamples.size()));
+                        report.append(String.format("  frame %.2f ms average, %.1f ms slowest (whole game frame), Vulkan %.2f ms GPU (top tree + trace), over %d frames%n",
+                                frame, worst, g / n, vkLiveSamples.size()));
+                        report.append(String.format("  main thread in Vulkan code %.2f ms per frame (handing over chunks/mobs %.2f ms); chunks %.1f sent, %.1f built per frame%n",
+                                cpu / n, send / n, sent / n, meshed / n));
                         report.append("  OpenGL stages: ").append(pt.stageWindowSummary()).append(" (trace = handing over to Vulkan and back)\n");
                         screenshot(mc, "vk-live");
                     }
@@ -452,12 +462,21 @@ public final class AutoTest {
                     }
                 }
             }
-            case FLASH_PT, FLASH_VANILLA -> {
+            case FLASH_PT, FLASH_VK, FLASH_VANILLA -> {
                 keepLooking(mc);
                 mc.world.setTime(6000);
                 if (now >= stageEndNanos) {
                     if (stage == Stage.FLASH_PT) {
                         screenshot(mc, "mobs-flash-pt");
+                        // M8c: the same mobs from the Vulkan tracer
+                        PathTracer.INSTANCE.view = PathTracer.View.VULKAN;
+                        next(Stage.FLASH_VK, 2.0);
+                    } else if (stage == Stage.FLASH_VK) {
+                        if (PathTracer.INSTANCE.view == PathTracer.View.VULKAN) {
+                            screenshot(mc, "mobs-flash-vk");
+                            report.append(String.format("Vulkan mobs: %d boxes traced%n", com.mrmcclean.betapt.render.EntityCapture.lastUploadedCount()));
+                        } else report.append("Vulkan mobs: failed: ").append(com.mrmcclean.betapt.render.VkBridge.liveError).append('\n');
+                        PathTracer.INSTANCE.view = PathTracer.View.PATH;
                         PathTracer.INSTANCE.enabled = false;
                         next(Stage.FLASH_VANILLA, 1.0);
                     } else {

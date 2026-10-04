@@ -183,6 +183,7 @@ public final class EntityCapture {
         if (boxBuffer == 0) { boxBuffer = GL15.glGenBuffers(); entityBuffer = GL15.glGenBuffers(); }
         FloatBuffer b = BufferUtils.createFloatBuffer(Math.max(1, readyBoxCount) * 24);
         FloatBuffer e = BufferUtils.createFloatBuffer(Math.max(1, readyEntityCount) * 8);
+        if (lastBoxes.length < readyBoxCount * 24) lastBoxes = new float[Math.max(readyBoxCount, 64) * 24 * 2];
         for (int i = 0; i < readyBoxCount; i++) {
             double[] x = readyBoxes[i];
             b.put((float) (x[0] - camBlockX)).put((float) (x[1] - camBlockY)).put((float) (x[2] - camBlockZ)).put((float) x[12]);
@@ -204,6 +205,9 @@ public final class EntityCapture {
             e.put((float) (hi[0] - camBlockX)).put((float) (hi[1] - camBlockY)).put((float) (hi[2] - camBlockZ)).put(readyCount[i]);
         }
         b.flip();
+        b.get(lastBoxes, 0, readyBoxCount * 24);
+        lastBoxCount = readyBoxCount;
+        b.rewind();
         e.flip();
         GL15.glBindBuffer(GL43.GL_SHADER_STORAGE_BUFFER, boxBuffer);
         GL15.glBufferData(GL43.GL_SHADER_STORAGE_BUFFER, b, GL15.GL_STREAM_DRAW);
@@ -214,6 +218,28 @@ public final class EntityCapture {
     }
 
     public static int boxBuffer() { return boxBuffer; }
+
+    // M8c: the same boxes for the Vulkan tracer (24 floats each, as in the box buffer)
+    private static float[] lastBoxes = new float[64 * 24];
+    private static int lastBoxCount;
+    public static float[] lastBoxes() { return lastBoxes; }
+    public static int lastUploadedCount() { return lastBoxCount; }
+    public static int skinCount() { return skinCount; }
+
+    /** Every skin copied in so far, ARGB, 64 x 32 per layer, layers one after the other (for the Vulkan tracer). */
+    public static int[] skinPixels() {
+        if (skinArray == 0 || skinCount == 0) return new int[0];
+        java.nio.ByteBuffer px = BufferUtils.createByteBuffer(SKIN_W * SKIN_H * 4 * MAX_SKINS);
+        int bound = GL11.glGetInteger(org.lwjgl.opengl.GL30.GL_TEXTURE_BINDING_2D_ARRAY);
+        GL11.glBindTexture(org.lwjgl.opengl.GL30.GL_TEXTURE_2D_ARRAY, skinArray);
+        GL11.glPixelStorei(GL11.GL_PACK_ALIGNMENT, 1);
+        GL11.glGetTexImage(org.lwjgl.opengl.GL30.GL_TEXTURE_2D_ARRAY, 0, GL11.GL_RGBA, GL11.GL_UNSIGNED_BYTE, px);
+        GL11.glBindTexture(org.lwjgl.opengl.GL30.GL_TEXTURE_2D_ARRAY, bound);
+        int[] out = new int[SKIN_W * SKIN_H * skinCount];
+        for (int i = 0; i < out.length; i++)
+            out[i] = (px.get(i * 4 + 3) & 255) << 24 | (px.get(i * 4) & 255) << 16 | (px.get(i * 4 + 1) & 255) << 8 | (px.get(i * 4 + 2) & 255);
+        return out;
+    }
     public static int skinArray() { return skinArray; }
 
     // ---- skins: every 64 x 32 mob texture copied into one texture array the tracer can read ----

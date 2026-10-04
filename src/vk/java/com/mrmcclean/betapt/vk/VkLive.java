@@ -48,6 +48,8 @@ public final class VkLive extends VkBase {
             VK_FORMAT_R16G16B16A16_SFLOAT, VK_FORMAT_R16G16B16A16_SFLOAT, VK_FORMAT_R32_SFLOAT, VK_FORMAT_R16G16B16A16_SFLOAT};
     private static final int[] GL_FORMATS = {GL30C.GL_RGBA16F, GL30C.GL_RGBA16F, GL30C.GL_RGBA16F, GL30C.GL_RGBA16F, GL30C.GL_RGBA16F, GL30C.GL_R32F, GL30C.GL_RGBA16F};
     private static final int INSTANCES = SLOTS * 2; // per chunk: solid blocks, and water/ice
+    private static final int MOB_INDEX = INSTANCES;  // the mobs' tree comes after every chunk's
+    private static final int MAX_MOB_BOXES = 4096, MAX_SKINS = 128;
 
     private final boolean windows = Platform.get() == Platform.WINDOWS;
     private int width, height;
@@ -68,6 +70,19 @@ public final class VkLive extends VkBase {
     private final long[][] slot = new long[INSTANCES][];
     private final int[] slotX = new int[SLOTS], slotZ = new int[SLOTS];
     private VkCommandBuffer pending;               // chunk builds recorded but not yet submitted
+    // chunks are turned into triangles on a worker thread, so the game doesn't wait for it
+    private final java.util.concurrent.ExecutorService mesher = java.util.concurrent.Executors.newSingleThreadExecutor(r -> {
+        Thread t = new Thread(r, "BetaPT chunk mesher");
+        t.setDaemon(true);
+        return t;
+    });
+    private final java.util.concurrent.ConcurrentLinkedQueue<Object[]> meshed = new java.util.concurrent.ConcurrentLinkedQueue<>();
+    private final int[] seq = new int[SLOTS]; // newest request per slot: older meshes arriving late are dropped
+    // mobs: one tree rebuilt every frame from this frame's boxes
+    private long[] mobGeo, mobBlas, mobScratch;
+    private long mobBlasHandle, mobBlasAddr, mobScratchAddr, mobGeoAddr;
+    private int mobQuads;
+    private long skinImage, skinView;
     private final List<long[]> retired = new ArrayList<>(); // chunk resources to free once the GPU is done with them
 
     private VkLive() {}
@@ -165,16 +180,132 @@ public final class VkLive extends VkBase {
         // ---- buffers ----
         params = hostBuffer(256, VK_BUFFER_USAGE_UNIFORM_BUFFER_BIT);
         lightBuf = hostBuffer(256 * 16, VK_BUFFER_USAGE_STORAGE_BUFFER_BIT);
-        chunkTable = fastHostBuffer(INSTANCES * 16L, VK_BUFFER_USAGE_STORAGE_BUFFER_BIT);
-        MemoryUtil.memSet(map(chunkTable), 0, INSTANCES * 16L); unmap(chunkTable);
+        chunkTable = fastHostBuffer((INSTANCES + 1) * 16L, VK_BUFFER_USAGE_STORAGE_BUFFER_BIT);
+        MemoryUtil.memSet(map(chunkTable), 0, (INSTANCES + 1) * 16L); unmap(chunkTable);
         int asInput = VK_BUFFER_USAGE_ACCELERATION_STRUCTURE_BUILD_INPUT_READ_ONLY_BIT_KHR | VK_BUFFER_USAGE_SHADER_DEVICE_ADDRESS_BIT;
-        instBuf = hostBuffer((long) INSTANCES * VkAccelerationStructureInstanceKHR.SIZEOF, asInput);
+        instBuf = hostBuffer((long) (INSTANCES + 1) * VkAccelerationStructureInstanceKHR.SIZEOF, asInput);
         createTlas();
         chunkScratchSize = 32L << 20;
         chunkScratch = buffer(chunkScratchSize + 256, VK_BUFFER_USAGE_STORAGE_BUFFER_BIT | VK_BUFFER_USAGE_SHADER_DEVICE_ADDRESS_BIT, VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT);
         chunkScratchAddr = (address(chunkScratch[0]) + 255) / 256 * 256;
 
+        createMobs();
         createPipeline();
+    }
+
+    /** Buffers and tree for up to MAX_MOB_BOXES mob boxes, and the skin layers, made once. */
+    private void createMobs() {
+        long quads = MAX_MOB_BOXES * 6L;
+        long vBytes = quads * 48, iBytes = quads * 24, nBytes = quads * 2 * ChunkMesher.INTS_PER_TRI * 4;
+        mobGeo = fastHostBuffer(vBytes + iBytes + nBytes + 16, VK_BUFFER_USAGE_ACCELERATION_STRUCTURE_BUILD_INPUT_READ_ONLY_BIT_KHR
+                | VK_BUFFER_USAGE_SHADER_DEVICE_ADDRESS_BIT | VK_BUFFER_USAGE_STORAGE_BUFFER_BIT);
+        mobGeoAddr = address(mobGeo[0]);
+        try (MemoryStack stack = MemoryStack.stackPush()) {
+            VkAccelerationStructureBuildGeometryInfoKHR info = mobInfo(stack, (int) quads * 2);
+            VkAccelerationStructureBuildSizesInfoKHR sizes = VkAccelerationStructureBuildSizesInfoKHR.calloc(stack).sType$Default();
+            vkGetAccelerationStructureBuildSizesKHR(device, VK_ACCELERATION_STRUCTURE_BUILD_TYPE_DEVICE_KHR, info, stack.ints((int) quads * 2), sizes);
+            mobBlas = buffer(sizes.accelerationStructureSize(),
+                    VK_BUFFER_USAGE_ACCELERATION_STRUCTURE_STORAGE_BIT_KHR | VK_BUFFER_USAGE_SHADER_DEVICE_ADDRESS_BIT, VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT);
+            LongBuffer lp = stack.mallocLong(1);
+            check(vkCreateAccelerationStructureKHR(device, VkAccelerationStructureCreateInfoKHR.calloc(stack).sType$Default()
+                    .buffer(mobBlas[0]).size(sizes.accelerationStructureSize()).type(VK_ACCELERATION_STRUCTURE_TYPE_BOTTOM_LEVEL_KHR), null, lp), "mob BLAS");
+            mobBlasHandle = lp.get(0);
+            mobBlasAddr = vkGetAccelerationStructureDeviceAddressKHR(device, VkAccelerationStructureDeviceAddressInfoKHR.calloc(stack)
+                    .sType$Default().accelerationStructure(mobBlasHandle));
+            mobScratch = buffer(sizes.buildScratchSize() + 256, VK_BUFFER_USAGE_STORAGE_BUFFER_BIT | VK_BUFFER_USAGE_SHADER_DEVICE_ADDRESS_BIT,
+                    VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT);
+            mobScratchAddr = (address(mobScratch[0]) + 255) / 256 * 256;
+
+            // skins: a 64 x 32 x MAX_SKINS array, filled by setSkins
+            LongBuffer lp2 = stack.mallocLong(1);
+            check(vkCreateImage(device, VkImageCreateInfo.calloc(stack).sType$Default().imageType(VK_IMAGE_TYPE_2D)
+                    .format(VK_FORMAT_R8G8B8A8_UNORM).extent(e -> e.width(64).height(32).depth(1)).mipLevels(1).arrayLayers(MAX_SKINS)
+                    .samples(VK_SAMPLE_COUNT_1_BIT).tiling(VK_IMAGE_TILING_OPTIMAL)
+                    .usage(VK_IMAGE_USAGE_SAMPLED_BIT | VK_IMAGE_USAGE_TRANSFER_DST_BIT)
+                    .sharingMode(VK_SHARING_MODE_EXCLUSIVE).initialLayout(VK_IMAGE_LAYOUT_UNDEFINED), null, lp2), "skin image");
+            skinImage = lp2.get(0);
+            VkMemoryRequirements req = VkMemoryRequirements.calloc(stack);
+            vkGetImageMemoryRequirements(device, skinImage, req);
+            check(vkAllocateMemory(device, VkMemoryAllocateInfo.calloc(stack).sType$Default().allocationSize(req.size())
+                    .memoryTypeIndex(memoryType(req.memoryTypeBits(), VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT)), null, lp2), "skin memory");
+            buffers.add(new long[]{VK_NULL_HANDLE, lp2.get(0)});
+            check(vkBindImageMemory(device, skinImage, lp2.get(0), 0), "bind skin memory");
+            check(vkCreateImageView(device, VkImageViewCreateInfo.calloc(stack).sType$Default().image(skinImage)
+                    .viewType(VK_IMAGE_VIEW_TYPE_2D_ARRAY).format(VK_FORMAT_R8G8B8A8_UNORM)
+                    .subresourceRange(r -> r.aspectMask(VK_IMAGE_ASPECT_COLOR_BIT).levelCount(1).layerCount(MAX_SKINS)), null, lp2), "skin view");
+            skinView = lp2.get(0);
+            VkCommandBuffer cb = beginOneShot();
+            skinBarrier(cb, VK_IMAGE_LAYOUT_UNDEFINED, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL);
+            endOneShot(cb);
+        }
+    }
+
+    private void skinBarrier(VkCommandBuffer cb, int from, int to) {
+        try (MemoryStack stack = MemoryStack.stackPush()) {
+            VkImageMemoryBarrier.Buffer b = VkImageMemoryBarrier.calloc(1, stack);
+            b.get(0).sType$Default().oldLayout(from).newLayout(to).srcAccessMask(VK_ACCESS_TRANSFER_WRITE_BIT | VK_ACCESS_SHADER_READ_BIT)
+                    .dstAccessMask(VK_ACCESS_TRANSFER_WRITE_BIT | VK_ACCESS_SHADER_READ_BIT)
+                    .srcQueueFamilyIndex(VK_QUEUE_FAMILY_IGNORED).dstQueueFamilyIndex(VK_QUEUE_FAMILY_IGNORED).image(skinImage)
+                    .subresourceRange(r -> r.aspectMask(VK_IMAGE_ASPECT_COLOR_BIT).levelCount(1).layerCount(MAX_SKINS));
+            vkCmdPipelineBarrier(cb, VK_PIPELINE_STAGE_ALL_COMMANDS_BIT, VK_PIPELINE_STAGE_ALL_COMMANDS_BIT, 0, null, null, b);
+        }
+    }
+
+    /** The mob skins, ARGB, 64 x 32 per layer, layers one after the other (EntityCapture's skin array). */
+    public void setSkins(int[] argb, int layers) {
+        layers = Math.min(layers, MAX_SKINS);
+        if (layers <= 0) return;
+        long[] staging = hostBuffer(64L * 32 * 4 * layers, VK_BUFFER_USAGE_TRANSFER_SRC_BIT);
+        ByteBuffer px = MemoryUtil.memByteBuffer(map(staging), 64 * 32 * 4 * layers);
+        for (int i = 0; i < 64 * 32 * layers; i++) {
+            int c = argb[i];
+            px.put((byte) (c >> 16)).put((byte) (c >> 8)).put((byte) c).put((byte) (c >>> 24));
+        }
+        unmap(staging);
+        int n = layers;
+        try (MemoryStack stack = MemoryStack.stackPush()) {
+            VkCommandBuffer cb = beginOneShot();
+            skinBarrier(cb, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL);
+            VkBufferImageCopy.Buffer region = VkBufferImageCopy.calloc(1, stack);
+            region.get(0).imageSubresource(r -> r.aspectMask(VK_IMAGE_ASPECT_COLOR_BIT).baseArrayLayer(0).layerCount(n))
+                    .imageExtent(e -> e.width(64).height(32).depth(1));
+            vkCmdCopyBufferToImage(cb, staging[0], skinImage, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, region);
+            skinBarrier(cb, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL);
+            endOneShot(cb);
+        }
+        freeBuffer(staging);
+    }
+
+    private VkAccelerationStructureBuildGeometryInfoKHR mobInfo(MemoryStack stack, int triangles) {
+        long quads = MAX_MOB_BOXES * 6L;
+        VkAccelerationStructureGeometryKHR.Buffer g = VkAccelerationStructureGeometryKHR.calloc(1, stack);
+        g.get(0).sType$Default().geometryType(VK_GEOMETRY_TYPE_TRIANGLES_KHR).flags(0); // see-through skin pixels: not opaque
+        g.get(0).geometry().triangles().sType$Default().vertexFormat(VK_FORMAT_R32G32B32_SFLOAT)
+                .vertexData(VkDeviceOrHostAddressConstKHR.calloc(stack).deviceAddress(mobGeoAddr)).vertexStride(12)
+                .maxVertex((int) quads * 4 - 1).indexType(VK_INDEX_TYPE_UINT32)
+                .indexData(VkDeviceOrHostAddressConstKHR.calloc(stack).deviceAddress(mobGeoAddr + quads * 48));
+        return VkAccelerationStructureBuildGeometryInfoKHR.calloc(stack).sType$Default().type(VK_ACCELERATION_STRUCTURE_TYPE_BOTTOM_LEVEL_KHR)
+                .flags(VK_BUILD_ACCELERATION_STRUCTURE_PREFER_FAST_BUILD_BIT_KHR).mode(VK_BUILD_ACCELERATION_STRUCTURE_MODE_BUILD_KHR)
+                .geometryCount(1).pGeometries(g);
+    }
+
+    /** This frame's mob boxes (24 floats each, positions relative to the camera's block). */
+    public void setMobs(float[] boxes, int count) {
+        count = Math.min(count, MAX_MOB_BOXES);
+        MobMesher m = new MobMesher(boxes, count);
+        mobQuads = m.g.quads;
+        if (mobQuads == 0) return;
+        long quads = MAX_MOB_BOXES * 6L;
+        long ptr = map(mobGeo);
+        MemoryUtil.memFloatBuffer(ptr, mobQuads * 12).put(m.g.v, 0, mobQuads * 12);
+        MemoryUtil.memIntBuffer(ptr + quads * 48, mobQuads * 6).put(m.g.idx, 0, mobQuads * 6);
+        long nOff = (quads * 72 + 15) / 16 * 16;
+        MemoryUtil.memIntBuffer(ptr + nOff, mobQuads * 2 * ChunkMesher.INTS_PER_TRI).put(m.g.tri, 0, mobQuads * 2 * ChunkMesher.INTS_PER_TRI);
+        unmap(mobGeo);
+        ByteBuffer t = MemoryUtil.memByteBuffer(map(chunkTable), (INSTANCES + 1) * 16);
+        t.putLong(MOB_INDEX * 16, mobGeoAddr + nOff);
+        t.putInt(MOB_INDEX * 16 + 8, 0);
+        unmap(chunkTable);
     }
 
     /** An RGBA8 texture the shader samples, filled from ARGB ints. */
@@ -203,7 +334,7 @@ public final class VkLive extends VkBase {
         try (MemoryStack stack = MemoryStack.stackPush()) {
             VkAccelerationStructureBuildGeometryInfoKHR info = tlasInfo(stack);
             VkAccelerationStructureBuildSizesInfoKHR sizes = VkAccelerationStructureBuildSizesInfoKHR.calloc(stack).sType$Default();
-            vkGetAccelerationStructureBuildSizesKHR(device, VK_ACCELERATION_STRUCTURE_BUILD_TYPE_DEVICE_KHR, info, stack.ints(INSTANCES), sizes);
+            vkGetAccelerationStructureBuildSizesKHR(device, VK_ACCELERATION_STRUCTURE_BUILD_TYPE_DEVICE_KHR, info, stack.ints(INSTANCES + 1), sizes);
             long[] storage = buffer(sizes.accelerationStructureSize(),
                     VK_BUFFER_USAGE_ACCELERATION_STRUCTURE_STORAGE_BIT_KHR | VK_BUFFER_USAGE_SHADER_DEVICE_ADDRESS_BIT, VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT);
             LongBuffer lp = stack.mallocLong(1);
@@ -231,7 +362,8 @@ public final class VkLive extends VkBase {
             int[] types = {VK_DESCRIPTOR_TYPE_ACCELERATION_STRUCTURE_KHR, VK_DESCRIPTOR_TYPE_STORAGE_IMAGE, VK_DESCRIPTOR_TYPE_STORAGE_IMAGE,
                     VK_DESCRIPTOR_TYPE_STORAGE_IMAGE, VK_DESCRIPTOR_TYPE_STORAGE_IMAGE, VK_DESCRIPTOR_TYPE_STORAGE_IMAGE, VK_DESCRIPTOR_TYPE_STORAGE_IMAGE,
                     VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER,
-                    VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, VK_DESCRIPTOR_TYPE_STORAGE_IMAGE};
+                    VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, VK_DESCRIPTOR_TYPE_STORAGE_IMAGE,
+                    VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER};
             VkDescriptorSetLayoutBinding.Buffer b = VkDescriptorSetLayoutBinding.calloc(types.length, stack);
             VkDescriptorPoolSize.Buffer sizes = VkDescriptorPoolSize.calloc(types.length, stack);
             for (int i = 0; i < types.length; i++) {
@@ -280,6 +412,8 @@ public final class VkLive extends VkBase {
                     .pBufferInfo(VkDescriptorBufferInfo.calloc(1, stack).buffer(chunkTable[0]).range(VK_WHOLE_SIZE));
             w.get(10).sType$Default().dstSet(set).dstBinding(10).descriptorCount(1).descriptorType(types[10])
                     .pImageInfo(VkDescriptorImageInfo.calloc(1, stack).sampler(sampler).imageView(atlasView).imageLayout(VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL));
+            w.get(13).sType$Default().dstSet(set).dstBinding(13).descriptorCount(1).descriptorType(types[13])
+                    .pImageInfo(VkDescriptorImageInfo.calloc(1, stack).sampler(sampler).imageView(skinView).imageLayout(VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL));
             w.get(11).sType$Default().dstSet(set).dstBinding(11).descriptorCount(1).descriptorType(types[11])
                     .pImageInfo(VkDescriptorImageInfo.calloc(1, stack).sampler(sampler).imageView(cloudView).imageLayout(VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL));
             vkUpdateDescriptorSets(device, w, null);
@@ -306,12 +440,35 @@ public final class VkLive extends VkBase {
      * Its two search trees (solid blocks; water and ice) are recorded now and built at the next flushChunks().
      */
     public void setChunk(int s, int cx, int cz, byte[] ids, byte[] meta, int[] grass, int[] foliage) {
-        dropChunk(s);
-        slotX[s] = cx;
-        slotZ[s] = cz;
-        ChunkMesher m = new ChunkMesher(ids, meta, grass, foliage, blockInfo, blockBoxes);
-        slot[s * 2] = buildPart(new ChunkMesher.Group[]{m.opaque, m.cutout}, new boolean[]{true, false});
-        slot[s * 2 + 1] = buildPart(new ChunkMesher.Group[]{m.clear}, new boolean[]{false});
+        int n = ++seq[s];
+        // copies: the game keeps changing its own arrays while the worker reads these
+        byte[] i2 = ids.clone(), m2 = meta.clone();
+        int[] g2 = grass.clone(), f2 = foliage.clone();
+        mesher.submit(() -> {
+            try {
+                meshed.add(new Object[]{s, n, cx, cz, new ChunkMesher(i2, m2, g2, f2, blockInfo, blockBoxes)});
+            } catch (Throwable t) {
+                out.put("meshError", t.toString());
+            }
+        });
+    }
+
+    /** Turns finished meshes into search trees (recorded; built at flushChunks). Returns how many. */
+    private int takeMeshes() {
+        int done = 0;
+        Object[] r;
+        while ((r = meshed.poll()) != null) {
+            int s = (Integer) r[0];
+            if ((Integer) r[1] != seq[s]) continue; // a newer version of this chunk is on its way
+            ChunkMesher m = (ChunkMesher) r[4];
+            retire(s);
+            slotX[s] = (Integer) r[2];
+            slotZ[s] = (Integer) r[3];
+            slot[s * 2] = buildPart(new ChunkMesher.Group[]{m.opaque, m.cutout}, new boolean[]{true, false});
+            slot[s * 2 + 1] = buildPart(new ChunkMesher.Group[]{m.clear}, new boolean[]{false});
+            done++;
+        }
+        return done;
     }
 
     /** One search tree from up to two groups of squares (geometry 0 and 1); null if they're all empty. */
@@ -394,8 +551,13 @@ public final class VkLive extends VkBase {
         }
     }
 
-    /** Removes a chunk (unloaded, or about to be replaced). */
+    /** Removes a chunk (unloaded). */
     public void dropChunk(int s) {
+        seq[s]++; // any mesh still on its way for it is stale
+        retire(s);
+    }
+
+    private void retire(int s) {
         for (int part = 0; part < 2; part++) {
             long[] r = slot[s * 2 + part];
             if (r == null) continue;
@@ -419,7 +581,7 @@ public final class VkLive extends VkBase {
             retired.clear();
         }
         // table the shader reads: where each chunk part's triangle info is
-        ByteBuffer t = MemoryUtil.memByteBuffer(map(chunkTable), INSTANCES * 16);
+        ByteBuffer t = MemoryUtil.memByteBuffer(map(chunkTable), (INSTANCES + 1) * 16);
         for (int i = 0; i < INSTANCES; i++) {
             long[] r = slot[i];
             t.putLong(i * 16, r == null ? 0 : r[6]);
@@ -443,6 +605,7 @@ public final class VkLive extends VkBase {
      * count, camera block, debug mask), lights: light count * 4 floats. Returns the GPU time in ms.
      */
     public double trace(float[] f, int[] iv, float[] lights) {
+        out.put("meshedThisFrame", takeMeshes());
         flushChunks();
         GL11C.glFinish(); // OpenGL must be done reading last frame's images
         try (MemoryStack stack = MemoryStack.stackPush()) {
@@ -470,11 +633,31 @@ public final class VkLive extends VkBase {
                         .flags(VK_GEOMETRY_INSTANCE_TRIANGLE_FACING_CULL_DISABLE_BIT_KHR).accelerationStructureReference(r[5]);
                 n++;
             }
+            if (mobQuads > 0) { // the mobs: already relative to the camera's block
+                VkAccelerationStructureInstanceKHR inst = VkAccelerationStructureInstanceKHR.create(ip + (long) n * VkAccelerationStructureInstanceKHR.SIZEOF);
+                VkTransformMatrixKHR m = inst.transform();
+                for (int k = 0; k < 12; k++) m.matrix(k, 0f);
+                m.matrix(0, 1f); m.matrix(5, 1f); m.matrix(10, 1f);
+                inst.instanceCustomIndex(MOB_INDEX).mask(1).instanceShaderBindingTableRecordOffset(0)
+                        .flags(VK_GEOMETRY_INSTANCE_TRIANGLE_FACING_CULL_DISABLE_BIT_KHR).accelerationStructureReference(mobBlasAddr);
+                n++;
+            }
             unmap(instBuf);
 
             VkCommandBuffer cb = beginOneShot();
             vkCmdResetQueryPool(cb, queries, 0, 4);
             vkCmdWriteTimestamp(cb, VK_PIPELINE_STAGE_TOP_OF_PIPE_BIT, queries, 0);
+            if (mobQuads > 0) { // this frame's mob tree, then the top tree that includes it
+                VkAccelerationStructureBuildGeometryInfoKHR.Buffer mi = VkAccelerationStructureBuildGeometryInfoKHR.calloc(1, stack);
+                mi.put(0, mobInfo(stack, mobQuads * 2));
+                mi.get(0).dstAccelerationStructure(mobBlasHandle).scratchData(VkDeviceOrHostAddressKHR.calloc(stack).deviceAddress(mobScratchAddr));
+                VkAccelerationStructureBuildRangeInfoKHR.Buffer mr = VkAccelerationStructureBuildRangeInfoKHR.calloc(1, stack);
+                mr.get(0).primitiveCount(mobQuads * 2);
+                vkCmdBuildAccelerationStructuresKHR(cb, mi, stack.mallocPointer(1).put(0, mr.address()));
+                VkMemoryBarrier.Buffer mob = VkMemoryBarrier.calloc(1, stack);
+                mob.get(0).sType$Default().srcAccessMask(VK_ACCESS_ACCELERATION_STRUCTURE_WRITE_BIT_KHR).dstAccessMask(VK_ACCESS_ACCELERATION_STRUCTURE_READ_BIT_KHR);
+                vkCmdPipelineBarrier(cb, VK_PIPELINE_STAGE_ACCELERATION_STRUCTURE_BUILD_BIT_KHR, VK_PIPELINE_STAGE_ACCELERATION_STRUCTURE_BUILD_BIT_KHR, 0, mob, null, null);
+            }
             VkAccelerationStructureBuildGeometryInfoKHR.Buffer bi = VkAccelerationStructureBuildGeometryInfoKHR.calloc(1, stack);
             bi.put(0, tlasInfo(stack));
             bi.get(0).dstAccelerationStructure(tlas[2]).scratchData(VkDeviceOrHostAddressKHR.calloc(stack).deviceAddress(tlasScratchAddr));
@@ -502,8 +685,12 @@ public final class VkLive extends VkBase {
     }
 
     public void close() {
+        mesher.shutdownNow();
         if (device != null) {
             vkDeviceWaitIdle(device);
+            if (mobBlasHandle != 0) vkDestroyAccelerationStructureKHR(device, mobBlasHandle, null);
+            if (skinView != 0) vkDestroyImageView(device, skinView, null);
+            if (skinImage != 0) vkDestroyImage(device, skinImage, null);
             if (pending != null) { try { endOneShot(pending); } catch (Throwable ignored) {} pending = null; }
             for (int s = 0; s < SLOTS; s++) dropChunk(s);
             for (long[] r : retired) if (r.length >= 6) vkDestroyAccelerationStructureKHR(device, r[4], null);
