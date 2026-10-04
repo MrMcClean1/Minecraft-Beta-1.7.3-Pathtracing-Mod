@@ -45,6 +45,7 @@ uniform int   uTileSize;
 uniform int   uFrame;
 uniform int   uLightCount;
 uniform float uRain;
+uniform int   uRayStages;    // always 5; a uniform so the compiler can't unroll the ray loop (see main)
 
 const int SIZE = 512, SLOTS = 32;
 const uint CUBE = 1u, CROSS = 2u, BOX = 3u, LIQUID = 4u;
@@ -404,22 +405,22 @@ vec3 cosineSample(vec3 n) {
 }
 
 // Direct light from the sun or moon at point p (relative to uCamBlock) with normal n.
-vec3 sunAndMoon(vec3 p, vec3 n, float maxT) {
-    vec3 result = vec3(0.0);
+// Sun (or moon) light at p, if nothing blocks it: sets up the shadow ray and returns the
+// light it would deliver. false = facing away / no light, no ray needed.
+bool sunRay(vec3 p, vec3 n, out vec3 ro, out vec3 rd, out vec3 contrib) {
     bool day = uSunDir.y > -0.1;
     vec3 dir = day ? uSunDir : -uSunDir;
     vec3 light = day ? sunLight() : moonLight();
     float cosN = dot(n, dir);
-    if (cosN > 0.0 && max(light.r, light.b) > 0.0) {
-        vec3 l = coneSample(dir, 0.99985); // about 1 degree across: soft but defined shadows
-        Hit s = trace(p + n * 1e-3, l, maxT, false);
-        // "In between" sunset look: with the sun low, a real sun barely lights flat ground
-        // (cos 78 deg = 0.2), while Beta keeps it at full daylight. Flattening the angle
-        // falloff while the sun is low lifts that 0.2 to ~0.46; at midday it's untouched.
-        float k = day ? mix(0.45, 1.0, smoothstep(0.1, 0.5, uSunDir.y)) : 1.0;
-        if (!s.hit) result = light * s.transmit * pow(cosN, k);
-    }
-    return result;
+    ro = p + n * 1e-3; rd = dir; contrib = vec3(0.0);
+    if (cosN <= 0.0 || max(light.r, light.b) <= 0.0) return false;
+    rd = coneSample(dir, 0.99985); // about 1 degree across: soft but defined shadows
+    // "In between" sunset look: with the sun low, a real sun barely lights flat ground
+    // (cos 78 deg = 0.2), while Beta keeps it at full daylight. Flattening the angle
+    // falloff while the sun is low lifts that 0.2 to ~0.46; at midday it's untouched.
+    float k = day ? mix(0.45, 1.0, smoothstep(0.1, 0.5, uSunDir.y)) : 1.0;
+    contrib = light * pow(cosN, k);
+    return true;
 }
 
 // Light from one torch / lava / glowstone block, picked from the light list.
@@ -433,8 +434,9 @@ float pickProb(int k, int n) { // probability that index k comes out of floor(n 
     return max(a - b, 1e-6);
 }
 
-vec3 blockLights(vec3 p, vec3 n) {
-    if (uLightCount <= 0) return vec3(0.0);
+bool blockLightRay(vec3 p, vec3 n, out vec3 ro, out vec3 rd, out float maxT, out vec3 contrib) {
+    ro = p + n * 1e-3; rd = n; maxT = 0.0; contrib = vec3(0.0);
+    if (uLightCount <= 0) return false;
     const int M = 8;
     float wSum = 0.0;
     vec3 chosenPos = vec3(0.0), chosenCol = vec3(0.0);
@@ -453,15 +455,14 @@ vec3 blockLights(vec3 p, vec3 n) {
         wSum += w;
         if (w > 0.0 && rnd() * wSum < w) { chosenPos = lp; chosenCol = col; chosenPHat = pHat; }
     }
-    if (chosenPHat <= 0.0) return vec3(0.0);
+    if (chosenPHat <= 0.0) return false;
     vec3 toL = chosenPos - p;
     float dist = length(toL);
-    vec3 l = toL / dist;
-    vec3 contrib = chosenCol * max(dot(n, l), 0.0) / (max(dist * dist, 0.25) + 1.0);
-    Hit s = trace(p + n * 1e-3, l, dist - 0.6, false);
-    if (s.hit) return vec3(0.0);
+    rd = toL / dist;
+    maxT = dist - 0.6;
     // RIS estimate: f(x) / p_hat(x) * (sum of weights / M)
-    return contrib * s.transmit * (wSum / float(M)) / chosenPHat;
+    contrib = chosenCol * max(dot(n, rd), 0.0) / (max(dist * dist, 0.25) + 1.0) * (wSum / float(M)) / chosenPHat;
+    return true;
 }
 
 void main() {
@@ -473,7 +474,57 @@ void main() {
     float aspect = float(uResolution.x) / float(uResolution.y);
     vec3 d = normalize(uCamForward + ndc.x * uTanHalfFov * aspect * uCamRight + ndc.y * uTanHalfFov * uCamUp);
 
-    Hit h = trace(uCamFrac, d, uMaxDist, true);
+    // Each pixel shoots up to 5 rays, one after another:
+    //   0. from the camera, to find the surface      3. a random bounce off that surface
+    //   1. toward the sun or moon (shadow)           4. from where the bounce landed, toward the sun
+    //   2. toward one torch/lava/glowstone (shadow)
+    // They all go through ONE call to trace() inside a loop. The tracer is big (block shapes,
+    // textures, water), and the GPU compiler pastes a full copy of it at every place it's
+    // called; 5 copies made the program so large it ran ~20% slower. One copy, used 5 times.
+    Hit h, b;
+    h.hit = false; b.hit = false; h.transmit = vec3(1.0); b.transmit = vec3(1.0);
+    vec3 p = vec3(0.0), n = vec3(0, 1, 0), bdir = vec3(0, 1, 0), bp = vec3(0.0), bn = vec3(0, 1, 0);
+    vec3 direct = vec3(0.0), indirect = vec3(0.0), pending = vec3(0.0);
+    for (int stage = 0; stage < uRayStages; stage++) {
+        vec3 ro = vec3(0.0), rd = vec3(0, 1, 0);
+        float maxT = 0.0;
+        bool want = true;
+        if (stage == 0) { ro = uCamFrac; rd = d; maxT = uMaxDist; }
+        else if (stage == 1) { want = sunRay(p, n, ro, rd, pending); maxT = 256.0; }
+        else if (stage == 2) { want = blockLightRay(p, n, ro, rd, maxT, pending); }
+        else if (stage == 3) { bdir = cosineSample(n); ro = p + n * 1e-3; rd = bdir; maxT = 96.0; }
+        else { want = b.hit && sunRay(bp, bn, ro, rd, pending); maxT = 128.0; }
+        if (!want) continue;
+
+        Hit r = trace(ro, rd, maxT, stage == 0);
+
+        if (stage == 0) {
+            h = r;
+            if (!h.hit) break; // sky: nothing more to light
+            p = uCamFrac + d * h.t;
+            n = h.n;
+            if (dot(n, d) > 0.0) n = -n; // plants: face the camera
+        } else if (stage == 1 || stage == 2) {
+            if (!r.hit) direct += pending * r.transmit;
+        } else if (stage == 3) {
+            b = r;
+            if (!b.hit) {
+                // Beta's sky blue is very saturated; as light on the ground it reads too blue
+                // (grey-blue sand at sunset), so the light it casts is partly desaturated.
+                vec3 sky = skyRadiance(bdir);
+                sky = mix(vec3(dot(sky, vec3(0.2126, 0.7152, 0.0722))), sky, 0.6);
+                indirect = sky * (0.25 + 0.75 * uDaylight) * b.transmit;
+            } else {
+                bp = p + n * 1e-3 + bdir * b.t;
+                bn = b.n;
+                if (dot(bn, bdir) > 0.0) bn = -bn;
+                indirect = emission(b.id) * b.albedo * 1.5 * b.glow * b.transmit; // glowing block seen by the bounce
+            }
+        } else {
+            if (!r.hit) indirect += b.albedo * pending * r.transmit * b.transmit; // sunlight reflected off the bounce spot
+        }
+    }
+
     vec3 light = vec3(0.0), albedo = vec3(0.0), extra = vec3(0.0);
     vec4 geom = vec4(0.0, 0.0, 0.0, 0.0);
     vec4 skyFog = vec4(0.0);
@@ -481,29 +532,7 @@ void main() {
         extra = skyView(d) * h.transmit; // kept here too so auto exposure still sees the sky
         skyFog = vec4(extra, 1.0);
     } else {
-        vec3 p = uCamFrac + d * h.t;
-        vec3 n = h.n;
-        if (dot(n, d) > 0.0) n = -n; // plants: face the camera
         vec3 emit = emission(h.id) * h.albedo * 1.5 * h.glow; // glow follows the texture: a torch's flame shines, its stick doesn't
-        vec3 direct = sunAndMoon(p, n, 256.0) + blockLights(p, n);
-
-        // one bounce: sky light, or light reflected off whatever the bounce ray hits
-        vec3 bdir = cosineSample(n);
-        Hit b = trace(p + n * 1e-3, bdir, 96.0, false);
-        vec3 indirect;
-        if (!b.hit) {
-            // Beta's sky blue is very saturated; as light on the ground it reads too blue
-            // (grey-blue sand at sunset), so the light it casts is partly desaturated.
-            vec3 sky = skyRadiance(bdir);
-            sky = mix(vec3(dot(sky, vec3(0.2126, 0.7152, 0.0722))), sky, 0.6);
-            indirect = sky * (0.25 + 0.75 * uDaylight) * b.transmit;
-        } else {
-            vec3 bp = p + n * 1e-3 + bdir * b.t;
-            vec3 bn = b.n;
-            if (dot(bn, bdir) > 0.0) bn = -bn;
-            indirect = (emission(b.id) * b.albedo * 1.5 * b.glow + b.albedo * sunAndMoon(bp, bn, 128.0)) * b.transmit;
-        }
-
         // Beta-faithful floor: a little light everywhere so caves and nights stay playable
         vec3 ambient = vec3(0.008);
         light = direct + indirect + ambient;
