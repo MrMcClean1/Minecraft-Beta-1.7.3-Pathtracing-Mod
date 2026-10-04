@@ -100,6 +100,9 @@ public final class AutoTest {
             new Probe("no bounce (and its sun ray)", 4 | 8, false),
             new Probe("no sun ray from the bounce", 8, false),
             new Probe("camera rays only", 15, false),
+            new Probe("no mob shadows", 32, false),
+            // camera rays also hit the traced mob boxes: any box peeking out from behind Beta's own mob drawing is misplaced
+            new Probe("mob boxes shown (alignment check)", 16, false, 1f, "mob-boxes"),
             // M7 render scale: same view traced at fewer pixels and upscaled (screenshots for the quality check)
             new Probe("render scale 85%", 0, false, 0.85f, "scale-85"),
             new Probe("render scale 75%", 0, false, 0.75f, "scale-75"),
@@ -122,7 +125,8 @@ public final class AutoTest {
         }
         int vd = PROBES[probeIndex].viewDistance;
         mc.options.viewDistance = vd >= 0 ? vd : probeSavedViewDistance;
-        PathTracer.INSTANCE.debugMask = PROBES[probeIndex].mask;
+        PathTracer.INSTANCE.debugMask = PROBES[probeIndex].mask & ~32;
+        PathTracer.INSTANCE.entityShadows = (PROBES[probeIndex].mask & 32) == 0;
         PathTracer.INSTANCE.legacyFrame = PROBES[probeIndex].legacy;
         PathTracer.INSTANCE.renderScale = PROBES[probeIndex].scale;
         next(Stage.PROBE_PT, 1.5);
@@ -200,6 +204,8 @@ public final class AutoTest {
                             PathTracer.INSTANCE.renderScale, PathTracer.INSTANCE.sharpen};
                     PathTracer.INSTANCE.renderScale = 1f;
                     PathTracer.INSTANCE.sharpen = 0.5f;
+                    savedMobShadows = PathTracer.INSTANCE.entityShadows;
+                    PathTracer.INSTANCE.entityShadows = true;
                     PathTracer.INSTANCE.realism = PathTracer.DEFAULT_REALISM;
                     PathTracer.INSTANCE.brightness = 1f;
                     PathTracer.INSTANCE.denoise = true;
@@ -264,6 +270,7 @@ public final class AutoTest {
                         PathTracer.INSTANCE.debugMask = 0;
                         PathTracer.INSTANCE.legacyFrame = false;
                         PathTracer.INSTANCE.renderScale = 1f;
+                        PathTracer.INSTANCE.entityShadows = true;
                         mc.options.viewDistance = probeSavedViewDistance;
                         // one frame with the denoiser off, to compare with the raw 1-sample image
                         PathTracer.INSTANCE.denoise = false;
@@ -853,6 +860,7 @@ public final class AutoTest {
 
     private static int savedDifficulty = -1;
     private static float[] savedLook;
+    private static boolean savedMobShadows = true;
     private static boolean savedDebugHud;
 
     private static void finish(Minecraft mc) {
@@ -867,6 +875,7 @@ public final class AutoTest {
             PathTracer.INSTANCE.denoise = savedLook[2] != 0;
             PathTracer.INSTANCE.renderScale = savedLook[3];
             PathTracer.INSTANCE.sharpen = savedLook[4];
+            PathTracer.INSTANCE.entityShadows = savedMobShadows;
             savedLook = null;
         }
         // Hand the player back one block above the test spot, so they never end up stuck in the ground.
