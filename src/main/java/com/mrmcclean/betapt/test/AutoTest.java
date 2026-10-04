@@ -326,7 +326,7 @@ public final class AutoTest {
         mc.player.prevY = mc.player.lastTickY = lockY;
         mc.player.prevZ = mc.player.lastTickZ = lockZ;
         mc.player.velocityX = mc.player.velocityY = mc.player.velocityZ = 0;
-        mc.player.fallDistance = 0; // the camera may hover a few blocks up; no fall damage when released
+        ((com.mrmcclean.betapt.mixin.EntityAccessor) mc.player).betapt$setFallDistance(0f); // the camera may hover a few blocks up; no fall damage when released
     }
 
     private static void next(Stage s, double seconds) {
