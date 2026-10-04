@@ -248,11 +248,11 @@ Hit trace(vec3 o, vec3 d, float maxT, bool primary) {
 // ---------------------------------------------------------------- sky and sun
 vec3 sunDirection() { return uDaylight > 0.0 || uSunDir.y > -0.2 ? uSunDir : -uSunDir; }
 // Sunlight fades and reddens as it passes through more air near the horizon.
-float sunUp() { return smoothstep(-0.03, 0.30, uSunDir.y); }
+float sunUp() { return smoothstep(-0.03, 0.18, uSunDir.y); }
 float moonUp() { return smoothstep(-0.03, 0.30, -uSunDir.y); }
 
 vec3 sunLight() {
-    vec3 tint = mix(vec3(1.0, 0.45, 0.20), vec3(1.0, 0.92, 0.80), smoothstep(0.0, 0.35, uSunDir.y));
+    vec3 tint = mix(vec3(1.0, 0.45, 0.20), vec3(1.0, 0.92, 0.80), smoothstep(0.0, 0.25, uSunDir.y));
     return tint * 3.0 * sunUp() * (1.0 - 0.8 * uRain);
 }
 vec3 moonLight() { return vec3(0.55, 0.65, 1.0) * 0.035 * moonUp() * (1.0 - 0.8 * uRain); }

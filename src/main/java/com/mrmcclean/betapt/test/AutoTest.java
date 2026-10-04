@@ -93,6 +93,11 @@ public final class AutoTest {
             case LOADING -> {
                 if (mc.world != null && mc.player != null && mc.currentScreen == null) {
                     applyLeftoverUndo(mc);
+                    // Peaceful while testing: mobs would wander into the vanilla shots (the path
+                    // tracer can't draw them until M6) and could attack the locked-in-place player.
+                    savedDifficulty = mc.options.difficulty;
+                    mc.options.difficulty = 0;
+                    mc.world.difficulty = 0;
                     // Always test from the same spot: standing on the ground at the world spawn,
                     // wherever the player was left last time.
                     int sx = mc.world.getProperties().getSpawnX(), sz = mc.world.getProperties().getSpawnZ();
@@ -374,8 +379,15 @@ public final class AutoTest {
         }
     }
 
+    private static int savedDifficulty = -1;
+
     private static void finish(Minecraft mc) {
         stage = Stage.DONE;
+        if (savedDifficulty >= 0) {
+            mc.options.difficulty = savedDifficulty;
+            if (mc.world != null) mc.world.difficulty = savedDifficulty;
+            savedDifficulty = -1;
+        }
         PathTracer.INSTANCE.enabled = BetaPTConfig.startEnabled;
         try {
             Files.writeString(outDir().resolve("autotest-report.txt"), report.toString());
