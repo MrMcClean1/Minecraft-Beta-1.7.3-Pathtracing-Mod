@@ -5,6 +5,7 @@ layout(local_size_x = 8, local_size_y = 8) in;
 layout(binding = 1) uniform sampler2D uHdr;
 layout(rgba8, binding = 0) uniform writeonly image2D outImage;
 layout(std430, binding = 6) readonly buffer Exposure { float exposure; float avgLum; };
+layout(rgba16f, binding = 1) uniform readonly image2D uSkyFog; // Beta-coloured sky/fog, a = coverage
 uniform ivec2 uResolution;
 
 // Extended Reinhard on luminance: linear in the darks, rolls off toward white at W.
@@ -25,5 +26,13 @@ void main() {
     if (px.x >= uResolution.x || px.y >= uResolution.y) return;
     vec3 c = texelFetch(uHdr, px, 0).rgb * exposure;
     c = pow(tonemap(c), vec3(1.0 / 2.2));
+    // Sky and fog at Beta's own colours, blended on screen like Beta's GL fog.
+    vec4 sf = imageLoad(uSkyFog, px);
+    if (sf.a > 0.0) {
+        vec3 s = sf.rgb;
+        float m = max(max(s.r, s.g), s.b);
+        if (m > 1.0) s = mix(s / m, vec3(1.0), clamp((m - 1.0) * 0.5, 0.0, 1.0)); // sun: bright, not hue-clipped
+        c = mix(c, pow(clamp(s, 0.0, 1.0), vec3(1.0 / 2.2)), sf.a);
+    }
     imageStore(outImage, px, vec4(c, 1.0));
 }
