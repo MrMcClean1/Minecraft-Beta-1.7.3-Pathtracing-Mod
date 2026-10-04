@@ -69,6 +69,16 @@ public final class VoxelWorld {
     }
 
     public int texture() { return texture; }
+    public int brickTexture() { return brickTexture; }
+
+    /**
+     * M7: a coarse "is anything in here?" map, one byte per 4 x 4 x 4 block brick (128 x 32 x 128).
+     * Rays crossing open air check this first and jump a whole brick at a time instead of
+     * stepping block by block: a sun ray climbing 50 blocks of sky takes ~13 hops, not 50.
+     */
+    private int brickTexture;
+    private final java.nio.ByteBuffer brickData = org.lwjgl.BufferUtils.createByteBuffer(4 * (HEIGHT / 4) * 4);
+    private final byte[] brickScratch = new byte[4 * (HEIGHT / 4) * 4];
     public int lightBuffer() { return lightBuffer; }
     public int grassTexture() { return grassTexture; }
     public int foliageTexture() { return foliageTexture; }
@@ -78,6 +88,13 @@ public final class VoxelWorld {
         texture = GL11.glGenTextures();
         GL11.glBindTexture(GL12.GL_TEXTURE_3D, texture);
         GL42.glTexStorage3D(GL12.GL_TEXTURE_3D, 1, GL30.GL_R16UI, SIZE, HEIGHT, SIZE);
+        GL11.glTexParameteri(GL12.GL_TEXTURE_3D, GL11.GL_TEXTURE_MIN_FILTER, GL11.GL_NEAREST);
+        GL11.glTexParameteri(GL12.GL_TEXTURE_3D, GL11.GL_TEXTURE_MAG_FILTER, GL11.GL_NEAREST);
+        GL11.glBindTexture(GL12.GL_TEXTURE_3D, 0);
+
+        brickTexture = GL11.glGenTextures();
+        GL11.glBindTexture(GL12.GL_TEXTURE_3D, brickTexture);
+        GL42.glTexStorage3D(GL12.GL_TEXTURE_3D, 1, GL30.GL_R8UI, SIZE / 4, HEIGHT / 4, SIZE / 4);
         GL11.glTexParameteri(GL12.GL_TEXTURE_3D, GL11.GL_TEXTURE_MIN_FILTER, GL11.GL_NEAREST);
         GL11.glTexParameteri(GL12.GL_TEXTURE_3D, GL11.GL_TEXTURE_MAG_FILTER, GL11.GL_NEAREST);
         GL11.glBindTexture(GL12.GL_TEXTURE_3D, 0);
@@ -207,6 +224,7 @@ public final class VoxelWorld {
         byte[] meta = chunk.meta.bytes;
         int lights = 0;
         chunkData.clear();
+        java.util.Arrays.fill(brickScratch, (byte) 0);
         for (int z = 0; z < 16; z++) {
             for (int y = 0; y < HEIGHT; y++) {
                 for (int x = 0; x < 16; x++) {
@@ -214,6 +232,7 @@ public final class VoxelWorld {
                     int m = (i & 1) == 0 ? meta[i >> 1] & 15 : meta[i >> 1] >> 4 & 15;
                     int id = ids[i] & 255;
                     chunkData.put((short) (id | m << 8));
+                    if (id != 0) brickScratch[(x >> 2) + (y >> 2) * 4 + (z >> 2) * 4 * (HEIGHT / 4)] = 1;
                     if (net.minecraft.block.Block.BLOCKS_LIGHT_LUMINANCE[id] > 0 && exposed(ids, x, y, z, id)) {
                         lightScratch[lights++] = x | z << 4 | y << 8 | id << 16;
                     }
@@ -223,6 +242,13 @@ public final class VoxelWorld {
         chunkData.flip();
         GL12.glTexSubImage3D(GL12.GL_TEXTURE_3D, 0, sx * 16, 0, sz * 16, 16, HEIGHT, 16,
                 GL30.GL_RED_INTEGER, GL11.GL_UNSIGNED_SHORT, chunkData);
+        brickData.clear();
+        brickData.put(brickScratch).flip();
+        int bound = GL11.glGetInteger(GL12.GL_TEXTURE_BINDING_3D);
+        GL11.glBindTexture(GL12.GL_TEXTURE_3D, brickTexture);
+        GL12.glTexSubImage3D(GL12.GL_TEXTURE_3D, 0, sx * 4, 0, sz * 4, 4, HEIGHT / 4, 4,
+                GL30.GL_RED_INTEGER, GL11.GL_UNSIGNED_BYTE, brickData);
+        GL11.glBindTexture(GL12.GL_TEXTURE_3D, bound);
         uploadBiomeTint(chunk, sx, sz);
         totalUploads++;
         return java.util.Arrays.copyOf(lightScratch, lights);
