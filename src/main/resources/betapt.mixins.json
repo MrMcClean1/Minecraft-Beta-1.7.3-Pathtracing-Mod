@@ -12,7 +12,8 @@
     "InGameHudMixin",
     "GameRendererMixin",
     "ChunkMixin",
-    "AppletCanvasMixin"
+    "AppletCanvasMixin",
+    "VideoOptionsScreenMixin"
   ],
   "injectors": {
     "defaultRequire": 1

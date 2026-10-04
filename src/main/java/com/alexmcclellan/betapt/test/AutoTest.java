@@ -28,7 +28,7 @@ import java.util.Arrays;
  * comparison, writes a report to .minecraft/betapt/, and quits.
  */
 public final class AutoTest {
-    private enum Stage { WAIT_TITLE, LOADING, WARMUP, SAMPLE_PT, RAW_PT, MARKER_PLACED, MARKER_RESTORED, PAN_PT, SWEEP_PT, LOOK_PT, SWITCH_VANILLA, SAMPLE_VANILLA, SWEEP_VANILLA, GALLERY_VANILLA, GALLERY_PT, DONE }
+    private enum Stage { WAIT_TITLE, LOADING, WARMUP, SAMPLE_PT, RAW_PT, MARKER_PLACED, MARKER_RESTORED, PAN_PT, SWEEP_PT, LOOK_PT, SWITCH_VANILLA, SAMPLE_VANILLA, SWEEP_VANILLA, GALLERY_VANILLA, GALLERY_PT, MENU, DONE }
 
     // Times of day photographed in both renderers: Beta time 6000 is noon, 12000 sunset, 18000 midnight.
     private static final long[] SWEEP_TIMES = {6000, 12000, 12800, 18000, 23300};
@@ -121,6 +121,11 @@ public final class AutoTest {
                     applyLeftoverUndo(mc);
                     // Peaceful while testing: mobs would wander into the vanilla shots (the path
                     // tracer can't draw them until M6) and could attack the locked-in-place player.
+                    // The test always runs with the default look, so runs stay comparable; your menu settings come back after.
+                    savedLook = new float[]{PathTracer.INSTANCE.realism, PathTracer.INSTANCE.brightness, PathTracer.INSTANCE.denoise ? 1 : 0};
+                    PathTracer.INSTANCE.realism = PathTracer.DEFAULT_REALISM;
+                    PathTracer.INSTANCE.brightness = 1f;
+                    PathTracer.INSTANCE.denoise = true;
                     savedDifficulty = mc.options.difficulty;
                     mc.options.difficulty = 0;
                     mc.world.difficulty = 0;
@@ -249,7 +254,9 @@ public final class AutoTest {
                         restoreQuietly(mc);
                         galleryView = false;
                         mc.world.setTime(originalTime);
-                        finish(mc);
+                        // M7: open the Path Tracer settings page and photograph it (afterHud, once it's drawn)
+                        mc.setScreen(new com.alexmcclellan.betapt.gui.PathTracerOptionsScreen(null));
+                        next(Stage.MENU, 0.5);
                     }
                 }
             }
@@ -283,6 +290,12 @@ public final class AutoTest {
 
     /** Called at the very end of each frame, after the HUD and any menu are drawn. */
     public static void afterHud(Minecraft mc) {
+        if (stage == Stage.MENU && System.nanoTime() >= stageEndNanos) {
+            screenshot(mc, "menu");
+            mc.setScreen(null);
+            finish(mc);
+            return;
+        }
         if (!captureHudNext) return;
         captureHudNext = false;
         mc.options.debugHud = false;
@@ -689,10 +702,17 @@ public final class AutoTest {
     }
 
     private static int savedDifficulty = -1;
+    private static float[] savedLook;
     private static boolean savedDebugHud;
 
     private static void finish(Minecraft mc) {
         stage = Stage.DONE;
+        if (savedLook != null) {
+            PathTracer.INSTANCE.realism = savedLook[0];
+            PathTracer.INSTANCE.brightness = savedLook[1];
+            PathTracer.INSTANCE.denoise = savedLook[2] != 0;
+            savedLook = null;
+        }
         // Hand the player back one block above the test spot, so they never end up stuck in the ground.
         if (mc.player != null && lockY != 0) {
             mc.player.setPositionAndAngles(lockX, lockY + 1.0, lockZ, mc.player.yaw, mc.player.pitch);

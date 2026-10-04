@@ -54,7 +54,7 @@ public abstract class InGameHudMixin extends DrawContext {
             };
             this.drawTextWithShadow(text, "View: " + v + " (F8 to switch), " + pt.voxels.lightCount + " light blocks nearby", 2, y += 10, info);
             this.drawTextWithShadow(text, "Denoiser: " + (pt.denoise ? "on" : "off") + " (F9 to switch), look: "
-                    + Math.round(pt.realism * 100) + "% realistic (F10: 0% Beta .. 100% real)", 2, y += 10, info);
+                    + Math.round(pt.realism * 100) + "% realistic (F10), brightness " + Math.round(pt.brightness * 100) + "%", 2, y += 10, info);
             if (pt.view == PathTracer.View.PATH) this.drawTextWithShadow(text, "GPU stages: " + pt.stageSummary(), 2, y += 10, info);
         }
     }

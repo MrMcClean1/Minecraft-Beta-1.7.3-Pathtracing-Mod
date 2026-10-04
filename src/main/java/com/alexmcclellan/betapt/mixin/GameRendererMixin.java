@@ -92,6 +92,7 @@ public class GameRendererMixin {
         if (f10 && !betapt$lookHeld) {
             float r = Math.round(PathTracer.INSTANCE.realism * 4f) / 4f + 0.25f;
             PathTracer.INSTANCE.realism = r > 1.001f ? 0f : r;
+            com.alexmcclellan.betapt.config.PtSettings.save();
         }
         betapt$lookHeld = f10;
 

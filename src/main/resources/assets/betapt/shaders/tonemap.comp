@@ -7,6 +7,7 @@ layout(rgba8, binding = 0) uniform writeonly image2D outImage;
 layout(std430, binding = 6) readonly buffer Exposure { float exposure; float avgLum; };
 layout(rgba16f, binding = 1) uniform readonly image2D uSkyFog; // Beta-coloured sky/fog, a = coverage
 uniform ivec2 uResolution;
+uniform float uBrightness; // the in-game Brightness slider, on top of auto exposure
 
 // Extended Reinhard on luminance: linear in the darks, rolls off toward white at W.
 vec3 tonemap(vec3 c) {
@@ -24,7 +25,7 @@ vec3 tonemap(vec3 c) {
 void main() {
     ivec2 px = ivec2(gl_GlobalInvocationID.xy);
     if (px.x >= uResolution.x || px.y >= uResolution.y) return;
-    vec3 c = texelFetch(uHdr, px, 0).rgb * exposure;
+    vec3 c = texelFetch(uHdr, px, 0).rgb * exposure * uBrightness;
     c = pow(tonemap(c), vec3(1.0 / 2.2));
     // Sky and fog at Beta's own colours, blended on screen like Beta's GL fog.
     vec4 sf = imageLoad(uSkyFog, px);
