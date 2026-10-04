@@ -24,6 +24,7 @@ import org.spongepowered.asm.mixin.injection.callback.CallbackInfo;
 public class GameRendererMixin {
     @Shadow private Minecraft client;
     @Unique private static boolean betapt$toggleHeld;
+    @Unique private static boolean betapt$cutawayHeld;
 
     @Inject(
             method = "renderFrame",
@@ -43,9 +44,15 @@ public class GameRendererMixin {
     )
     private void betapt$afterWorld(float tickDelta, CallbackInfo ci) {
         // F7 switches between the path tracer and vanilla rendering.
-        boolean down = this.client.currentScreen == null && Keyboard.isKeyDown(Keyboard.KEY_F7);
+        boolean keysAllowed = this.client.currentScreen == null && !AutoTest.running();
+        boolean down = keysAllowed && Keyboard.isKeyDown(Keyboard.KEY_F7);
         if (down && !betapt$toggleHeld) PathTracer.INSTANCE.enabled = !PathTracer.INSTANCE.enabled;
         betapt$toggleHeld = down;
+
+        // F8 switches the debug map between surface and cutaway (everything above eye level removed).
+        boolean f8 = keysAllowed && Keyboard.isKeyDown(Keyboard.KEY_F8);
+        if (f8 && !betapt$cutawayHeld) PathTracer.INSTANCE.cutaway = !PathTracer.INSTANCE.cutaway;
+        betapt$cutawayHeld = f8;
 
         AutoTest.afterWorld(this.client);
     }
