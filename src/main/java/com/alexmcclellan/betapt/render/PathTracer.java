@@ -248,7 +248,6 @@ public final class PathTracer {
             voxels.gatherLights((int) Math.floor(cam.x), (int) Math.floor(cam.y), (int) Math.floor(cam.z));
             GL20.glUniform1i(loc(pathProgram, "uLightCount"), voxels.lightCount);
             GL20.glUniform1i(loc(pathProgram, "uFrame"), frameIndex++);
-            GL20.glUniform1i(loc(pathProgram, "uRayStages"), 5);
             GL20.glUniform1f(loc(pathProgram, "uRain"), mc.world.getRainGradient(tickDelta));
             float[] sunrise = mc.world.dimension.getBackgroundColor(mc.world.getTime(tickDelta), tickDelta);
             if (sunrise != null) GL20.glUniform4f(loc(pathProgram, "uSunrise"), sunrise[0], sunrise[1], sunrise[2], sunrise[3]);
