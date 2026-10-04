@@ -36,7 +36,8 @@ public class PathTracerOptionsScreen extends Screen {
                 v -> "Sharpening: " + (v < 0.001f ? "OFF" : Math.round(v * 100) + "%"), v -> pt.sharpen = v));
         this.buttons.add(new ButtonWidget(8, left, top + 72, 150, 20, mobText()));
         this.buttons.add(new ButtonWidget(9, right, top + 72, 150, 20, upscalerText()));
-        this.buttons.add(new ButtonWidget(5, left, top + 96, 150, 20, "Reset to defaults"));
+        this.buttons.add(new ButtonWidget(10, left, top + 96, 150, 20, cloudText()));
+        this.buttons.add(new ButtonWidget(5, right, top + 96, 150, 20, "Reset to defaults"));
         this.buttons.add(new ButtonWidget(200, this.width / 2 - 100, top + 176, 200, 20, "Done"));
     }
 
@@ -49,6 +50,7 @@ public class PathTracerOptionsScreen extends Screen {
 
     private String enabledText() { return "Path tracer: " + (PathTracer.INSTANCE.enabled ? "ON" : "OFF"); }
     private String mobText() { return "Path-traced mobs: " + (PathTracer.INSTANCE.entityShadows ? "ON" : "OFF"); }
+    private String cloudText() { return "Cloud shadows: " + (PathTracer.INSTANCE.cloudShadows ? "ON" : "OFF"); }
     private String upscalerText() {
         int u = PathTracer.INSTANCE.upscaler;
         return "Upscaler: " + (u == PathTracer.UPSCALER_FSR ? "AMD FSR 3.1" : u == PathTracer.UPSCALER_BASIC ? "Basic" : "OFF (native)");
@@ -62,6 +64,7 @@ public class PathTracerOptionsScreen extends Screen {
             case 1 -> { pt.enabled = !pt.enabled; b.text = enabledText(); }
             case 2 -> { pt.denoise = !pt.denoise; b.text = denoiseText(); }
             case 8 -> { pt.entityShadows = !pt.entityShadows; b.text = mobText(); }
+            case 10 -> { pt.cloudShadows = !pt.cloudShadows; b.text = cloudText(); }
             case 9 -> { pt.upscaler = (pt.upscaler + 1) % 3; b.text = upscalerText(); } // FSR -> Basic -> OFF
             case 5 -> {
                 pt.realism = PathTracer.DEFAULT_REALISM;
@@ -71,6 +74,7 @@ public class PathTracerOptionsScreen extends Screen {
                 pt.sharpen = 0.5f;
                 pt.entityShadows = true;
                 pt.upscaler = PathTracer.UPSCALER_FSR;
+                pt.cloudShadows = true;
                 this.init(); // rebuild the widgets so they show the new values
             }
             case 200 -> {

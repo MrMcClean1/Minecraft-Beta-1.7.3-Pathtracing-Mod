@@ -113,6 +113,7 @@ public final class AutoTest {
             new Probe("no sun ray from the bounce", 8, false),
             new Probe("camera rays only", 15, false),
             new Probe("camera + sun shadow rays", 2 | 4 | 8, false), // M8b: compare with the Vulkan probe
+            new Probe("no cloud shadows", 128, false, 1f, "clouds-off"), // M8: compare with scale-100
             new Probe("mobs drawn by Beta (not traced)", 32, false, 1f, "mobs-beta"),
             // M7 render scale: same view traced at fewer pixels and upscaled (screenshots for the quality check)
             new Probe("render scale 85%", 0, false, 0.85f, "scale-85"),
@@ -140,7 +141,8 @@ public final class AutoTest {
         }
         int vd = PROBES[probeIndex].viewDistance;
         mc.options.viewDistance = vd >= 0 ? vd : probeSavedViewDistance;
-        PathTracer.INSTANCE.debugMask = PROBES[probeIndex].mask & ~(32 | 64);
+        PathTracer.INSTANCE.debugMask = PROBES[probeIndex].mask & ~(32 | 64 | 128);
+        PathTracer.INSTANCE.cloudShadows = (PROBES[probeIndex].mask & 128) == 0;
         PathTracer.INSTANCE.upscaler = (PROBES[probeIndex].mask & 64) != 0 ? PathTracer.UPSCALER_BASIC : PathTracer.UPSCALER_FSR;
         PathTracer.INSTANCE.entityShadows = (PROBES[probeIndex].mask & 32) == 0;
         PathTracer.INSTANCE.legacyFrame = PROBES[probeIndex].legacy;
@@ -217,7 +219,9 @@ public final class AutoTest {
                     // tracer can't draw them until M6) and could attack the locked-in-place player.
                     // The test always runs with the default look, so runs stay comparable; your menu settings come back after.
                     savedLook = new float[]{PathTracer.INSTANCE.realism, PathTracer.INSTANCE.brightness, PathTracer.INSTANCE.denoise ? 1 : 0,
-                            PathTracer.INSTANCE.renderScale, PathTracer.INSTANCE.sharpen, PathTracer.INSTANCE.upscaler};
+                            PathTracer.INSTANCE.renderScale, PathTracer.INSTANCE.sharpen, PathTracer.INSTANCE.upscaler,
+                            PathTracer.INSTANCE.cloudShadows ? 1 : 0};
+                    PathTracer.INSTANCE.cloudShadows = true;
                     PathTracer.INSTANCE.renderScale = 1f;
                     PathTracer.INSTANCE.upscaler = PathTracer.UPSCALER_FSR;
                     PathTracer.INSTANCE.sharpen = 0.5f;
@@ -341,6 +345,7 @@ public final class AutoTest {
                         PathTracer.INSTANCE.legacyFrame = false;
                         PathTracer.INSTANCE.renderScale = 1f;
                         PathTracer.INSTANCE.upscaler = PathTracer.UPSCALER_FSR;
+                        PathTracer.INSTANCE.cloudShadows = true;
                         PathTracer.INSTANCE.entityShadows = true;
                         mc.options.viewDistance = probeSavedViewDistance;
                         next(Stage.VK_PROBE, 0.3);
@@ -964,6 +969,7 @@ public final class AutoTest {
             PathTracer.INSTANCE.renderScale = savedLook[3];
             PathTracer.INSTANCE.sharpen = savedLook[4];
             PathTracer.INSTANCE.upscaler = (int) savedLook[5];
+            PathTracer.INSTANCE.cloudShadows = savedLook[6] != 0;
             PathTracer.INSTANCE.entityShadows = savedMobShadows;
             savedLook = null;
         }

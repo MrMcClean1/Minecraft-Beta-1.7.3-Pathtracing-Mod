@@ -17,7 +17,8 @@
     "VideoOptionsScreenMixin",
     "ModelPartMixin",
     "EntityRenderDispatcherMixin",
-    "EntityRendererMixin"
+    "EntityRendererMixin",
+    "WorldRendererAccessor"
   ],
   "injectors": {
     "defaultRequire": 1

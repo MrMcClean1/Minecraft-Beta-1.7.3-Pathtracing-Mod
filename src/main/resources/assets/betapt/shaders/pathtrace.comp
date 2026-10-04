@@ -28,6 +28,7 @@ layout(binding = 3) uniform sampler2D uGrass;
 layout(binding = 4) uniform sampler2D uFoliage;
 layout(binding = 5) uniform usampler3D uBricks; // M7: 1 = something in this 4x4x4 brick, 0 = all air
 layout(binding = 6) uniform sampler2DArray uSkins; // M6: every 64 x 32 mob skin, one layer each
+layout(binding = 7) uniform sampler2D uClouds;     // M8: Beta's clouds.png, for cloud shadows
 
 layout(std430, binding = 2) readonly buffer Slots  { ivec2 slotChunk[]; };
 layout(std430, binding = 3) readonly buffer Info   { uint blockInfo[]; };
@@ -61,6 +62,10 @@ uniform float uMoon;         // moonlight strength
 uniform float uLowSunK;      // how much a low sun still lights flat ground (0 = fully, 1 = real cosine)
 uniform float uSkySat;       // how much of the sky's blue colours the light it casts
 uniform float uSkyFill;      // multiplier on daylight from the sky (fills shadows; high = Beta's nearly shadowless look)
+// M8 cloud shadows: the cloud layer is a flat sheet at uCloud.x (world height); clouds.png gives its shape.
+// Texel = (world x + uCloud.y, world z) * uCloud.z + (0, uCloud.w), wrapping every 256 texels, as Beta draws it.
+uniform vec4  uCloud;
+uniform float uCloudShadow;  // 0 = off .. 1 = a cloud blocks all direct sunlight
 
 const int SIZE = 512, SLOTS = 32;
 const uint CUBE = 1u, CROSS = 2u, BOX = 3u, LIQUID = 4u;
@@ -544,6 +549,17 @@ vec3 cosineSample(vec3 n) {
     return normalize(a * r * cos(phi) + b * r * sin(phi) + n * sqrt(max(0.0, 1.0 - u)));
 }
 
+// How much cloud is between point p (relative to uCamBlock) and the sky along direction l: 0 = clear, 1 = cloud.
+float cloudCover(vec3 p, vec3 l) {
+    if (uCloudShadow <= 0.0 || l.y < 0.02) return 0.0;
+    vec3 w = p + vec3(uCamBlock);
+    if (w.y >= uCloud.x) return 0.0;               // above the clouds
+    vec3 c = w + l * ((uCloud.x - w.y) / l.y);     // where the ray crosses the cloud sheet
+    vec2 texel = (vec2(c.x + uCloud.y, c.z)) * uCloud.z + vec2(0.0, uCloud.w);
+    ivec2 px = ivec2(floor(mod(texel, 256.0)));
+    return texelFetch(uClouds, px, 0).a > 0.5 ? 1.0 : 0.0;
+}
+
 // Direct light from the sun or moon at point p (relative to uCamBlock) with normal n.
 vec3 sunAndMoon(vec3 p, vec3 n, float maxT) {
     vec3 result = vec3(0.0);
@@ -558,7 +574,7 @@ vec3 sunAndMoon(vec3 p, vec3 n, float maxT) {
         // (cos 78 deg = 0.2), while Beta keeps it at full daylight. Flattening the angle
         // falloff while the sun is low lifts that 0.2 to ~0.46; at midday it's untouched.
         float k = day ? mix(uLowSunK, 1.0, smoothstep(0.1, 0.5, uSunDir.y)) : 1.0;
-        if (!s.hit) result = light * s.transmit * pow(cosN, k);
+        if (!s.hit) result = light * s.transmit * pow(cosN, k) * (1.0 - uCloudShadow * cloudCover(p, l));
     }
     return result;
 }
@@ -642,7 +658,8 @@ void main() {
             // (grey-blue sand at sunset), so the light it casts is partly desaturated.
             vec3 sky = skyRadiance(bdir);
             sky = mix(vec3(dot(sky, vec3(0.2126, 0.7152, 0.0722))), sky, uSkySat);
-            indirect = sky * (0.25 + 0.75 * uDaylight) * mix(1.0, uSkyFill, uDaylight) * b.transmit;
+            indirect = sky * (0.25 + 0.75 * uDaylight) * mix(1.0, uSkyFill, uDaylight) * b.transmit
+                     * (1.0 - 0.4 * uCloudShadow * cloudCover(p, bdir)); // clouds dim the sky light a little too
         } else {
             vec3 bp = p + n * 1e-3 + bdir * b.t;
             vec3 bn = b.n;
