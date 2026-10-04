@@ -63,7 +63,8 @@ public abstract class InGameHudMixin extends DrawContext {
                         com.mrmcclean.betapt.render.VkBridge.chunksSent), 2, y += 10, info);
             if (pt.pathView()) this.drawTextWithShadow(text, "GPU stages: " + pt.stageSummary(), 2, y += 10, info);
             if (pt.pathView()) this.drawTextWithShadow(text, "Upscaler: " + (pt.upscaler == PathTracer.UPSCALER_OFF ? "off (native)" : (pt.fsrActive ? "AMD FSR 3.1" : "basic")
-                    + ", render scale " + Math.round(pt.renderScale * 100) + "%"), 2, y += 10, info);
+                    + ", render scale " + Math.round(pt.renderScale * 100) + "%") + ", trace distance " + Math.round(pt.maxDist) + " blocks"
+                    + (pt.traceDistance == 0 ? " (auto)" : ""), 2, y += 10, info);
         }
     }
 
