@@ -358,7 +358,11 @@ public final class AutoTest {
         for (int[] p : place.values())
             markerUndo.add(new int[]{p[0], p[1], p[2], mc.world.getBlockId(p[0], p[1], p[2]), mc.world.getBlockMeta(p[0], p[1], p[2])});
         writeUndo();
-        for (int[] p : place.values()) mc.world.setBlockWithoutNotifyingNeighbors(p[0], p[1], p[2], p[3], p[4]);
+        // Floor, cleared air and stone posts first, then the items: some blocks (buttons) check
+        // for a wall to hang on the moment they're placed and drop as an item if it isn't there yet.
+        for (int pass = 0; pass < 2; pass++)
+            for (int[] p : place.values())
+                if ((p[3] == 0 || p[3] == 1) == (pass == 0)) mc.world.setBlockWithoutNotifyingNeighbors(p[0], p[1], p[2], p[3], p[4]);
         dirtyAround(mc);
         galleryView = true;
         report.append("Shape gallery: ").append(place.size()).append(" blocks placed\n");

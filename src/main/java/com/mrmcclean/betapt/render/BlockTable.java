@@ -175,12 +175,13 @@ public final class BlockTable {
                 p.add(new Part(plate));
                 float r0 = 6 / 16f, r1 = 10 / 16f;
                 switch (meta & 7) {
-                    case 0 -> p.add(new Part(r0, 0.25f, r0, r1, 1, r1));
-                    case 1 -> p.add(new Part(r0, 0, r0, r1, 0.75f, r1));
-                    case 2 -> p.add(new Part(r0, r0, 0.25f, r1, r1, 1));
-                    case 3 -> p.add(new Part(r0, r0, 0, r1, r1, 0.75f));
-                    case 4 -> p.add(new Part(0.25f, r0, r0, 1, r1, r1));
-                    default -> p.add(new Part(0, r0, r0, 0.75f, r1, r1));
+                    // the rod uses the piston's side texture (tile 108), like Beta draws it
+                    case 0 -> p.add(new Part(r0, 0.25f, r0, r1, 1, r1, IF_ALWAYS, 108));
+                    case 1 -> p.add(new Part(r0, 0, r0, r1, 0.75f, r1, IF_ALWAYS, 108));
+                    case 2 -> p.add(new Part(r0, r0, 0.25f, r1, r1, 1, IF_ALWAYS, 108));
+                    case 3 -> p.add(new Part(r0, r0, 0, r1, r1, 0.75f, IF_ALWAYS, 108));
+                    case 4 -> p.add(new Part(0.25f, r0, r0, 1, r1, r1, IF_ALWAYS, 108));
+                    default -> p.add(new Part(0, r0, r0, 0.75f, r1, r1, IF_ALWAYS, 108));
                 }
                 return p;
             }

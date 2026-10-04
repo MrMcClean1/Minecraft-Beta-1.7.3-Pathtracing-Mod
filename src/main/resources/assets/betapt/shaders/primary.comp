@@ -148,12 +148,14 @@ void main() {
 
             if (shape == CUBE || shape == BOX || shape == LIQUID) {
                 // M6: a block is up to 12 boxes (stairs = 2, fence = post + bars...). Keep the nearest hit.
-                uint nBoxes = blockInfo[entry * 8u + 7u];
+                // Full cubes (most of the world) skip the box list: one fixed box, no memory reads.
+                uint nBoxes = shape == CUBE ? 1u : blockInfo[entry * 8u + 7u];
                 float best = 1e30;
                 vec3 bmin = vec3(0.0), bmax = vec3(1.0);
                 float boxTile = 0.0;
                 for (uint k = 0u; k < nBoxes; k++) {
-                    vec4 a = blockBox[(entry * 12u + k) * 2u], c = blockBox[(entry * 12u + k) * 2u + 1u];
+                    vec4 a = vec4(0.0), c = vec4(1.0, 1.0, 1.0, 0.0);
+                    if (shape != CUBE) { a = blockBox[(entry * 12u + k) * 2u]; c = blockBox[(entry * 12u + k) * 2u + 1u]; }
                     uint cond = uint(a.w + 0.5);
                     if (cond != 0u) {
                         bool w = (voxel(wb + ivec3(-1, 0, 0)) & 255u) == id, e = (voxel(wb + ivec3(1, 0, 0)) & 255u) == id;
