@@ -42,8 +42,10 @@ public class PathTracerOptionsScreen extends Screen {
         // trace distance: Auto (Beta's render distance), then 32 .. 240 blocks in 16s, then 248 (the most the GPU copy holds)
         this.buttons.add(new PtSlider(11, right, top + 96, distanceToSlider(pt.traceDistance), 15,
                 v -> "Trace distance: " + distanceName(sliderToDistance(v)), v -> pt.traceDistance = sliderToDistance(v)));
+        // Reset and Done share the last row: at 2560x1440 with GUI Scale on Auto the screen is only
+        // 240 units tall, and a separate Done row below the help text would fall off the bottom
         this.buttons.add(new ButtonWidget(5, left, top + 120, 150, 20, "Reset to defaults"));
-        this.buttons.add(new ButtonWidget(200, this.width / 2 - 100, top + 200, 200, 20, "Done"));
+        this.buttons.add(new ButtonWidget(200, right, top + 120, 150, 20, "Done"));
     }
 
     static int sliderToDistance(float v) {
@@ -104,7 +106,7 @@ public class PathTracerOptionsScreen extends Screen {
     public void render(int mouseX, int mouseY, float delta) {
         this.renderBackground();
         this.drawCenteredTextWithShadow(this.textRenderer, "Path Tracer Settings", this.width / 2, 20, 0xFFFFFF);
-        int y = this.height / 6 + 148;
+        int y = this.height / 6 + 146;
         this.drawCenteredTextWithShadow(this.textRenderer, "Look: Beta keeps Beta's brightness, nights and soft shadows.", this.width / 2, y, 0xA0A0A0);
         this.drawCenteredTextWithShadow(this.textRenderer, "Realistic: real moonlight, pitch-black caves, strong eye adjustment.", this.width / 2, y + 11, 0xA0A0A0);
         this.drawCenteredTextWithShadow(this.textRenderer, "Render scale: below 100% traces fewer pixels (faster); FSR 3.1 rebuilds the detail.", this.width / 2, y + 22, 0xA0A0A0);
