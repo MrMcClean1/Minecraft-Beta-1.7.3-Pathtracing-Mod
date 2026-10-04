@@ -458,7 +458,7 @@ void main() {
     // water surface: its own colour lit by sky and sun, laid over what's beneath
     if (h.water) {
         float a = h.waterAlpha * 0.85;
-        vec3 surf = h.waterColor * (skyRadiance(vec3(0, 1, 0)) * (0.25 + 0.75 * uDaylight) + sunLight() * max(uSunDir.y, 0.0)) * 0.2;
+        vec3 surf = h.waterColor * (skyRadiance(vec3(0, 1, 0)) * (0.25 + 0.75 * uDaylight) + sunLight() * max(uSunDir.y, 0.0)) * 0.26;
         // (Beta's water texture is nearly pure blue; any brighter and the blue channel
         //  overflows, the tone mapper blends it toward white, and it turns lilac.)
         albedo *= 1.0 - a;
