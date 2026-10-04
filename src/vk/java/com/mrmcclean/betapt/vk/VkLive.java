@@ -6,6 +6,7 @@ import org.lwjgl.opengl.EXTMemoryObjectFD;
 import org.lwjgl.opengl.EXTMemoryObjectWin32;
 import org.lwjgl.opengl.GL;
 import org.lwjgl.opengl.GL11C;
+import org.lwjgl.opengl.GL30C;
 import org.lwjgl.opengl.GLCapabilities;
 import org.lwjgl.system.MemoryStack;
 import org.lwjgl.system.MemoryUtil;
@@ -16,39 +17,66 @@ import java.io.InputStream;
 import java.nio.ByteBuffer;
 import java.nio.IntBuffer;
 import java.nio.LongBuffer;
+import java.util.ArrayList;
 import java.util.HashMap;
+import java.util.List;
 import java.util.Map;
 
 import static org.lwjgl.vulkan.KHRAccelerationStructure.*;
 import static org.lwjgl.vulkan.VK10.*;
 import static org.lwjgl.vulkan.VK11.*;
+import static org.lwjgl.vulkan.VK12.*;
 
 /**
- * M8c step 1: hardware ray tracing live, every frame, shown by OpenGL.
+ * M8c: the path tracer on the GPU's ray-tracing hardware, live, every frame.
  *
- * The picture Vulkan draws lives in GPU memory that OpenGL is given access to as an ordinary
- * texture ("external memory"), so nothing is copied: Vulkan writes the pixels, the game's
- * OpenGL draws that same memory to the screen. For now the two take turns on the CPU (OpenGL
- * finishes, Vulkan traces and finishes, OpenGL carries on), which is simple and safe; GPU-side
- * hand-offs (semaphores) come later.
+ * It writes the same six pictures as the OpenGL tracer (light, sky/fog, surface colour, glow,
+ * geometry, depth) into GPU memory that OpenGL is given access to as ordinary textures
+ * ("external memory"); the game then denoises, upscales and shows them exactly as before.
  *
- * Called by the game (through VkBridge, by reflection) with plain Java values only:
- * open(Map) -> instance, glTexture(), setWorld(Map), trace(float[], int, int), close().
+ * The world is kept as one small search tree (BLAS) per chunk, built when the game hands over a
+ * chunk (new or changed), and one top tree (TLAS) over all of them, rebuilt every frame around
+ * the camera. OpenGL and Vulkan take turns on the CPU for now (each finishes before the other
+ * starts), which is simple and safe.
+ *
+ * Called by the game through VkBridge by reflection, with plain Java values only.
  */
 public final class VkLive extends VkBase {
-    private int width, height, glTexture, glMemory;
-    private long image, view, setLayout, pipeLayout, module, pipeline, pool, set, queries;
-    private long[] blas, tlas, vbuf, ibuf, infoBuf, instBuf;
-    private double nsPerTick;
+    public static final int SLOTS = 1024;
+    private static final int OUTPUTS = 6; // light, sky/fog, albedo, extra, geometry, depth
+    private static final int[] FORMATS = {VK_FORMAT_R16G16B16A16_SFLOAT, VK_FORMAT_R16G16B16A16_SFLOAT, VK_FORMAT_R16G16B16A16_SFLOAT,
+            VK_FORMAT_R16G16B16A16_SFLOAT, VK_FORMAT_R16G16B16A16_SFLOAT, VK_FORMAT_R32_SFLOAT};
+    private static final int[] GL_FORMATS = {GL30C.GL_RGBA16F, GL30C.GL_RGBA16F, GL30C.GL_RGBA16F, GL30C.GL_RGBA16F, GL30C.GL_RGBA16F, GL30C.GL_R32F};
+
     private final boolean windows = Platform.get() == Platform.WINDOWS;
+    private int width, height;
+    private final long[] outImage = new long[OUTPUTS], outView = new long[OUTPUTS];
+    private final int[] glTex = new int[OUTPUTS], glMem = new int[OUTPUTS];
+    private long atlasImage, atlasView, cloudImage, cloudView, sampler;
+    private long setLayout, pipeLayout, module, pipeline, pool, set, queries;
+    private long[] params, lightBuf, chunkTable, instBuf, tlas, tlasScratch, chunkScratch;
+    private long tlasScratchAddr, chunkScratchAddr, chunkScratchSize;
+    private double nsPerTick;
+    private int[] blockInfo;
+
+    /** Per chunk slot: {geometry buffer, memory, BLAS buffer, BLAS memory, BLAS handle, BLAS address}, or null. */
+    private final long[][] slot = new long[SLOTS][];
+    private final int[] slotX = new int[SLOTS], slotZ = new int[SLOTS];
+    private VkCommandBuffer pending;               // chunk builds recorded but not yet submitted
+    private final List<long[]> retired = new ArrayList<>(); // chunk resources to free once the GPU is done with them
 
     private VkLive() {}
 
-    /** in: width, height. Must be called on the game's render thread (OpenGL context current). */
+    // ------------------------------------------------------------------ setup
+
+    /**
+     * in: width, height (the path tracer's resolution), atlas (int[] ARGB of terrain.png), atlasW, atlasH,
+     * clouds (int[] ARGB, 256 x 256), blockInfo (BlockTable's table). Call on the render thread.
+     */
     public static Object open(Map<String, Object> in) {
         VkLive v = new VkLive();
         try {
-            v.start((Integer) in.get("width"), (Integer) in.get("height"));
+            v.start(in);
             return v;
         } catch (Throwable t) {
             v.close();
@@ -56,13 +84,15 @@ public final class VkLive extends VkBase {
         }
     }
 
-    public int glTexture() { return glTexture; }
+    /** OpenGL textures holding the six outputs (light, sky/fog, albedo, extra, geometry, depth). */
+    public int[] glTextures() { return glTex.clone(); }
     public Map<String, Object> info() { return out; }
 
-    private void start(int w, int h) throws Exception {
-        width = w;
-        height = h;
-        // ---- OpenGL side: which GPU is it on, and can it import memory? ----
+    private void start(Map<String, Object> in) throws Exception {
+        width = (Integer) in.get("width");
+        height = (Integer) in.get("height");
+        blockInfo = (int[]) in.get("blockInfo");
+
         GLCapabilities caps;
         try { caps = GL.getCapabilities(); } catch (IllegalStateException e) { caps = GL.createCapabilities(); }
         if (!caps.GL_EXT_memory_object || !(windows ? caps.GL_EXT_memory_object_win32 : caps.GL_EXT_memory_object_fd))
@@ -76,57 +106,140 @@ public final class VkLive extends VkBase {
                 u.get(uuid);
             }
         }
-        if (Boolean.getBoolean("betapt.vk.anyDevice")) uuid = null; // test harness: GL and VK drivers may report different UUIDs
-        String memExt = windows ? KHRExternalMemoryWin32.VK_KHR_EXTERNAL_MEMORY_WIN32_EXTENSION_NAME : KHRExternalMemoryFd.VK_KHR_EXTERNAL_MEMORY_FD_EXTENSION_NAME;
-        createDevice(uuid, memExt);
+        if (Boolean.getBoolean("betapt.vk.anyDevice")) uuid = null;
+        createDevice(uuid, windows ? KHRExternalMemoryWin32.VK_KHR_EXTERNAL_MEMORY_WIN32_EXTENSION_NAME : KHRExternalMemoryFd.VK_KHR_EXTERNAL_MEMORY_FD_EXTENSION_NAME);
         out.put("glRenderer", GL11C.glGetString(GL11C.GL_RENDERER));
 
-        // ---- the shared image ----
+        // ---- the six shared output images ----
         int handleType = windows ? VK_EXTERNAL_MEMORY_HANDLE_TYPE_OPAQUE_WIN32_BIT : VK_EXTERNAL_MEMORY_HANDLE_TYPE_OPAQUE_FD_BIT;
-        image = image(w, h, handleType);
-        view = imageView(image);
-        try (MemoryStack stack = MemoryStack.stackPush()) {
-            int prevTex = GL11C.glGetInteger(GL11C.GL_TEXTURE_BINDING_2D);
-            glMemory = EXTMemoryObject.glCreateMemoryObjectsEXT();
-            EXTMemoryObject.glMemoryObjectParameterivEXT(glMemory, EXTMemoryObject.GL_DEDICATED_MEMORY_OBJECT_EXT, stack.ints(GL11C.GL_TRUE));
-            if (windows) {
-                PointerBuffer handle = stack.mallocPointer(1);
-                check(KHRExternalMemoryWin32.vkGetMemoryWin32HandleKHR(device, VkMemoryGetWin32HandleInfoKHR.calloc(stack).sType$Default()
-                        .memory(lastImageMemory).handleType(handleType), handle), "vkGetMemoryWin32HandleKHR");
-                EXTMemoryObjectWin32.glImportMemoryWin32HandleEXT(glMemory, lastImageSize, EXTMemoryObjectWin32.GL_HANDLE_TYPE_OPAQUE_WIN32_EXT, handle.get(0));
-            } else {
-                IntBuffer fd = stack.mallocInt(1);
-                check(KHRExternalMemoryFd.vkGetMemoryFdKHR(device, VkMemoryGetFdInfoKHR.calloc(stack).sType$Default()
-                        .memory(lastImageMemory).handleType(handleType), fd), "vkGetMemoryFdKHR");
-                EXTMemoryObjectFD.glImportMemoryFdEXT(glMemory, lastImageSize, EXTMemoryObjectFD.GL_HANDLE_TYPE_OPAQUE_FD_EXT, fd.get(0));
+        int prevTex = GL11C.glGetInteger(GL11C.GL_TEXTURE_BINDING_2D);
+        for (int i = 0; i < OUTPUTS; i++) {
+            outImage[i] = image(width, height, FORMATS[i], VK_IMAGE_USAGE_STORAGE_BIT | VK_IMAGE_USAGE_TRANSFER_SRC_BIT, handleType);
+            outView[i] = imageView(outImage[i], FORMATS[i]);
+            try (MemoryStack stack = MemoryStack.stackPush()) {
+                glMem[i] = EXTMemoryObject.glCreateMemoryObjectsEXT();
+                EXTMemoryObject.glMemoryObjectParameterivEXT(glMem[i], EXTMemoryObject.GL_DEDICATED_MEMORY_OBJECT_EXT, stack.ints(GL11C.GL_TRUE));
+                if (windows) {
+                    PointerBuffer handle = stack.mallocPointer(1);
+                    check(KHRExternalMemoryWin32.vkGetMemoryWin32HandleKHR(device, VkMemoryGetWin32HandleInfoKHR.calloc(stack).sType$Default()
+                            .memory(lastImageMemory).handleType(handleType), handle), "vkGetMemoryWin32HandleKHR");
+                    EXTMemoryObjectWin32.glImportMemoryWin32HandleEXT(glMem[i], lastImageSize, EXTMemoryObjectWin32.GL_HANDLE_TYPE_OPAQUE_WIN32_EXT, handle.get(0));
+                } else {
+                    IntBuffer fd = stack.mallocInt(1);
+                    check(KHRExternalMemoryFd.vkGetMemoryFdKHR(device, VkMemoryGetFdInfoKHR.calloc(stack).sType$Default()
+                            .memory(lastImageMemory).handleType(handleType), fd), "vkGetMemoryFdKHR");
+                    EXTMemoryObjectFD.glImportMemoryFdEXT(glMem[i], lastImageSize, EXTMemoryObjectFD.GL_HANDLE_TYPE_OPAQUE_FD_EXT, fd.get(0));
+                }
+                glTex[i] = GL11C.glGenTextures();
+                GL11C.glBindTexture(GL11C.GL_TEXTURE_2D, glTex[i]);
+                EXTMemoryObject.glTexStorageMem2DEXT(GL11C.GL_TEXTURE_2D, 1, GL_FORMATS[i], width, height, glMem[i], 0);
+                GL11C.glTexParameteri(GL11C.GL_TEXTURE_2D, GL11C.GL_TEXTURE_MIN_FILTER, GL11C.GL_NEAREST);
+                GL11C.glTexParameteri(GL11C.GL_TEXTURE_2D, GL11C.GL_TEXTURE_MAG_FILTER, GL11C.GL_NEAREST);
             }
-            glTexture = GL11C.glGenTextures();
-            GL11C.glBindTexture(GL11C.GL_TEXTURE_2D, glTexture);
-            EXTMemoryObject.glTexStorageMem2DEXT(GL11C.GL_TEXTURE_2D, 1, GL11C.GL_RGBA8, w, h, glMemory, 0);
-            GL11C.glTexParameteri(GL11C.GL_TEXTURE_2D, GL11C.GL_TEXTURE_MIN_FILTER, GL11C.GL_NEAREST);
-            GL11C.glTexParameteri(GL11C.GL_TEXTURE_2D, GL11C.GL_TEXTURE_MAG_FILTER, GL11C.GL_NEAREST);
-            GL11C.glBindTexture(GL11C.GL_TEXTURE_2D, prevTex);
-            int err = GL11C.glGetError();
-            if (err != 0) throw new IllegalStateException("OpenGL error 0x" + Integer.toHexString(err) + " importing the Vulkan image");
+        }
+        GL11C.glBindTexture(GL11C.GL_TEXTURE_2D, prevTex);
+        int err = GL11C.glGetError();
+        if (err != 0) throw new IllegalStateException("OpenGL error 0x" + Integer.toHexString(err) + " importing the Vulkan images");
+
+        // ---- textures: Beta's block atlas and clouds ----
+        int aw = (Integer) in.get("atlasW"), ah = (Integer) in.get("atlasH");
+        atlasImage = sampledImage(aw, ah, (int[]) in.get("atlas"));
+        atlasView = imageView(atlasImage);
+        cloudImage = sampledImage(256, 256, (int[]) in.get("clouds"));
+        cloudView = imageView(cloudImage);
+
+        try (MemoryStack stack = MemoryStack.stackPush()) {
+            LongBuffer lp = stack.mallocLong(1);
+            check(vkCreateSampler(device, VkSamplerCreateInfo.calloc(stack).sType$Default().magFilter(VK_FILTER_NEAREST).minFilter(VK_FILTER_NEAREST)
+                    .addressModeU(VK_SAMPLER_ADDRESS_MODE_CLAMP_TO_EDGE).addressModeV(VK_SAMPLER_ADDRESS_MODE_CLAMP_TO_EDGE)
+                    .addressModeW(VK_SAMPLER_ADDRESS_MODE_CLAMP_TO_EDGE).maxLod(0), null, lp), "sampler");
+            sampler = lp.get(0);
         }
 
-        // ---- pipeline (same shader as the probe) ----
+        // ---- buffers ----
+        params = hostBuffer(256, VK_BUFFER_USAGE_UNIFORM_BUFFER_BIT);
+        lightBuf = hostBuffer(256 * 16, VK_BUFFER_USAGE_STORAGE_BUFFER_BIT);
+        chunkTable = fastHostBuffer(SLOTS * 16L, VK_BUFFER_USAGE_STORAGE_BUFFER_BIT);
+        MemoryUtil.memSet(map(chunkTable), 0, SLOTS * 16L); unmap(chunkTable);
+        int asInput = VK_BUFFER_USAGE_ACCELERATION_STRUCTURE_BUILD_INPUT_READ_ONLY_BIT_KHR | VK_BUFFER_USAGE_SHADER_DEVICE_ADDRESS_BIT;
+        instBuf = hostBuffer((long) SLOTS * VkAccelerationStructureInstanceKHR.SIZEOF, asInput);
+        createTlas();
+        chunkScratchSize = 32L << 20;
+        chunkScratch = buffer(chunkScratchSize + 256, VK_BUFFER_USAGE_STORAGE_BUFFER_BIT | VK_BUFFER_USAGE_SHADER_DEVICE_ADDRESS_BIT, VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT);
+        chunkScratchAddr = (address(chunkScratch[0]) + 255) / 256 * 256;
+
+        createPipeline();
+    }
+
+    /** An RGBA8 texture the shader samples, filled from ARGB ints. */
+    private long sampledImage(int w, int h, int[] argb) {
+        long img = image(w, h, VK_FORMAT_R8G8B8A8_UNORM, VK_IMAGE_USAGE_SAMPLED_BIT | VK_IMAGE_USAGE_TRANSFER_DST_BIT, 0);
+        long[] staging = hostBuffer((long) w * h * 4, VK_BUFFER_USAGE_TRANSFER_SRC_BIT);
+        ByteBuffer px = MemoryUtil.memByteBuffer(map(staging), w * h * 4);
+        for (int c : argb) px.put((byte) (c >> 16)).put((byte) (c >> 8)).put((byte) c).put((byte) (c >>> 24));
+        unmap(staging);
         try (MemoryStack stack = MemoryStack.stackPush()) {
-            VkDescriptorSetLayoutBinding.Buffer b = VkDescriptorSetLayoutBinding.calloc(3, stack);
-            b.get(0).binding(0).descriptorType(VK_DESCRIPTOR_TYPE_ACCELERATION_STRUCTURE_KHR).descriptorCount(1).stageFlags(VK_SHADER_STAGE_COMPUTE_BIT);
-            b.get(1).binding(1).descriptorType(VK_DESCRIPTOR_TYPE_STORAGE_IMAGE).descriptorCount(1).stageFlags(VK_SHADER_STAGE_COMPUTE_BIT);
-            b.get(2).binding(2).descriptorType(VK_DESCRIPTOR_TYPE_STORAGE_BUFFER).descriptorCount(1).stageFlags(VK_SHADER_STAGE_COMPUTE_BIT);
+            VkCommandBuffer cb = beginOneShot();
+            imageBarrier(cb, img, VK_IMAGE_LAYOUT_UNDEFINED, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, 0, VK_ACCESS_TRANSFER_WRITE_BIT,
+                    VK_PIPELINE_STAGE_TOP_OF_PIPE_BIT, VK_PIPELINE_STAGE_TRANSFER_BIT);
+            VkBufferImageCopy.Buffer region = VkBufferImageCopy.calloc(1, stack);
+            region.get(0).imageSubresource(s -> s.aspectMask(VK_IMAGE_ASPECT_COLOR_BIT).layerCount(1)).imageExtent(e -> e.width(w).height(h).depth(1));
+            vkCmdCopyBufferToImage(cb, staging[0], img, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, region);
+            imageBarrier(cb, img, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL, VK_ACCESS_TRANSFER_WRITE_BIT,
+                    VK_ACCESS_SHADER_READ_BIT, VK_PIPELINE_STAGE_TRANSFER_BIT, VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT);
+            endOneShot(cb);
+        }
+        freeBuffer(staging);
+        return img;
+    }
+
+    private void createTlas() {
+        try (MemoryStack stack = MemoryStack.stackPush()) {
+            VkAccelerationStructureBuildGeometryInfoKHR info = tlasInfo(stack);
+            VkAccelerationStructureBuildSizesInfoKHR sizes = VkAccelerationStructureBuildSizesInfoKHR.calloc(stack).sType$Default();
+            vkGetAccelerationStructureBuildSizesKHR(device, VK_ACCELERATION_STRUCTURE_BUILD_TYPE_DEVICE_KHR, info, stack.ints(SLOTS), sizes);
+            long[] storage = buffer(sizes.accelerationStructureSize(),
+                    VK_BUFFER_USAGE_ACCELERATION_STRUCTURE_STORAGE_BIT_KHR | VK_BUFFER_USAGE_SHADER_DEVICE_ADDRESS_BIT, VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT);
+            LongBuffer lp = stack.mallocLong(1);
+            check(vkCreateAccelerationStructureKHR(device, VkAccelerationStructureCreateInfoKHR.calloc(stack).sType$Default()
+                    .buffer(storage[0]).size(sizes.accelerationStructureSize()).type(VK_ACCELERATION_STRUCTURE_TYPE_TOP_LEVEL_KHR), null, lp), "TLAS");
+            tlas = new long[]{storage[0], storage[1], lp.get(0)};
+            tlasScratch = buffer(sizes.buildScratchSize() + 256, VK_BUFFER_USAGE_STORAGE_BUFFER_BIT | VK_BUFFER_USAGE_SHADER_DEVICE_ADDRESS_BIT,
+                    VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT);
+            tlasScratchAddr = (address(tlasScratch[0]) + 255) / 256 * 256;
+        }
+    }
+
+    private VkAccelerationStructureBuildGeometryInfoKHR tlasInfo(MemoryStack stack) {
+        VkAccelerationStructureGeometryKHR.Buffer g = VkAccelerationStructureGeometryKHR.calloc(1, stack);
+        g.get(0).sType$Default().geometryType(VK_GEOMETRY_TYPE_INSTANCES_KHR);
+        g.get(0).geometry().instances().sType$Default().arrayOfPointers(false)
+                .data(VkDeviceOrHostAddressConstKHR.calloc(stack).deviceAddress(instBuf == null ? 0 : address(instBuf[0])));
+        return VkAccelerationStructureBuildGeometryInfoKHR.calloc(stack).sType$Default().type(VK_ACCELERATION_STRUCTURE_TYPE_TOP_LEVEL_KHR)
+                .flags(VK_BUILD_ACCELERATION_STRUCTURE_PREFER_FAST_TRACE_BIT_KHR).mode(VK_BUILD_ACCELERATION_STRUCTURE_MODE_BUILD_KHR)
+                .geometryCount(1).pGeometries(g);
+    }
+
+    private void createPipeline() throws Exception {
+        try (MemoryStack stack = MemoryStack.stackPush()) {
+            int[] types = {VK_DESCRIPTOR_TYPE_ACCELERATION_STRUCTURE_KHR, VK_DESCRIPTOR_TYPE_STORAGE_IMAGE, VK_DESCRIPTOR_TYPE_STORAGE_IMAGE,
+                    VK_DESCRIPTOR_TYPE_STORAGE_IMAGE, VK_DESCRIPTOR_TYPE_STORAGE_IMAGE, VK_DESCRIPTOR_TYPE_STORAGE_IMAGE, VK_DESCRIPTOR_TYPE_STORAGE_IMAGE,
+                    VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER,
+                    VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER};
+            VkDescriptorSetLayoutBinding.Buffer b = VkDescriptorSetLayoutBinding.calloc(types.length, stack);
+            VkDescriptorPoolSize.Buffer sizes = VkDescriptorPoolSize.calloc(types.length, stack);
+            for (int i = 0; i < types.length; i++) {
+                b.get(i).binding(i).descriptorType(types[i]).descriptorCount(1).stageFlags(VK_SHADER_STAGE_COMPUTE_BIT);
+                sizes.get(i).type(types[i]).descriptorCount(1);
+            }
             LongBuffer lp = stack.mallocLong(1);
             check(vkCreateDescriptorSetLayout(device, VkDescriptorSetLayoutCreateInfo.calloc(stack).sType$Default().pBindings(b), null, lp), "descriptor layout");
             setLayout = lp.get(0);
-            VkPushConstantRange.Buffer push = VkPushConstantRange.calloc(1, stack);
-            push.get(0).stageFlags(VK_SHADER_STAGE_COMPUTE_BIT).offset(0).size(96);
-            check(vkCreatePipelineLayout(device, VkPipelineLayoutCreateInfo.calloc(stack).sType$Default()
-                    .pSetLayouts(stack.longs(setLayout)).pPushConstantRanges(push), null, lp), "pipeline layout");
+            check(vkCreatePipelineLayout(device, VkPipelineLayoutCreateInfo.calloc(stack).sType$Default().pSetLayouts(stack.longs(setLayout)), null, lp), "pipeline layout");
             pipeLayout = lp.get(0);
             ByteBuffer spv;
-            try (InputStream s = VkLive.class.getResourceAsStream("/vkprobe.spv")) {
-                if (s == null) throw new IllegalStateException("vkprobe.spv missing");
+            try (InputStream s = VkLive.class.getResourceAsStream("/vkpath.spv")) {
+                if (s == null) throw new IllegalStateException("vkpath.spv missing");
                 byte[] bytes = s.readAllBytes();
                 spv = stack.malloc(bytes.length);
                 spv.put(bytes).flip();
@@ -138,146 +251,261 @@ public final class VkLive extends VkBase {
                     .stage(VK_SHADER_STAGE_COMPUTE_BIT).module(module).pName(stack.UTF8("main")));
             check(vkCreateComputePipelines(device, VK_NULL_HANDLE, pci, null, lp), "compute pipeline");
             pipeline = lp.get(0);
-            VkDescriptorPoolSize.Buffer sizes = VkDescriptorPoolSize.calloc(3, stack);
-            sizes.get(0).type(VK_DESCRIPTOR_TYPE_ACCELERATION_STRUCTURE_KHR).descriptorCount(1);
-            sizes.get(1).type(VK_DESCRIPTOR_TYPE_STORAGE_IMAGE).descriptorCount(1);
-            sizes.get(2).type(VK_DESCRIPTOR_TYPE_STORAGE_BUFFER).descriptorCount(1);
             check(vkCreateDescriptorPool(device, VkDescriptorPoolCreateInfo.calloc(stack).sType$Default().maxSets(1).pPoolSizes(sizes), null, lp), "descriptor pool");
             pool = lp.get(0);
             check(vkAllocateDescriptorSets(device, VkDescriptorSetAllocateInfo.calloc(stack).sType$Default()
                     .descriptorPool(pool).pSetLayouts(stack.longs(setLayout)), lp), "descriptor set");
             set = lp.get(0);
+
+            VkWriteDescriptorSet.Buffer w = VkWriteDescriptorSet.calloc(types.length, stack);
+            VkWriteDescriptorSetAccelerationStructureKHR asWrite = VkWriteDescriptorSetAccelerationStructureKHR.calloc(stack)
+                    .sType$Default().pAccelerationStructures(stack.longs(tlas[2]));
+            w.get(0).sType$Default().pNext(asWrite.address()).dstSet(set).dstBinding(0).descriptorCount(1).descriptorType(types[0]);
+            for (int i = 0; i < OUTPUTS; i++)
+                w.get(1 + i).sType$Default().dstSet(set).dstBinding(1 + i).descriptorCount(1).descriptorType(VK_DESCRIPTOR_TYPE_STORAGE_IMAGE)
+                        .pImageInfo(VkDescriptorImageInfo.calloc(1, stack).imageView(outView[i]).imageLayout(VK_IMAGE_LAYOUT_GENERAL));
+            w.get(7).sType$Default().dstSet(set).dstBinding(7).descriptorCount(1).descriptorType(types[7])
+                    .pBufferInfo(VkDescriptorBufferInfo.calloc(1, stack).buffer(params[0]).range(VK_WHOLE_SIZE));
+            w.get(8).sType$Default().dstSet(set).dstBinding(8).descriptorCount(1).descriptorType(types[8])
+                    .pBufferInfo(VkDescriptorBufferInfo.calloc(1, stack).buffer(lightBuf[0]).range(VK_WHOLE_SIZE));
+            w.get(9).sType$Default().dstSet(set).dstBinding(9).descriptorCount(1).descriptorType(types[9])
+                    .pBufferInfo(VkDescriptorBufferInfo.calloc(1, stack).buffer(chunkTable[0]).range(VK_WHOLE_SIZE));
+            w.get(10).sType$Default().dstSet(set).dstBinding(10).descriptorCount(1).descriptorType(types[10])
+                    .pImageInfo(VkDescriptorImageInfo.calloc(1, stack).sampler(sampler).imageView(atlasView).imageLayout(VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL));
+            w.get(11).sType$Default().dstSet(set).dstBinding(11).descriptorCount(1).descriptorType(types[11])
+                    .pImageInfo(VkDescriptorImageInfo.calloc(1, stack).sampler(sampler).imageView(cloudView).imageLayout(VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL));
+            vkUpdateDescriptorSets(device, w, null);
+
             check(vkCreateQueryPool(device, VkQueryPoolCreateInfo.calloc(stack).sType$Default()
-                    .queryType(VK_QUERY_TYPE_TIMESTAMP).queryCount(2), null, lp), "query pool");
+                    .queryType(VK_QUERY_TYPE_TIMESTAMP).queryCount(4), null, lp), "query pool");
             queries = lp.get(0);
             VkPhysicalDeviceProperties props = VkPhysicalDeviceProperties.calloc(stack);
             vkGetPhysicalDeviceProperties(physical, props);
             nsPerTick = props.limits().timestampPeriod();
 
             VkCommandBuffer cb = beginOneShot();
-            imageBarrier(cb, image, VK_IMAGE_LAYOUT_UNDEFINED, VK_IMAGE_LAYOUT_GENERAL, 0, VK_ACCESS_SHADER_WRITE_BIT,
-                    VK_PIPELINE_STAGE_TOP_OF_PIPE_BIT, VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT);
+            for (long img : outImage)
+                imageBarrier(cb, img, VK_IMAGE_LAYOUT_UNDEFINED, VK_IMAGE_LAYOUT_GENERAL, 0, VK_ACCESS_SHADER_WRITE_BIT,
+                        VK_PIPELINE_STAGE_TOP_OF_PIPE_BIT, VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT);
             endOneShot(cb);
         }
     }
 
-    /** (Re)builds the hardware search tree from a block grid (same inputs as the probe). Returns stats. */
-    public Map<String, Object> setWorld(Map<String, Object> in) {
-        Map<String, Object> r = new HashMap<>();
-        long t0 = System.nanoTime();
-        Mesher mesh = new Mesher((byte[]) in.get("ids"), (Integer) in.get("sx"), (Integer) in.get("sy"), (Integer) in.get("sz"),
-                (boolean[]) in.get("solid"), (int[]) in.get("colors"));
-        r.put("triangles", mesh.faces * 2);
-        r.put("meshMs", (System.nanoTime() - t0) / 1e6);
-        long t1 = System.nanoTime();
-        vkDeviceWaitIdle(device);
-        dropScene();
-        try (MemoryStack stack = MemoryStack.stackPush()) {
-            int asInput = VK_BUFFER_USAGE_ACCELERATION_STRUCTURE_BUILD_INPUT_READ_ONLY_BIT_KHR | VK12.VK_BUFFER_USAGE_SHADER_DEVICE_ADDRESS_BIT;
-            vbuf = hostBuffer((long) mesh.verts.length * 4, asInput);
-            MemoryUtil.memFloatBuffer(map(vbuf), mesh.verts.length).put(mesh.verts); unmap(vbuf);
-            ibuf = hostBuffer((long) mesh.indices.length * 4, asInput);
-            MemoryUtil.memIntBuffer(map(ibuf), mesh.indices.length).put(mesh.indices); unmap(ibuf);
-            infoBuf = hostBuffer((long) mesh.triInfo.length * 4, VK_BUFFER_USAGE_STORAGE_BUFFER_BIT);
-            MemoryUtil.memIntBuffer(map(infoBuf), mesh.triInfo.length).put(mesh.triInfo); unmap(infoBuf);
-
-            VkAccelerationStructureGeometryKHR.Buffer geo = VkAccelerationStructureGeometryKHR.calloc(1, stack);
-            geo.get(0).sType$Default().geometryType(VK_GEOMETRY_TYPE_TRIANGLES_KHR).flags(VK_GEOMETRY_OPAQUE_BIT_KHR);
-            geo.get(0).geometry().triangles().sType$Default()
-                    .vertexFormat(VK_FORMAT_R32G32B32_SFLOAT)
-                    .vertexData(VkDeviceOrHostAddressConstKHR.calloc(stack).deviceAddress(address(vbuf[0])))
-                    .vertexStride(12)
-                    .maxVertex(Math.max(0, mesh.faces * 4 - 1))
-                    .indexType(VK_INDEX_TYPE_UINT32)
-                    .indexData(VkDeviceOrHostAddressConstKHR.calloc(stack).deviceAddress(address(ibuf[0])));
-            blas = buildAs(VK_ACCELERATION_STRUCTURE_TYPE_BOTTOM_LEVEL_KHR, geo, mesh.faces * 2);
-            instBuf = hostBuffer(VkAccelerationStructureInstanceKHR.SIZEOF, asInput);
-            VkAccelerationStructureInstanceKHR inst = VkAccelerationStructureInstanceKHR.create(map(instBuf));
-            inst.transform().matrix(stack.floats(1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0));
-            inst.instanceCustomIndex(0).mask(0xFF).instanceShaderBindingTableRecordOffset(0)
-                    .flags(VK_GEOMETRY_INSTANCE_TRIANGLE_FACING_CULL_DISABLE_BIT_KHR).accelerationStructureReference(blas[3]);
-            unmap(instBuf);
-            VkAccelerationStructureGeometryKHR.Buffer tgeo = VkAccelerationStructureGeometryKHR.calloc(1, stack);
-            tgeo.get(0).sType$Default().geometryType(VK_GEOMETRY_TYPE_INSTANCES_KHR).flags(VK_GEOMETRY_OPAQUE_BIT_KHR);
-            tgeo.get(0).geometry().instances().sType$Default().arrayOfPointers(false)
-                    .data(VkDeviceOrHostAddressConstKHR.calloc(stack).deviceAddress(address(instBuf[0])));
-            tlas = buildAs(VK_ACCELERATION_STRUCTURE_TYPE_TOP_LEVEL_KHR, tgeo, 1);
-
-            VkWriteDescriptorSet.Buffer writes = VkWriteDescriptorSet.calloc(3, stack);
-            VkWriteDescriptorSetAccelerationStructureKHR asWrite = VkWriteDescriptorSetAccelerationStructureKHR.calloc(stack)
-                    .sType$Default().pAccelerationStructures(stack.longs(tlas[2]));
-            writes.get(0).sType$Default().pNext(asWrite.address()).dstSet(set).dstBinding(0).descriptorCount(1)
-                    .descriptorType(VK_DESCRIPTOR_TYPE_ACCELERATION_STRUCTURE_KHR);
-            writes.get(1).sType$Default().dstSet(set).dstBinding(1).descriptorCount(1).descriptorType(VK_DESCRIPTOR_TYPE_STORAGE_IMAGE)
-                    .pImageInfo(VkDescriptorImageInfo.calloc(1, stack).imageView(view).imageLayout(VK_IMAGE_LAYOUT_GENERAL));
-            writes.get(2).sType$Default().dstSet(set).dstBinding(2).descriptorCount(1).descriptorType(VK_DESCRIPTOR_TYPE_STORAGE_BUFFER)
-                    .pBufferInfo(VkDescriptorBufferInfo.calloc(1, stack).buffer(infoBuf[0]).offset(0).range(VK_WHOLE_SIZE));
-            vkUpdateDescriptorSets(device, writes, null);
-        }
-        r.put("buildMs", (System.nanoTime() - t1) / 1e6);
-        r.put("bvhMB", (blas[4] + tlas[4]) / 1048576.0);
-        return r;
-    }
-
-    private void dropScene() {
-        if (tlas != null) { vkDestroyAccelerationStructureKHR(device, tlas[2], null); freeBuffer(new long[]{tlas[0], tlas[1]}); tlas = null; }
-        if (blas != null) { vkDestroyAccelerationStructureKHR(device, blas[2], null); freeBuffer(new long[]{blas[0], blas[1]}); blas = null; }
-        freeBuffer(vbuf); freeBuffer(ibuf); freeBuffer(infoBuf); freeBuffer(instBuf);
-        vbuf = ibuf = infoBuf = instBuf = null;
-    }
+    // ------------------------------------------------------------------ chunks
 
     /**
-     * One frame into the shared image. cam: the probe's 17 floats (position relative to the
-     * grid given to setWorld). Waits for OpenGL to finish first and for Vulkan to finish after,
-     * so OpenGL can draw the image straight away. Returns the GPU time of the trace in ms.
+     * Hands over one chunk: ids and meta as Beta stores them, biome tints per column (x * 16 + z).
+     * The search tree is recorded now and built at the next flushChunks().
      */
-    public double trace(float[] cam, int mode, int frame) {
-        if (tlas == null) return -1;
-        GL11C.glFinish(); // OpenGL must be done with the image from the last frame
+    public void setChunk(int s, int cx, int cz, byte[] ids, byte[] meta, int[] grass, int[] foliage) {
+        dropChunk(s);
+        ChunkMesher m = new ChunkMesher(ids, meta, grass, foliage, blockInfo);
+        int faces = m.opaqueFaces + m.cutoutFaces;
+        slotX[s] = cx;
+        slotZ[s] = cz;
+        if (faces == 0) return;
         try (MemoryStack stack = MemoryStack.stackPush()) {
-            ByteBuffer p = stack.malloc(96);
-            p.putFloat(cam[0]).putFloat(cam[1]).putFloat(cam[2]).putFloat(cam[12]);
-            p.putFloat(cam[3]).putFloat(cam[4]).putFloat(cam[5]).putFloat(cam[16]);
-            p.putFloat(cam[6]).putFloat(cam[7]).putFloat(cam[8]).putFloat(0);
-            p.putFloat(cam[9]).putFloat(cam[10]).putFloat(cam[11]).putFloat(0);
-            p.putFloat(cam[13]).putFloat(cam[14]).putFloat(cam[15]).putFloat(0);
-            p.putInt(mode | 16).putInt(frame).putInt(width).putInt(height); // 16: OpenGL row order
-            p.flip();
+            long vBytes = (long) m.verts.length * 4, iBytes = (long) m.indices.length * 4, nBytes = (long) m.info.length * 4;
+            long iOff = vBytes, nOff = (vBytes + iBytes + 15) / 16 * 16;
+            long[] geo = fastHostBuffer(nOff + nBytes, VK_BUFFER_USAGE_ACCELERATION_STRUCTURE_BUILD_INPUT_READ_ONLY_BIT_KHR
+                    | VK_BUFFER_USAGE_SHADER_DEVICE_ADDRESS_BIT | VK_BUFFER_USAGE_STORAGE_BUFFER_BIT);
+            long ptr = map(geo);
+            MemoryUtil.memFloatBuffer(ptr, m.verts.length).put(m.verts);
+            MemoryUtil.memIntBuffer(ptr + iOff, m.indices.length).put(m.indices);
+            MemoryUtil.memIntBuffer(ptr + nOff, m.info.length).put(m.info);
+            unmap(geo);
+            long base = address(geo[0]);
+
+            int nGeo = (m.opaqueFaces > 0 ? 1 : 0) + (m.cutoutFaces > 0 ? 1 : 0);
+            VkAccelerationStructureGeometryKHR.Buffer g = VkAccelerationStructureGeometryKHR.calloc(nGeo, stack);
+            VkAccelerationStructureBuildRangeInfoKHR.Buffer range = VkAccelerationStructureBuildRangeInfoKHR.calloc(nGeo, stack);
+            IntBuffer counts = stack.mallocInt(nGeo);
+            int gi = 0;
+            for (int kind = 0; kind < 2; kind++) {
+                int fc = kind == 0 ? m.opaqueFaces : m.cutoutFaces;
+                if (fc == 0) continue;
+                long firstIndex = kind == 0 ? 0 : (long) m.opaqueFaces * 6;
+                g.get(gi).sType$Default().geometryType(VK_GEOMETRY_TYPE_TRIANGLES_KHR).flags(kind == 0 ? VK_GEOMETRY_OPAQUE_BIT_KHR : 0);
+                g.get(gi).geometry().triangles().sType$Default().vertexFormat(VK_FORMAT_R32G32B32_SFLOAT)
+                        .vertexData(VkDeviceOrHostAddressConstKHR.calloc(stack).deviceAddress(base)).vertexStride(12)
+                        .maxVertex(faces * 4 - 1).indexType(VK_INDEX_TYPE_UINT32)
+                        .indexData(VkDeviceOrHostAddressConstKHR.calloc(stack).deviceAddress(base + iOff + firstIndex * 4));
+                range.get(gi).primitiveCount(fc * 2);
+                counts.put(gi, fc * 2);
+                gi++;
+            }
+            // the cutout geometry is always the second one when there are both; with only cutout faces it is
+            // geometry 0, so its triangles start at 0 in the info table either way
+            int cutoutBase = m.opaqueFaces > 0 ? m.opaqueFaces * 2 : 0;
+            VkAccelerationStructureBuildGeometryInfoKHR.Buffer info = VkAccelerationStructureBuildGeometryInfoKHR.calloc(1, stack);
+            info.get(0).sType$Default().type(VK_ACCELERATION_STRUCTURE_TYPE_BOTTOM_LEVEL_KHR)
+                    .flags(VK_BUILD_ACCELERATION_STRUCTURE_PREFER_FAST_TRACE_BIT_KHR).mode(VK_BUILD_ACCELERATION_STRUCTURE_MODE_BUILD_KHR)
+                    .geometryCount(nGeo).pGeometries(g);
+            VkAccelerationStructureBuildSizesInfoKHR sizes = VkAccelerationStructureBuildSizesInfoKHR.calloc(stack).sType$Default();
+            vkGetAccelerationStructureBuildSizesKHR(device, VK_ACCELERATION_STRUCTURE_BUILD_TYPE_DEVICE_KHR, info.get(0), counts, sizes);
+            long[] storage = buffer(sizes.accelerationStructureSize(),
+                    VK_BUFFER_USAGE_ACCELERATION_STRUCTURE_STORAGE_BIT_KHR | VK_BUFFER_USAGE_SHADER_DEVICE_ADDRESS_BIT, VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT);
+            LongBuffer lp = stack.mallocLong(1);
+            check(vkCreateAccelerationStructureKHR(device, VkAccelerationStructureCreateInfoKHR.calloc(stack).sType$Default()
+                    .buffer(storage[0]).size(sizes.accelerationStructureSize()).type(VK_ACCELERATION_STRUCTURE_TYPE_BOTTOM_LEVEL_KHR), null, lp), "BLAS");
+            long handle = lp.get(0);
+
+            long scratchAddr = chunkScratchAddr;
+            if (sizes.buildScratchSize() > chunkScratchSize) { // unusually big chunk: its own scratch space
+                long[] big = buffer(sizes.buildScratchSize() + 256, VK_BUFFER_USAGE_STORAGE_BUFFER_BIT | VK_BUFFER_USAGE_SHADER_DEVICE_ADDRESS_BIT,
+                        VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT);
+                retired.add(new long[]{big[0], big[1], 0});
+                scratchAddr = (address(big[0]) + 255) / 256 * 256;
+            }
+            info.get(0).dstAccelerationStructure(handle).scratchData(VkDeviceOrHostAddressKHR.calloc(stack).deviceAddress(scratchAddr));
+            if (pending == null) pending = beginOneShot();
+            else { // builds share the scratch space: each waits for the one before
+                VkMemoryBarrier.Buffer mb = VkMemoryBarrier.calloc(1, stack);
+                mb.get(0).sType$Default().srcAccessMask(VK_ACCESS_ACCELERATION_STRUCTURE_WRITE_BIT_KHR)
+                        .dstAccessMask(VK_ACCESS_ACCELERATION_STRUCTURE_WRITE_BIT_KHR | VK_ACCESS_ACCELERATION_STRUCTURE_READ_BIT_KHR);
+                vkCmdPipelineBarrier(pending, VK_PIPELINE_STAGE_ACCELERATION_STRUCTURE_BUILD_BIT_KHR,
+                        VK_PIPELINE_STAGE_ACCELERATION_STRUCTURE_BUILD_BIT_KHR, 0, mb, null, null);
+            }
+            PointerBuffer ranges = stack.mallocPointer(1).put(0, range.address());
+            vkCmdBuildAccelerationStructuresKHR(pending, info, ranges);
+            long addr = vkGetAccelerationStructureDeviceAddressKHR(device, VkAccelerationStructureDeviceAddressInfoKHR.calloc(stack)
+                    .sType$Default().accelerationStructure(handle));
+            slot[s] = new long[]{geo[0], geo[1], storage[0], storage[1], handle, addr, base + nOff, cutoutBase};
+        }
+    }
+
+    /** Removes a chunk (unloaded, or about to be replaced). */
+    public void dropChunk(int s) {
+        long[] r = slot[s];
+        if (r == null) return;
+        retired.add(r);
+        slot[s] = null;
+    }
+
+    /** Builds everything setChunk recorded, waits, and frees replaced chunks. */
+    public void flushChunks() {
+        if (pending != null) { endOneShot(pending); pending = null; }
+        if (!retired.isEmpty()) {
+            vkDeviceWaitIdle(device);
+            for (long[] r : retired) {
+                if (r.length >= 6) {
+                    vkDestroyAccelerationStructureKHR(device, r[4], null);
+                    freeBuffer(new long[]{r[2], r[3]});
+                }
+                freeBuffer(new long[]{r[0], r[1]});
+            }
+            retired.clear();
+        }
+        // table the shader reads: where each chunk's triangle info is
+        ByteBuffer t = MemoryUtil.memByteBuffer(map(chunkTable), SLOTS * 16);
+        for (int s = 0; s < SLOTS; s++) {
+            long[] r = slot[s];
+            t.putLong(s * 16, r == null ? 0 : r[6]);
+            t.putInt(s * 16 + 8, r == null ? 0 : (int) r[7]);
+            t.putInt(s * 16 + 12, 0);
+        }
+        unmap(chunkTable);
+        out.put("chunks", count());
+    }
+
+    private int count() {
+        int n = 0;
+        for (long[] r : slot) if (r != null) n++;
+        return n;
+    }
+
+    // ------------------------------------------------------------------ frame
+
+    /**
+     * One frame. f: 44 floats (11 vec4, see vkpath.comp Params), iv: 8 ints (resolution, frame, light
+     * count, camera block, debug mask), lights: light count * 4 floats. Returns the GPU time in ms.
+     */
+    public double trace(float[] f, int[] iv, float[] lights) {
+        flushChunks();
+        GL11C.glFinish(); // OpenGL must be done reading last frame's images
+        try (MemoryStack stack = MemoryStack.stackPush()) {
+            ByteBuffer p = MemoryUtil.memByteBuffer(map(params), 256);
+            for (int i = 0; i < 44; i++) p.putFloat(i * 4, f[i]);
+            for (int i = 0; i < 8; i++) p.putInt(176 + i * 4, iv[i]);
+            unmap(params);
+            int nl = Math.min(lights.length / 4, 256);
+            if (nl > 0) { MemoryUtil.memFloatBuffer(map(lightBuf), nl * 4).put(lights, 0, nl * 4); unmap(lightBuf); }
+
+            // the top tree: every chunk, moved so the camera's block is at the origin (as in the OpenGL tracer)
+            int camX = iv[4], camY = iv[5], camZ = iv[6];
+            long ip = map(instBuf);
+            int n = 0;
+            for (int s = 0; s < SLOTS; s++) {
+                long[] r = slot[s];
+                if (r == null) continue;
+                VkAccelerationStructureInstanceKHR inst = VkAccelerationStructureInstanceKHR.create(ip + (long) n * VkAccelerationStructureInstanceKHR.SIZEOF);
+                VkTransformMatrixKHR m = inst.transform();
+                for (int k = 0; k < 12; k++) m.matrix(k, 0f);
+                m.matrix(0, 1f); m.matrix(5, 1f); m.matrix(10, 1f);
+                m.matrix(3, slotX[s] * 16 - camX); m.matrix(7, -camY); m.matrix(11, slotZ[s] * 16 - camZ);
+                inst.instanceCustomIndex(s).mask(0xFF).instanceShaderBindingTableRecordOffset(0)
+                        .flags(VK_GEOMETRY_INSTANCE_TRIANGLE_FACING_CULL_DISABLE_BIT_KHR).accelerationStructureReference(r[5]);
+                n++;
+            }
+            unmap(instBuf);
+
             VkCommandBuffer cb = beginOneShot();
-            vkCmdResetQueryPool(cb, queries, 0, 2);
+            vkCmdResetQueryPool(cb, queries, 0, 4);
             vkCmdWriteTimestamp(cb, VK_PIPELINE_STAGE_TOP_OF_PIPE_BIT, queries, 0);
+            VkAccelerationStructureBuildGeometryInfoKHR.Buffer bi = VkAccelerationStructureBuildGeometryInfoKHR.calloc(1, stack);
+            bi.put(0, tlasInfo(stack));
+            bi.get(0).dstAccelerationStructure(tlas[2]).scratchData(VkDeviceOrHostAddressKHR.calloc(stack).deviceAddress(tlasScratchAddr));
+            VkAccelerationStructureBuildRangeInfoKHR.Buffer range = VkAccelerationStructureBuildRangeInfoKHR.calloc(1, stack);
+            range.get(0).primitiveCount(n);
+            vkCmdBuildAccelerationStructuresKHR(cb, bi, stack.mallocPointer(1).put(0, range.address()));
+            VkMemoryBarrier.Buffer mb = VkMemoryBarrier.calloc(1, stack);
+            mb.get(0).sType$Default().srcAccessMask(VK_ACCESS_ACCELERATION_STRUCTURE_WRITE_BIT_KHR).dstAccessMask(VK_ACCESS_ACCELERATION_STRUCTURE_READ_BIT_KHR);
+            vkCmdPipelineBarrier(cb, VK_PIPELINE_STAGE_ACCELERATION_STRUCTURE_BUILD_BIT_KHR, VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT, 0, mb, null, null);
+            vkCmdWriteTimestamp(cb, VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT, queries, 1);
             vkCmdBindPipeline(cb, VK_PIPELINE_BIND_POINT_COMPUTE, pipeline);
             vkCmdBindDescriptorSets(cb, VK_PIPELINE_BIND_POINT_COMPUTE, pipeLayout, 0, stack.longs(set), null);
-            vkCmdPushConstants(cb, pipeLayout, VK_SHADER_STAGE_COMPUTE_BIT, 0, p);
             vkCmdDispatch(cb, (width + 7) / 8, (height + 7) / 8, 1);
-            vkCmdWriteTimestamp(cb, VK_PIPELINE_STAGE_BOTTOM_OF_PIPE_BIT, queries, 1);
+            vkCmdWriteTimestamp(cb, VK_PIPELINE_STAGE_BOTTOM_OF_PIPE_BIT, queries, 2);
             VkMemoryBarrier.Buffer done = VkMemoryBarrier.calloc(1, stack);
             done.get(0).sType$Default().srcAccessMask(VK_ACCESS_SHADER_WRITE_BIT).dstAccessMask(VK_ACCESS_MEMORY_READ_BIT);
             vkCmdPipelineBarrier(cb, VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT, VK_PIPELINE_STAGE_BOTTOM_OF_PIPE_BIT, 0, done, null, null);
             endOneShot(cb);
-            LongBuffer ts = stack.mallocLong(2);
-            check(vkGetQueryPoolResults(device, queries, 0, 2, ts, 8, VK_QUERY_RESULT_64_BIT | VK_QUERY_RESULT_WAIT_BIT), "timestamps");
-            return (ts.get(1) - ts.get(0)) * nsPerTick / 1e6;
+            LongBuffer ts = stack.mallocLong(3);
+            check(vkGetQueryPoolResults(device, queries, 0, 3, ts, 8, VK_QUERY_RESULT_64_BIT | VK_QUERY_RESULT_WAIT_BIT), "timestamps");
+            out.put("tlasMs", (ts.get(1) - ts.get(0)) * nsPerTick / 1e6);
+            out.put("instances", n);
+            return (ts.get(2) - ts.get(0)) * nsPerTick / 1e6;
         }
     }
 
     public void close() {
         if (device != null) {
             vkDeviceWaitIdle(device);
-            dropScene();
+            if (pending != null) { try { endOneShot(pending); } catch (Throwable ignored) {} pending = null; }
+            for (int s = 0; s < SLOTS; s++) dropChunk(s);
+            for (long[] r : retired) if (r.length >= 6) vkDestroyAccelerationStructureKHR(device, r[4], null);
+            retired.clear();
+            if (tlas != null) vkDestroyAccelerationStructureKHR(device, tlas[2], null);
             if (queries != 0) vkDestroyQueryPool(device, queries, null);
             if (pool != 0) vkDestroyDescriptorPool(device, pool, null);
             if (pipeline != 0) vkDestroyPipeline(device, pipeline, null);
             if (module != 0) vkDestroyShaderModule(device, module, null);
             if (pipeLayout != 0) vkDestroyPipelineLayout(device, pipeLayout, null);
             if (setLayout != 0) vkDestroyDescriptorSetLayout(device, setLayout, null);
-            if (view != 0) vkDestroyImageView(device, view, null);
-            if (image != 0) vkDestroyImage(device, image, null);
+            if (sampler != 0) vkDestroySampler(device, sampler, null);
+            for (long v : new long[]{atlasView, cloudView}) if (v != 0) vkDestroyImageView(device, v, null);
+            for (long i : new long[]{atlasImage, cloudImage}) if (i != 0) vkDestroyImage(device, i, null);
+            for (int i = 0; i < OUTPUTS; i++) {
+                if (outView[i] != 0) vkDestroyImageView(device, outView[i], null);
+                if (outImage[i] != 0) vkDestroyImage(device, outImage[i], null);
+            }
         }
-        if (glTexture != 0) GL11C.glDeleteTextures(glTexture);
-        if (glMemory != 0) EXTMemoryObject.glDeleteMemoryObjectsEXT(glMemory);
-        glTexture = glMemory = 0;
-        cleanup();
+        for (int i = 0; i < OUTPUTS; i++) {
+            if (glTex[i] != 0) GL11C.glDeleteTextures(glTex[i]);
+            if (glMem[i] != 0) EXTMemoryObject.glDeleteMemoryObjectsEXT(glMem[i]);
+            glTex[i] = glMem[i] = 0;
+        }
+        cleanup(); // frees every buffer and memory, the device and the instance
         device = null;
     }
 }

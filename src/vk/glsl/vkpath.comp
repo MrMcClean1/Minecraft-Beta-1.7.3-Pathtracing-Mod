@@ -1,0 +1,325 @@
+#version 460
+// M8c: the path tracer on the GPU's ray-tracing hardware.
+//
+// Same job and same outputs as pathtrace.comp (light, sky/fog, surface colour, glow, geometry,
+// depth), so the OpenGL denoiser, exposure, FSR and Beta's own drawing carry on unchanged.
+// What differs is how a ray finds what it hits: instead of walking the block grid one cell at
+// a time, it asks the hardware, which searches a tree of boxes built from each chunk's block
+// faces (one small tree per chunk, plus one tree over all the chunks, rebuilt every frame).
+//
+// The lighting code below is copied from pathtrace.comp; keep the two in step.
+// Not here yet: non-cube blocks (plants, torches, slabs, fences...), water and glass, mobs.
+#extension GL_EXT_ray_query : require
+#extension GL_EXT_buffer_reference : require
+#extension GL_EXT_shader_explicit_arithmetic_types_int64 : require
+
+layout(local_size_x = 8, local_size_y = 8) in;
+layout(set = 0, binding = 0) uniform accelerationStructureEXT uScene;
+layout(set = 0, binding = 1, rgba16f) uniform writeonly image2D outLight;
+layout(set = 0, binding = 2, rgba16f) uniform writeonly image2D outSkyFog;
+layout(set = 0, binding = 3, rgba16f) uniform writeonly image2D outAlbedo;
+layout(set = 0, binding = 4, rgba16f) uniform writeonly image2D outExtra;
+layout(set = 0, binding = 5, rgba16f) uniform writeonly image2D outGeom;
+layout(set = 0, binding = 6, r32f)    uniform writeonly image2D outDepth;
+layout(set = 0, binding = 7, std140) uniform Params {
+    vec4 v[11];
+    ivec4 iv[2];
+} P;
+layout(set = 0, binding = 8, std430) readonly buffer Lights { vec4 lights[]; };
+// per triangle: x = block id | Beta face << 8 | atlas tile << 11, y = tint colour (0xRRGGBB) | 1 << 24 if tinted
+layout(buffer_reference, std430, buffer_reference_align = 8) readonly buffer TriInfo { uvec2 tri[]; };
+struct ChunkRef { uint64_t info; uint cutoutBase; uint pad; };
+layout(set = 0, binding = 9, std430) readonly buffer Chunks { ChunkRef chunks[]; };
+layout(set = 0, binding = 10) uniform sampler2D uAtlas;
+layout(set = 0, binding = 11) uniform sampler2D uClouds;
+
+#define uCamFrac      P.v[0].xyz
+#define uTanHalfFov   P.v[0].w
+#define uCamForward   P.v[1].xyz
+#define uMaxDist      P.v[1].w
+#define uCamRight     P.v[2].xyz
+#define uFogStart     P.v[2].w
+#define uCamUp        P.v[3].xyz
+#define uFogEnd       P.v[3].w
+#define uSkyColor     P.v[4].xyz
+#define uDaylight     P.v[4].w
+#define uFogColor     P.v[5].xyz
+#define uRain         P.v[5].w
+#define uSunrise      P.v[6]
+#define uSunDir       P.v[7].xyz
+#define uAmbient      P.v[7].w
+#define uMoon         P.v[8].x
+#define uLowSunK      P.v[8].y
+#define uSkySat       P.v[8].z
+#define uSkyFill      P.v[8].w
+#define uJitter       P.v[9].xy
+#define uCloudShadow  P.v[9].z
+#define uCloud        P.v[10]
+#define uResolution   P.iv[0].xy
+#define uFrame        P.iv[0].z
+#define uLightCount   P.iv[0].w
+#define uCamBlock     P.iv[1].xyz
+#define uDebugMask    P.iv[1].w
+
+const float PI = 3.14159265;
+const vec3 FACE_N[6] = vec3[](vec3(0, -1, 0), vec3(0, 1, 0), vec3(0, 0, -1), vec3(0, 0, 1), vec3(-1, 0, 0), vec3(1, 0, 0));
+
+vec2 octEncode(vec3 n) {
+    n /= abs(n.x) + abs(n.y) + abs(n.z);
+    vec2 e = n.xy;
+    if (n.z < 0.0) e = (1.0 - abs(n.yx)) * vec2(n.x >= 0.0 ? 1.0 : -1.0, n.y >= 0.0 ? 1.0 : -1.0);
+    return e;
+}
+
+uint rngState;
+uint pcg(uint v) { uint s = v * 747796405u + 2891336453u; uint w = ((s >> ((s >> 28u) + 4u)) ^ s) * 277803737u; return (w >> 22u) ^ w; }
+float rnd() { rngState = pcg(rngState); return float(rngState) * (1.0 / 4294967296.0); }
+
+vec3 srgbToLinear(vec3 c) { return pow(c, vec3(2.2)); }
+
+int tileSize() { return textureSize(uAtlas, 0).x / 16; }
+vec4 atlas(uint tile, vec2 uv) {
+    int ts = tileSize();
+    ivec2 t = ivec2(int(tile & 15u), int(tile >> 4)) * ts;
+    ivec2 px = t + clamp(ivec2(floor(uv * float(ts))), ivec2(0), ivec2(ts - 1));
+    return texelFetch(uAtlas, px, 0);
+}
+vec2 faceUV(int face, vec3 p) {
+    if (face <= 1) return vec2(p.x, p.z);
+    if (face == 2) return vec2(1.0 - p.x, 1.0 - p.y);
+    if (face == 3) return vec2(p.x, 1.0 - p.y);
+    if (face == 4) return vec2(p.z, 1.0 - p.y);
+    return vec2(1.0 - p.z, 1.0 - p.y);
+}
+
+vec3 emission(uint id) {
+    if (id == 50u) return vec3(1.0, 0.76, 0.50) * 6.0;
+    if (id == 51u) return vec3(1.0, 0.62, 0.30) * 6.0;
+    if (id == 10u || id == 11u) return vec3(1.0, 0.45, 0.12) * 5.0;
+    if (id == 89u) return vec3(1.0, 0.86, 0.62) * 5.0;
+    if (id == 91u) return vec3(1.0, 0.70, 0.35) * 5.0;
+    if (id == 76u || id == 94u) return vec3(1.0, 0.15, 0.08) * 2.5;
+    if (id == 74u) return vec3(1.0, 0.15, 0.08) * 1.5;
+    if (id == 62u) return vec3(1.0, 0.6, 0.3) * 2.5;
+    if (id == 90u) return vec3(0.6, 0.3, 1.0) * 3.0;
+    if (id == 39u) return vec3(1.0, 0.8, 0.6) * 0.5;
+    return vec3(0.0);
+}
+
+// ---------------------------------------------------------------- hardware ray queries
+struct Hit { bool hit; float t; vec3 n; vec3 albedo; uint id; };
+
+uvec2 triInfo(uint chunk, uint geometry, uint prim) {
+    ChunkRef c = chunks[chunk];
+    return TriInfo(c.info).tri[(geometry == 1u ? c.cutoutBase : 0u) + prim];
+}
+
+// texture colour at a point on a block face; a = see-through or not
+vec4 surface(uvec2 info, vec3 p) {
+    int face = int((info.x >> 8) & 7u);
+    vec3 n = FACE_N[face];
+    vec3 cell = floor(p - n * 0.5);
+    vec4 tex = atlas(info.x >> 11, faceUV(face, p - cell));
+    if ((info.y & (1u << 24)) != 0u) tex.rgb *= vec3((info.y >> 16) & 255u, (info.y >> 8) & 255u, info.y & 255u) / 255.0;
+    return tex;
+}
+
+// Faces with see-through pixels (leaves, glass) are "not opaque" to the hardware: it hands each one
+// it crosses back to us, and we accept it only where the texture pixel is solid.
+Hit trace(vec3 o, vec3 d, float maxT, bool anyHit) {
+    rayQueryEXT q;
+    uint flags = anyHit ? gl_RayFlagsTerminateOnFirstHitEXT : gl_RayFlagsNoneEXT;
+    rayQueryInitializeEXT(q, uScene, flags, 0xFF, o, 0.0, d, maxT);
+    while (rayQueryProceedEXT(q)) {
+        if (rayQueryGetIntersectionTypeEXT(q, false) == gl_RayQueryCandidateIntersectionTriangleEXT) {
+            uvec2 info = triInfo(rayQueryGetIntersectionInstanceCustomIndexEXT(q, false), rayQueryGetIntersectionGeometryIndexEXT(q, false),
+                                 rayQueryGetIntersectionPrimitiveIndexEXT(q, false));
+            float tc = rayQueryGetIntersectionTEXT(q, false);
+            if (surface(info, o + d * tc).a >= 0.5) rayQueryConfirmIntersectionEXT(q);
+        }
+    }
+    Hit h;
+    h.hit = rayQueryGetIntersectionTypeEXT(q, true) == gl_RayQueryCommittedIntersectionTriangleEXT;
+    h.t = maxT; h.n = vec3(0, 1, 0); h.albedo = vec3(0.0); h.id = 0u;
+    if (h.hit && !anyHit) {
+        uvec2 info = triInfo(rayQueryGetIntersectionInstanceCustomIndexEXT(q, true), rayQueryGetIntersectionGeometryIndexEXT(q, true),
+                             rayQueryGetIntersectionPrimitiveIndexEXT(q, true));
+        h.t = rayQueryGetIntersectionTEXT(q, true);
+        h.n = FACE_N[(info.x >> 8) & 7u];
+        h.albedo = srgbToLinear(surface(info, o + d * h.t).rgb);
+        h.id = info.x & 255u;
+    }
+    return h;
+}
+bool blocked(vec3 o, vec3 d, float maxT) { return trace(o, d, maxT, true).hit; }
+
+// ---------------------------------------------------------------- sky, sun, clouds (as pathtrace.comp)
+float sunUp() { return smoothstep(-0.03, 0.18, uSunDir.y); }
+float moonUp() { return smoothstep(-0.03, 0.30, -uSunDir.y); }
+vec3 sunLight() {
+    vec3 tint = mix(vec3(1.0, 0.45, 0.20), vec3(1.0, 0.92, 0.80), smoothstep(0.0, 0.25, uSunDir.y));
+    return tint * 3.0 * sunUp() * (1.0 - 0.8 * uRain);
+}
+vec3 moonLight() { return vec3(0.55, 0.65, 1.0) * uMoon * moonUp() * (1.0 - 0.8 * uRain); }
+
+vec3 skyRadiance(vec3 d) {
+    float up = clamp(d.y, 0.0, 1.0);
+    vec3 col = mix(uFogColor, uSkyColor, pow(up, 0.5));
+    float towardSun = max(dot(normalize(vec3(d.x, 0.0, d.z) + 1e-6), normalize(vec3(uSunDir.x, 0.0, uSunDir.z) + 1e-6)), 0.0);
+    float glow = uSunrise.a * pow(towardSun, 3.0) * (1.0 - smoothstep(0.0, 0.6, abs(d.y))) * 0.8;
+    col = mix(col, uSunrise.rgb, glow);
+    return srgbToLinear(col);
+}
+vec3 skyView(vec3 d) {
+    vec3 col = skyRadiance(d);
+    vec3 s = uSunDir;
+    vec3 a = normalize(cross(abs(s.y) < 0.99 ? vec3(0, 1, 0) : vec3(1, 0, 0), s));
+    vec3 b = cross(s, a);
+    float ds = dot(d, s);
+    if (ds > 0.0) {
+        vec2 q = vec2(dot(d, a), dot(d, b)) / ds;
+        float core = 1.0 - smoothstep(0.075, 0.085, max(abs(q.x), abs(q.y)));
+        float halo = 1.0 - smoothstep(0.0, 0.25, max(abs(q.x), abs(q.y)));
+        float vis = smoothstep(-0.15, 0.0, s.y) * (1.0 - uRain);
+        col += (core * vec3(1.0, 0.92, 0.6) * 1.2 + halo * halo * vec3(1.0, 0.8, 0.5) * 0.35) * vis;
+    } else if (ds < 0.0) {
+        vec2 q = vec2(dot(d, a), dot(d, b)) / -ds;
+        float moon = 1.0 - smoothstep(0.045, 0.055, max(abs(q.x), abs(q.y)));
+        col += moon * vec3(0.85, 0.9, 1.0) * 1.2 * smoothstep(-0.15, 0.0, -s.y) * (1.0 - uRain);
+    }
+    if (d.y > 0.0) {
+        vec3 g = floor(d * 300.0);
+        uint hsh = pcg(uint(int(g.x) * 73856093) ^ uint(int(g.y) * 19349663) ^ uint(int(g.z) * 83492791));
+        if ((hsh & 1023u) < 2u) col += vec3(0.6) * (1.0 - uDaylight) * (1.0 - uRain);
+    }
+    return col;
+}
+
+float cloudCover(vec3 p, vec3 l) {
+    if (uCloudShadow <= 0.0 || l.y < 0.02) return 0.0;
+    vec3 w = p + vec3(uCamBlock);
+    if (w.y >= uCloud.x) return 0.0;
+    vec3 c = w + l * ((uCloud.x - w.y) / l.y);
+    vec2 texel = vec2(c.x + uCloud.y, c.z) * uCloud.z + vec2(0.0, uCloud.w);
+    ivec2 px = ivec2(floor(mod(texel, 256.0)));
+    return texelFetch(uClouds, px, 0).a > 0.5 ? 1.0 : 0.0;
+}
+
+vec3 coneSample(vec3 axis, float cosMax) {
+    float u = rnd(), v = rnd();
+    float cosT = mix(1.0, cosMax, u);
+    float sinT = sqrt(max(0.0, 1.0 - cosT * cosT));
+    float phi = 2.0 * PI * v;
+    vec3 a = normalize(cross(abs(axis.y) < 0.99 ? vec3(0, 1, 0) : vec3(1, 0, 0), axis));
+    vec3 b = cross(axis, a);
+    return normalize(a * cos(phi) * sinT + b * sin(phi) * sinT + axis * cosT);
+}
+vec3 cosineSample(vec3 n) {
+    float u = rnd(), v = rnd();
+    float r = sqrt(u), phi = 2.0 * PI * v;
+    vec3 a = normalize(cross(abs(n.y) < 0.99 ? vec3(0, 1, 0) : vec3(1, 0, 0), n));
+    vec3 b = cross(n, a);
+    return normalize(a * r * cos(phi) + b * r * sin(phi) + n * sqrt(max(0.0, 1.0 - u)));
+}
+
+vec3 sunAndMoon(vec3 p, vec3 n, float maxT) {
+    vec3 result = vec3(0.0);
+    bool day = uSunDir.y > -0.1;
+    vec3 dir = day ? uSunDir : -uSunDir;
+    vec3 light = day ? sunLight() : moonLight();
+    float cosN = dot(n, dir);
+    if (cosN > 0.0 && max(light.r, light.b) > 0.0) {
+        vec3 l = coneSample(dir, 0.99985);
+        float k = day ? mix(uLowSunK, 1.0, smoothstep(0.1, 0.5, uSunDir.y)) : 1.0;
+        if (!blocked(p + n * 1e-3, l, maxT)) result = light * pow(cosN, k) * (1.0 - uCloudShadow * cloudCover(p, l));
+    }
+    return result;
+}
+
+float pickProb(int k, int n) {
+    float a = pow(float(k + 1) / float(n), 1.0 / 3.0);
+    float b = pow(float(k) / float(n), 1.0 / 3.0);
+    return max(a - b, 1e-6);
+}
+vec3 blockLights(vec3 p, vec3 n) {
+    if (uLightCount <= 0) return vec3(0.0);
+    const int M = 8;
+    float wSum = 0.0;
+    vec3 chosenPos = vec3(0.0), chosenCol = vec3(0.0);
+    float chosenPHat = 0.0;
+    for (int i = 0; i < M; i++) {
+        float u = rnd();
+        int k = min(int(float(uLightCount) * u * u * u), uLightCount - 1);
+        vec4 L = lights[k];
+        vec3 lp = L.xyz + vec3(0.3 + 0.4 * rnd(), 0.2 + 0.5 * rnd(), 0.3 + 0.4 * rnd());
+        vec3 toL = lp - p;
+        float d2 = max(dot(toL, toL), 0.25);
+        vec3 col = emission(uint(L.w));
+        float cosN = max(dot(n, toL * inversesqrt(d2)), 0.0);
+        float pHat = dot(col, vec3(0.3, 0.6, 0.1)) * cosN / (d2 + 1.0);
+        float w = pHat / pickProb(k, uLightCount);
+        wSum += w;
+        if (w > 0.0 && rnd() * wSum < w) { chosenPos = lp; chosenCol = col; chosenPHat = pHat; }
+    }
+    if (chosenPHat <= 0.0) return vec3(0.0);
+    vec3 toL = chosenPos - p;
+    float dist = length(toL);
+    vec3 l = toL / dist;
+    vec3 contrib = chosenCol * max(dot(n, l), 0.0) / (max(dist * dist, 0.25) + 1.0);
+    // the light block itself is solid in the tree, so stop a little short of it
+    if (blocked(p + n * 1e-3, l, max(dist - 0.6, 0.0))) return vec3(0.0);
+    return contrib * (wSum / float(M)) / chosenPHat;
+}
+
+void main() {
+    ivec2 px = ivec2(gl_GlobalInvocationID.xy);
+    if (px.x >= uResolution.x || px.y >= uResolution.y) return;
+    rngState = pcg(uint(px.x) * 1973u + uint(px.y) * 9277u + uint(uFrame) * 26699u) | 1u;
+    vec2 ndc = (vec2(px) + 0.5 + uJitter) / vec2(uResolution) * 2.0 - 1.0;
+    float aspect = float(uResolution.x) / float(uResolution.y);
+    vec3 d = normalize(uCamForward + ndc.x * uTanHalfFov * aspect * uCamRight + ndc.y * uTanHalfFov * uCamUp);
+
+    Hit h = trace(uCamFrac, d, uMaxDist, false);
+    vec3 light = vec3(0.0), albedo = vec3(0.0), extra = vec3(0.0);
+    vec4 geom = vec4(0.0), skyFog = vec4(0.0);
+    if (!h.hit) {
+        extra = skyView(d);
+        skyFog = vec4(extra, 1.0);
+    } else {
+        vec3 p = uCamFrac + d * h.t;
+        vec3 n = h.n;
+        if (dot(n, d) > 0.0) n = -n;
+        vec3 emit = emission(h.id) * h.albedo * 1.5;
+        vec3 direct = ((uDebugMask & 1) == 0 ? sunAndMoon(p, n, 256.0) : vec3(0.0))
+                    + ((uDebugMask & 2) == 0 ? blockLights(p, n) : vec3(0.0));
+        vec3 bdir = cosineSample(n);
+        vec3 indirect = vec3(0.0);
+        if ((uDebugMask & 4) == 0) {
+            Hit b = trace(p + n * 1e-3, bdir, 96.0, false);
+            if (!b.hit) {
+                vec3 sky = skyRadiance(bdir);
+                sky = mix(vec3(dot(sky, vec3(0.2126, 0.7152, 0.0722))), sky, uSkySat);
+                indirect = sky * (0.25 + 0.75 * uDaylight) * mix(1.0, uSkyFill, uDaylight) * (1.0 - 0.4 * uCloudShadow * cloudCover(p, bdir));
+            } else {
+                vec3 bp = p + n * 1e-3 + bdir * b.t;
+                vec3 bn = b.n;
+                if (dot(bn, bdir) > 0.0) bn = -bn;
+                indirect = emission(b.id) * b.albedo * 1.5 + b.albedo * ((uDebugMask & 8) == 0 ? sunAndMoon(bp, bn, 128.0) : vec3(0.0));
+            }
+        }
+        light = direct + indirect + vec3(uAmbient);
+        float lum = dot(light, vec3(0.2126, 0.7152, 0.0722));
+        if (lum > 12.0) light *= 12.0 / lum;
+        albedo = h.albedo;
+        extra = emit;
+        geom = vec4(octEncode(n), h.t, 1.0);
+        float fog = clamp((h.t - uFogStart) / (uFogEnd - uFogStart), 0.0, 1.0);
+        skyFog = vec4(skyRadiance(d), fog);
+    }
+    imageStore(outLight, px, vec4(max(light, vec3(0.0)), 1.0));
+    imageStore(outAlbedo, px, vec4(albedo, 1.0));
+    imageStore(outExtra, px, vec4(max(extra, vec3(0.0)), 1.0));
+    imageStore(outGeom, px, geom);
+    imageStore(outDepth, px, vec4(h.hit ? h.t : -1.0));
+    imageStore(outSkyFog, px, max(skyFog, vec4(0.0)));
+}
