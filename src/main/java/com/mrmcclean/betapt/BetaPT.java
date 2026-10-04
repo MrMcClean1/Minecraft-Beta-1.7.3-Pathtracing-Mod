@@ -26,6 +26,7 @@ public class BetaPT implements ClientModInitializer {
                 .orElse("dev");
         BetaPTConfig.load();
         PathTracer.INSTANCE.enabled = BetaPTConfig.startEnabled;
+        com.mrmcclean.betapt.config.PtSettings.load(); // look, brightness, denoiser from the in-game menu
         LOGGER.info("Beta Path Tracer {} loaded. Waiting for the OpenGL context.", version);
     }
 }

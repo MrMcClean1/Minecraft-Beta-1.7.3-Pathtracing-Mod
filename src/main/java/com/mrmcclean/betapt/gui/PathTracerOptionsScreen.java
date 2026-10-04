@@ -1,0 +1,76 @@
+package com.mrmcclean.betapt.gui;
+
+import com.mrmcclean.betapt.config.PtSettings;
+import com.mrmcclean.betapt.render.PathTracer;
+import net.minecraft.client.gui.screen.Screen;
+import net.minecraft.client.gui.widget.ButtonWidget;
+
+/**
+ * Options > Video Settings > Path Tracer... : the mod's own settings page, styled like
+ * Beta's. Changes apply immediately (watch the world behind the menu) and are saved to
+ * .minecraft/config/betapt-settings.properties when you press Done.
+ */
+public class PathTracerOptionsScreen extends Screen {
+    private final Screen parent;
+
+    public PathTracerOptionsScreen(Screen parent) {
+        this.parent = parent;
+    }
+
+    @Override
+    @SuppressWarnings("unchecked")
+    public void init() {
+        PathTracer pt = PathTracer.INSTANCE;
+        int left = this.width / 2 - 155, right = this.width / 2 + 5, top = this.height / 6;
+        this.buttons.clear();
+        this.buttons.add(new ButtonWidget(1, left, top, 150, 20, enabledText()));
+        this.buttons.add(new ButtonWidget(2, right, top, 150, 20, denoiseText()));
+        this.buttons.add(new PtSlider(3, left, top + 24, pt.realism, 20,
+                v -> "Look: " + lookName(v), v -> pt.realism = v));
+        this.buttons.add(new PtSlider(4, right, top + 24, (pt.brightness - 0.5f) / 1.5f, 30,
+                v -> "Brightness: " + Math.round((0.5f + v * 1.5f) * 100) + "%", v -> pt.brightness = 0.5f + v * 1.5f));
+        this.buttons.add(new ButtonWidget(5, left, top + 48, 150, 20, "Reset to defaults"));
+        this.buttons.add(new ButtonWidget(200, this.width / 2 - 100, top + 168, 200, 20, "Done"));
+    }
+
+    static String lookName(float v) {
+        int p = Math.round(v * 100);
+        if (p == 0) return "Beta";
+        if (p == 100) return "Realistic";
+        return p + "% realistic";
+    }
+
+    private String enabledText() { return "Path tracer: " + (PathTracer.INSTANCE.enabled ? "ON" : "OFF"); }
+    private String denoiseText() { return "Denoiser: " + (PathTracer.INSTANCE.denoise ? "ON" : "OFF"); }
+
+    @Override
+    protected void buttonClicked(ButtonWidget b) {
+        PathTracer pt = PathTracer.INSTANCE;
+        switch (b.id) {
+            case 1 -> { pt.enabled = !pt.enabled; b.text = enabledText(); }
+            case 2 -> { pt.denoise = !pt.denoise; b.text = denoiseText(); }
+            case 5 -> {
+                pt.realism = PathTracer.DEFAULT_REALISM;
+                pt.brightness = 1f;
+                pt.denoise = true;
+                this.init(); // rebuild the widgets so they show the new values
+            }
+            case 200 -> {
+                PtSettings.save();
+                this.minecraft.setScreen(this.parent);
+            }
+            default -> {}
+        }
+    }
+
+    @Override
+    public void render(int mouseX, int mouseY, float delta) {
+        this.renderBackground();
+        this.drawCenteredTextWithShadow(this.textRenderer, "Path Tracer Settings", this.width / 2, 20, 0xFFFFFF);
+        int y = this.height / 6 + 80;
+        this.drawCenteredTextWithShadow(this.textRenderer, "Look: Beta keeps Beta's brightness, nights and soft shadows.", this.width / 2, y, 0xA0A0A0);
+        this.drawCenteredTextWithShadow(this.textRenderer, "Realistic: real moonlight, pitch-black caves, strong eye adjustment.", this.width / 2, y + 11, 0xA0A0A0);
+        this.drawCenteredTextWithShadow(this.textRenderer, "Hotkeys: F7 path tracer, F9 denoiser, F10 look.", this.width / 2, y + 28, 0xA0A0A0);
+        super.render(mouseX, mouseY, delta);
+    }
+}
