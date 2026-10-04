@@ -81,6 +81,30 @@ public final class AutoTest {
         }
     }
 
+    private static long spotWaitStart;
+
+    /**
+     * Beta only keeps the chunks around the player in memory. Asked about anywhere else, it
+     * answers with an empty chunk: height 0, so the player got put at y=1.6, inside the ground.
+     * So first move the player high above the test spot (held there, no falling), wait until
+     * its terrain has loaded and settled, and only then measure the ground height.
+     */
+    private static boolean testSpotReady(Minecraft mc, long now) {
+        int sx = BetaPTConfig.autotestX != null ? BetaPTConfig.autotestX : mc.world.getProperties().getSpawnX();
+        int sz = BetaPTConfig.autotestZ != null ? BetaPTConfig.autotestZ : mc.world.getProperties().getSpawnZ();
+        if (spotWaitStart == 0) spotWaitStart = now;
+        boolean loaded = mc.world.getTopY(sx, sz) > 1;
+        boolean settled = now - spotWaitStart > 2_000_000_000L; // nearby chunks keep generating for a moment
+        if ((loaded && settled) || now - spotWaitStart > 20_000_000_000L) {
+            spotWaitStart = 0;
+            return true;
+        }
+        mc.player.setPositionAndAngles(sx + 0.5, 120, sz + 0.5, mc.player.yaw, mc.player.pitch);
+        mc.player.velocityX = mc.player.velocityY = mc.player.velocityZ = 0;
+        ((com.mrmcclean.betapt.mixin.EntityAccessor) mc.player).betapt$setFallDistance(0f);
+        return false;
+    }
+
     /** Short status for the on-screen banner. */
     public static String status() {
         return "Automatic test running (" + stage.name().toLowerCase().replace('_', ' ') + "), hands off for a few seconds";
@@ -117,7 +141,9 @@ public final class AutoTest {
 
         switch (stage) {
             case LOADING -> {
-                if (mc.world != null && mc.player != null && mc.currentScreen == null) {
+                if (mc.world != null && mc.player != null && mc.currentScreen == null && !testSpotReady(mc, now)) {
+                    // still waiting for the terrain at the test spot to load (see testSpotReady)
+                } else if (mc.world != null && mc.player != null && mc.currentScreen == null) {
                     applyLeftoverUndo(mc);
                     // Peaceful while testing: mobs would wander into the vanilla shots (the path
                     // tracer can't draw them until M6) and could attack the locked-in-place player.
