@@ -102,7 +102,8 @@ public final class PathTracer {
     /** True when the last frame was upscaled by FSR 3.1 (for F3 and the test report). */
     public boolean fsrActive;
     /** M8: shadows of Beta's clouds on the ground (menu: Cloud shadows). */
-    public boolean cloudShadows = true;
+    public float cloudShadows = DEFAULT_CLOUD_SHADOWS; // 0 = off .. 1 = clouds block all direct sunlight
+    public static final float DEFAULT_CLOUD_SHADOWS = 0.55f;
     /** Cloud shadow strength used last frame (0 = off), and the cloud sheet (height, drift, texels per block, v offset). */
     public float cloudStrength;
     public final float[] cloud = new float[4];
@@ -119,7 +120,7 @@ public final class PathTracer {
         cloud[1] = (ticks + tickDelta) * 0.03f;                                    // the drift along +x
         cloud[2] = fancy ? 1f / 12f : 256f / 2048f;                                // texels per block
         cloud[3] = fancy ? 0.33f : 0f;
-        cloudStrength = cloudShadows && !mc.world.dimension.isNether ? look(0.35f, 0.55f, 0.85f) : 0f;
+        cloudStrength = mc.world.dimension.isNether ? 0f : Math.max(0f, Math.min(1f, cloudShadows));
         GL20.glUniform4f(loc(p, "uCloud"), cloud[0], cloud[1], cloud[2], cloud[3]);
         GL20.glUniform1f(loc(p, "uCloudShadow"), cloudStrength);
         bindTexture(7, GL11.GL_TEXTURE_2D, mc.textureManager.getTextureId("/environment/clouds.png"));
