@@ -35,6 +35,10 @@ public final class AutoTest {
     private static final String[] SWEEP_NAMES = {"noon", "sunset", "dusk", "midnight", "sunrise"};
     private static int sweepIndex;
     private static long originalTime;
+    private static long worldTimeAtStart = -1;
+    private static final java.util.EnumSet<Stage> NOON_STAGES = java.util.EnumSet.of(Stage.WARMUP, Stage.SAMPLE_PT, Stage.PROBE_PT,
+            Stage.VK_PROBE, Stage.VK_LIVE, Stage.RAW_PT, Stage.MARKER_PLACED, Stage.MARKER_RESTORED, Stage.PAN_PT,
+            Stage.SWITCH_VANILLA, Stage.SAMPLE_VANILLA);
 
     private static Stage stage = Stage.WAIT_TITLE;
     private static long stageEndNanos;
@@ -64,6 +68,10 @@ public final class AutoTest {
     public static void afterTick(Minecraft mc) {
         if (!running() || stage.ordinal() <= Stage.LOADING.ordinal() || mc.player == null) return;
         keepLooking(mc);
+        // Timings and comparison shots always at noon: a run at dusk skips the sun rays entirely and looks
+        // much faster than one at noon or night. (Sweeps, the look shots and the gallery set their own times.)
+        if (NOON_STAGES.contains(stage) && worldTimeAtStart >= 0)
+            mc.world.setTime(worldTimeAtStart - worldTimeAtStart % 24000 + 6000);
         for (int i = 0; i < galleryMobEntities.size(); i++) { // gallery animals: stay put, face the camera
             net.minecraft.entity.Entity e = galleryMobEntities.get(i);
             double[] p = galleryMobs.get(i);
@@ -225,6 +233,8 @@ public final class AutoTest {
                     PathTracer.INSTANCE.cloudShadows = PathTracer.DEFAULT_CLOUD_SHADOWS;
                     PathTracer.INSTANCE.renderScale = 1f;
                     PathTracer.INSTANCE.upscaler = PathTracer.UPSCALER_FSR;
+                    worldTimeAtStart = mc.world.getTime();
+                    report.append("Timings and main shots at noon (world time held there; put back at the end)\n");
                     PathTracer.INSTANCE.sharpen = 0.5f;
                     savedMobShadows = PathTracer.INSTANCE.entityShadows;
                     PathTracer.INSTANCE.entityShadows = true;
@@ -960,6 +970,8 @@ public final class AutoTest {
 
     private static void finish(Minecraft mc) {
         stage = Stage.DONE;
+        if (worldTimeAtStart >= 0 && mc.world != null) mc.world.setTime(worldTimeAtStart);
+        worldTimeAtStart = -1;
         flashMobs = false;
         PathTracer.INSTANCE.snapExposure = false;
         PathTracer.INSTANCE.debugMask = 0;
