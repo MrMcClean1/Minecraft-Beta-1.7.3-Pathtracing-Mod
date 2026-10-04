@@ -36,6 +36,7 @@ public final class PathTracer {
     private int traceProgram; // primary rays only, flat lighting (M3)
     private int pathProgram, exposureProgram, tonemapProgram; // M4
     private int hdr;          // linear light, 16-bit float per channel
+    private int skyFog;       // sky colour as Beta shows it (unaffected by exposure), alpha = how much of the pixel it covers
     private int exposureBuffer;
     private int frameIndex;
     private int image, fbo;
@@ -74,6 +75,7 @@ public final class PathTracer {
         if (image != 0) {
             GL11.glDeleteTextures(image);
             GL11.glDeleteTextures(hdr);
+            GL11.glDeleteTextures(skyFog);
             GL30.glDeleteFramebuffers(fbo);
         }
         width = w;
@@ -86,6 +88,9 @@ public final class PathTracer {
         GL42.glTexStorage2D(GL11.GL_TEXTURE_2D, 1, GL30.GL_RGBA16F, w, h);
         GL11.glTexParameteri(GL11.GL_TEXTURE_2D, GL11.GL_TEXTURE_MIN_FILTER, GL11.GL_LINEAR);
         GL11.glTexParameteri(GL11.GL_TEXTURE_2D, GL11.GL_TEXTURE_MAG_FILTER, GL11.GL_LINEAR);
+        skyFog = GL11.glGenTextures();
+        GL11.glBindTexture(GL11.GL_TEXTURE_2D, skyFog);
+        GL42.glTexStorage2D(GL11.GL_TEXTURE_2D, 1, GL30.GL_RGBA16F, w, h);
         GL11.glBindTexture(GL11.GL_TEXTURE_2D, 0);
 
         fbo = GL30.glGenFramebuffers();
@@ -128,8 +133,9 @@ public final class PathTracer {
             else GL20.glUniform4f(loc(pathProgram, "uSunrise"), 0, 0, 0, 0);
             GL30.glBindBufferBase(GL43.GL_SHADER_STORAGE_BUFFER, 5, voxels.lightBuffer());
             GL42.glBindImageTexture(0, hdr, 0, false, 0, GL15.GL_WRITE_ONLY, GL30.GL_RGBA16F);
+            GL42.glBindImageTexture(1, skyFog, 0, false, 0, GL15.GL_WRITE_ONLY, GL30.GL_RGBA16F);
             GL43.glDispatchCompute(groupsX, groupsY, 1);
-            GL42.glMemoryBarrier(GL42.GL_TEXTURE_FETCH_BARRIER_BIT | GL43.GL_SHADER_STORAGE_BARRIER_BIT);
+            GL42.glMemoryBarrier(GL42.GL_TEXTURE_FETCH_BARRIER_BIT | GL42.GL_SHADER_IMAGE_ACCESS_BARRIER_BIT | GL43.GL_SHADER_STORAGE_BARRIER_BIT);
 
             // 2. adapt exposure to the scene
             GL20.glUseProgram(exposureProgram);
@@ -147,8 +153,10 @@ public final class PathTracer {
             GL20.glUseProgram(tonemapProgram);
             GL20.glUniform2i(loc(tonemapProgram, "uResolution"), width, height);
             GL42.glBindImageTexture(0, image, 0, false, 0, GL15.GL_WRITE_ONLY, GL11.GL_RGBA8);
+            GL42.glBindImageTexture(1, skyFog, 0, false, 0, GL15.GL_READ_ONLY, GL30.GL_RGBA16F);
             GL43.glDispatchCompute(groupsX, groupsY, 1);
             GL42.glMemoryBarrier(GL42.GL_FRAMEBUFFER_BARRIER_BIT);
+            GL42.glBindImageTexture(1, 0, 0, false, 0, GL15.GL_READ_ONLY, GL30.GL_RGBA16F);
         } else {
             if (view == View.FLAT) setupScene(mc, cam, tickDelta, traceProgram);
             else setupMap(cam);
@@ -208,7 +216,9 @@ public final class PathTracer {
         GL20.glUniform3f(loc(p, "uSkyColor"), (float) skyC.x, (float) skyC.y, (float) skyC.z);
         GL20.glUniform3f(loc(p, "uFogColor"), (float) fogC.x, (float) fogC.y, (float) fogC.z);
         float angle = mc.world.getTime(tickDelta) * (float) (Math.PI * 2.0);
-        GL20.glUniform3f(loc(p, "uSunDir"), (float) -Math.sin(angle), (float) Math.cos(angle), 0f);
+        // Beta 1.7.3 spins the sun around the X axis, so it rises in -Z and sets in +Z
+        // (the famous "sun rises in the north"). Later versions added a 90 degree turn.
+        GL20.glUniform3f(loc(p, "uSunDir"), 0f, (float) Math.cos(angle), (float) Math.sin(angle));
         float daylight = Math.max(0f, Math.min(1f, (float) Math.cos(angle) * 2f + 0.5f));
         GL20.glUniform1f(loc(p, "uDaylight"), daylight);
         // Same distances as GameRenderer: fog from a quarter of the view distance to all of it.
