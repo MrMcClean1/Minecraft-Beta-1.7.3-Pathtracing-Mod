@@ -29,6 +29,7 @@ uniform float uPrevTanHalfFov;
 uniform vec3  uEyeDelta;      // this frame's eye position minus last frame's
 uniform int   uHistoryValid;  // 0 after a resize, view switch, teleport...
 uniform float uMaxHistory;    // cap on frames averaged: higher = smoother, but light changes lag more
+uniform vec2  uJitter, uPrevJitter; // M8: sub-pixel camera nudge (FSR) this frame and last, pixels
 
 vec3 octDecode(vec2 e) {
     vec3 n = vec3(e, 1.0 - abs(e.x) - abs(e.y));
@@ -57,7 +58,7 @@ void main() {
         return;
     }
     vec3 n = octDecode(g.xy);
-    vec3 pos = rayDir(vec2(px), uCamForward, uCamRight, uCamUp, uTanHalfFov) * g.z; // relative to this frame's eye
+    vec3 pos = rayDir(vec2(px) + uJitter, uCamForward, uCamRight, uCamUp, uTanHalfFov) * g.z; // relative to this frame's eye
     vec3 prevPos = pos + uEyeDelta;                                                  // relative to last frame's eye
 
     // ---- find this point on last frame's screen
@@ -69,7 +70,7 @@ void main() {
         float aspect = float(uResolution.x) / float(uResolution.y);
         vec2 ndc = vec2(dot(prevPos, uPrevRight) / (z * uPrevTanHalfFov * aspect),
                         dot(prevPos, uPrevUp) / (z * uPrevTanHalfFov));
-        vec2 p = (ndc * 0.5 + 0.5) * vec2(uResolution) - 0.5; // in pixel units, pixel centres on whole numbers
+        vec2 p = (ndc * 0.5 + 0.5) * vec2(uResolution) - 0.5 - uPrevJitter; // in pixel units, pixel centres on whole numbers
         ivec2 base = ivec2(floor(p));
         vec2 f = p - vec2(base);
         float tol = 0.05 + 0.015 * g.z; // allowed gap between surfaces, grows with distance
@@ -80,7 +81,7 @@ void main() {
             vec4 pg = imageLoad(uPrevGeom, q);
             if (pg.w < 0.5) continue;
             if (dot(octDecode(pg.xy), n) < 0.9) continue;
-            vec3 qPos = rayDir(vec2(q), uPrevForward, uPrevRight, uPrevUp, uPrevTanHalfFov) * pg.z;
+            vec3 qPos = rayDir(vec2(q) + uPrevJitter, uPrevForward, uPrevRight, uPrevUp, uPrevTanHalfFov) * pg.z;
             if (abs(dot(qPos - prevPos, n)) > tol) continue; // not on the same plane
             float w = ((i & 1) == 1 ? f.x : 1.0 - f.x) * ((i >> 1) == 1 ? f.y : 1.0 - f.y);
             vec4 acc = imageLoad(uPrevAccum, q);
