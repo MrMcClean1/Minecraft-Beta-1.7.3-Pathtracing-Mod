@@ -21,6 +21,7 @@ public final class BetaPTConfig {
     public static boolean autotest = false;
     public static String autotestWorld = "PTTest";
     public static long autotestSeed = 1234567890L;
+    public static Integer autotestX, autotestZ; // null = use the world spawn
     public static float autotestYaw = Float.NaN; // NaN = "auto": pick the most open view from spawn
     public static float autotestPitch = 8f;
     public static double autotestWarmupSeconds = 3;
@@ -48,6 +49,11 @@ public final class BetaPTConfig {
         borderless = bool(p, "borderless", borderless);
         autotest = bool(p, "autotest", autotest);
         autotestWorld = p.getProperty("autotest.world", autotestWorld);
+        // Optional fixed test spot (block x/z). Beta picks a random spawn point even for the same
+        // seed, so pinning the spot keeps the test scene identical across fresh copies of the world.
+        String ax = p.getProperty("autotest.x"), az = p.getProperty("autotest.z");
+        autotestX = ax == null || ax.isBlank() ? null : Integer.valueOf(ax.trim());
+        autotestZ = az == null || az.isBlank() ? null : Integer.valueOf(az.trim());
         autotestSeed = Long.parseLong(p.getProperty("autotest.seed", Long.toString(autotestSeed)).trim());
         String yaw = p.getProperty("autotest.yaw", "auto").trim();
         autotestYaw = yaw.equalsIgnoreCase("auto") ? Float.NaN : Float.parseFloat(yaw);
