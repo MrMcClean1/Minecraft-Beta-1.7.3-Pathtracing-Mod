@@ -46,6 +46,11 @@ uniform int   uTileSize;
 uniform int   uFrame;
 uniform int   uLightCount;
 uniform float uRain;
+// "Look" slider (Beta-faithful <-> realistic), worked out on the CPU, see PathTracer.Look
+uniform float uAmbient;      // light floor everywhere (caves, nights)
+uniform float uMoon;         // moonlight strength
+uniform float uLowSunK;      // how much a low sun still lights flat ground (0 = fully, 1 = real cosine)
+uniform float uSkySat;       // how much of the sky's blue colours the light it casts
 
 const int SIZE = 512, SLOTS = 32;
 const uint CUBE = 1u, CROSS = 2u, BOX = 3u, LIQUID = 4u;
@@ -347,7 +352,7 @@ vec3 sunLight() {
     vec3 tint = mix(vec3(1.0, 0.45, 0.20), vec3(1.0, 0.92, 0.80), smoothstep(0.0, 0.25, uSunDir.y));
     return tint * 3.0 * sunUp() * (1.0 - 0.8 * uRain);
 }
-vec3 moonLight() { return vec3(0.55, 0.65, 1.0) * 0.02 * moonUp() * (1.0 - 0.8 * uRain); }
+vec3 moonLight() { return vec3(0.55, 0.65, 1.0) * uMoon * moonUp() * (1.0 - 0.8 * uRain); }
 
 vec3 skyRadiance(vec3 d) {
     float up = clamp(d.y, 0.0, 1.0);
@@ -419,7 +424,7 @@ vec3 sunAndMoon(vec3 p, vec3 n, float maxT) {
         // "In between" sunset look: with the sun low, a real sun barely lights flat ground
         // (cos 78 deg = 0.2), while Beta keeps it at full daylight. Flattening the angle
         // falloff while the sun is low lifts that 0.2 to ~0.46; at midday it's untouched.
-        float k = day ? mix(0.45, 1.0, smoothstep(0.1, 0.5, uSunDir.y)) : 1.0;
+        float k = day ? mix(uLowSunK, 1.0, smoothstep(0.1, 0.5, uSunDir.y)) : 1.0;
         if (!s.hit) result = light * s.transmit * pow(cosN, k);
     }
     return result;
@@ -498,7 +503,7 @@ void main() {
             // Beta's sky blue is very saturated; as light on the ground it reads too blue
             // (grey-blue sand at sunset), so the light it casts is partly desaturated.
             vec3 sky = skyRadiance(bdir);
-            sky = mix(vec3(dot(sky, vec3(0.2126, 0.7152, 0.0722))), sky, 0.6);
+            sky = mix(vec3(dot(sky, vec3(0.2126, 0.7152, 0.0722))), sky, uSkySat);
             indirect = sky * (0.25 + 0.75 * uDaylight) * b.transmit;
         } else {
             vec3 bp = p + n * 1e-3 + bdir * b.t;
@@ -508,7 +513,7 @@ void main() {
         }
 
         // Beta-faithful floor: a little light everywhere so caves and nights stay playable
-        vec3 ambient = vec3(0.008);
+        vec3 ambient = vec3(uAmbient);
         light = direct + indirect + ambient;
         // Rare, extremely bright samples ("fireflies", e.g. a bounce ray that happens to hit
         // lava) would take the denoiser many frames to average away. Cap them.
