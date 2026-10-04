@@ -4,10 +4,15 @@
 set -euo pipefail
 cd "$(dirname "$0")/.."
 export JAVA_HOME=$HOME/jdk21 PATH=$HOME/jdk21/bin:$HOME/gradle-9.7.1/bin:$PATH
-gradle build --console=plain -q 2>&1 | grep -v '^w: \|deprecat\|Fixing missing' || true
+# Stop here if the build fails, so a stale jar never gets deployed.
+if ! gradle build --console=plain -q > "$HOME/build.log" 2>&1; then
+  grep -v '^w: \|deprecat\|Fixing missing' "$HOME/build.log" | tail -40
+  echo "BUILD FAILED, nothing deployed"
+  exit 1
+fi
 MODS=$HOME/mnt/MultiMC/instances/BetaPTDev/.minecraft/mods
 mkdir -p "$MODS"
 JAR=$(ls build/libs/betapt-*.jar | grep -v sources | tail -1)
-find "$MODS" -name 'betapt-*.jar' -delete
-cp "$JAR" "$MODS/"
+# Always the same file name, overwritten in place: deleting files in the MultiMC folder isn't allowed.
+cp "$JAR" "$MODS/betapt-dev.jar"
 echo "Deployed $(basename "$JAR") to Beta PT Dev"

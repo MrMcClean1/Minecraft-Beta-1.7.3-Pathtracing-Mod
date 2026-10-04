@@ -1,0 +1,57 @@
+package com.mrmcclean.betapt.mixin;
+
+import com.mrmcclean.betapt.render.PathTracer;
+import com.mrmcclean.betapt.test.AutoTest;
+import net.minecraft.client.Minecraft;
+import net.minecraft.client.render.GameRenderer;
+import org.lwjgl.input.Keyboard;
+import org.spongepowered.asm.mixin.Mixin;
+import org.spongepowered.asm.mixin.Shadow;
+import org.spongepowered.asm.mixin.Unique;
+import org.spongepowered.asm.mixin.injection.At;
+import org.spongepowered.asm.mixin.injection.Inject;
+import org.spongepowered.asm.mixin.injection.callback.CallbackInfo;
+
+/**
+ * The core hook: swaps Beta's world rendering for the path tracer.
+ *
+ * renderFrame() first works out what the crosshair is pointing at (needed for mining
+ * and placing blocks), then loops into the actual world drawing, starting with a
+ * glViewport call. We let the crosshair logic run, then cancel at that glViewport,
+ * so none of Beta's sky, terrain, entity or particle drawing happens.
+ */
+@Mixin(GameRenderer.class)
+public class GameRendererMixin {
+    @Shadow private Minecraft client;
+    @Unique private static boolean betapt$toggleHeld;
+
+    @Inject(
+            method = "renderFrame",
+            at = @At(value = "INVOKE", target = "Lorg/lwjgl/opengl/GL11;glViewport(IIII)V", ordinal = 0),
+            cancellable = true
+    )
+    private void betapt$replaceWorldRendering(float tickDelta, long time, CallbackInfo ci) {
+        if (PathTracer.INSTANCE.active()) {
+            PathTracer.INSTANCE.renderFrame(this.client, tickDelta);
+            ci.cancel();
+        }
+    }
+
+    @Inject(
+            method = "onFrameUpdate",
+            at = @At(value = "INVOKE", target = "Lnet/minecraft/client/render/GameRenderer;renderFrame(FJ)V", shift = At.Shift.AFTER)
+    )
+    private void betapt$afterWorld(float tickDelta, CallbackInfo ci) {
+        // F7 switches between the path tracer and vanilla rendering.
+        boolean down = this.client.currentScreen == null && Keyboard.isKeyDown(Keyboard.KEY_F7);
+        if (down && !betapt$toggleHeld) PathTracer.INSTANCE.enabled = !PathTracer.INSTANCE.enabled;
+        betapt$toggleHeld = down;
+
+        AutoTest.afterWorld(this.client);
+    }
+
+    @Inject(method = "onFrameUpdate", at = @At("RETURN"))
+    private void betapt$afterHud(float tickDelta, CallbackInfo ci) {
+        AutoTest.afterHud(this.client);
+    }
+}

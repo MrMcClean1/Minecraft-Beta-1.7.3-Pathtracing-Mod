@@ -1,0 +1,60 @@
+package com.mrmcclean.betapt.config;
+
+import com.mrmcclean.betapt.BetaPT;
+import net.fabricmc.loader.api.FabricLoader;
+
+import java.io.IOException;
+import java.io.Reader;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.util.Properties;
+
+/**
+ * Settings read from .minecraft/config/betapt.properties at startup.
+ * Missing file or keys fall back to the defaults below.
+ */
+public final class BetaPTConfig {
+    public static boolean startEnabled = true;
+
+    // Automated test run: load a fixed world, look a fixed way, measure, screenshot, quit.
+    public static boolean autotest = false;
+    public static String autotestWorld = "PTTest";
+    public static long autotestSeed = 1234567890L;
+    public static float autotestYaw = 0f;
+    public static float autotestPitch = 15f;
+    public static double autotestWarmupSeconds = 3;
+    public static double autotestSampleSeconds = 5;
+    public static boolean autotestQuit = true;
+
+    private BetaPTConfig() {}
+
+    public static Path gameDir() {
+        return FabricLoader.getInstance().getGameDir();
+    }
+
+    public static void load() {
+        Path file = gameDir().resolve("config").resolve("betapt.properties");
+        if (!Files.exists(file)) return;
+        Properties p = new Properties();
+        try (Reader r = Files.newBufferedReader(file)) {
+            p.load(r);
+        } catch (IOException e) {
+            BetaPT.LOGGER.error("Could not read {}", file, e);
+            return;
+        }
+        startEnabled = bool(p, "enabled", startEnabled);
+        autotest = bool(p, "autotest", autotest);
+        autotestWorld = p.getProperty("autotest.world", autotestWorld);
+        autotestSeed = Long.parseLong(p.getProperty("autotest.seed", Long.toString(autotestSeed)).trim());
+        autotestYaw = Float.parseFloat(p.getProperty("autotest.yaw", Float.toString(autotestYaw)).trim());
+        autotestPitch = Float.parseFloat(p.getProperty("autotest.pitch", Float.toString(autotestPitch)).trim());
+        autotestWarmupSeconds = Double.parseDouble(p.getProperty("autotest.warmupSeconds", Double.toString(autotestWarmupSeconds)).trim());
+        autotestSampleSeconds = Double.parseDouble(p.getProperty("autotest.sampleSeconds", Double.toString(autotestSampleSeconds)).trim());
+        autotestQuit = bool(p, "autotest.quit", autotestQuit);
+        BetaPT.LOGGER.info("Loaded {} (autotest={})", file, autotest);
+    }
+
+    private static boolean bool(Properties p, String key, boolean def) {
+        return Boolean.parseBoolean(p.getProperty(key, Boolean.toString(def)).trim());
+    }
+}
