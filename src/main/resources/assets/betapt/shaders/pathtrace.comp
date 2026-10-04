@@ -229,17 +229,29 @@ bool traceEntities(vec3 o, vec3 d, inout float maxT, out vec3 n, out vec3 albedo
             vec4 a4 = entBox[k * 6 + 4];
             if (a4.w < -1.5) {
                 // tint overlay (hurt flash, creeper flash): same box as the part under it, so it only
-                // recolours a hit at the same distance
-                // Beta blends it on screen, in display colours, so mix there too
-                if (any && abs(th - maxT) < 1e-3) albedo = srgbToLinear(mix(pow(albedo, vec3(1.0 / 2.2)), a4.xyz, r2.w));
+                // recolours a hit at the same distance (front face, or back face seen through a gap).
+                // Beta blends it on screen, in display colours, so mix there too.
+                if (any && (abs(th - maxT) < 1e-3 || abs(bf - maxT) < 1e-3))
+                    albedo = srgbToLinear(mix(pow(albedo, vec3(1.0 / 2.2)), pow(a4.xyz, vec3(1.0 / 2.2)), r2.w));
                 continue;
             }
             vec3 col = a4.xyz;
             if (a4.w >= 0.0) {
                 vec3 f = clamp((lo3 + ld * th + hs) / (2.0 * hs), 0.0, 1.0); // where on the box, 0..1 per axis
                 vec4 tex = skinTexel(entBox[k * 6 + 5], a4.w, f, ln);
-                if (tex.a < 0.5) continue;  // see-through pixel: look past this box
-                col = srgbToLinear(tex.rgb * a4.xyz); // tint (dyed wool etc.) multiplies in display colours, like Beta
+                if (tex.a < 0.5) {
+                    // see-through pixel: Beta draws a box's far faces too, so look at the far face from
+                    // inside (a chicken's legs and feet are painted on the back and bottom faces)
+                    th = bf;
+                    if (th > maxT + 1e-4) continue;
+                    vec3 fl = vec3(0.0);
+                    if (bf == af.x) fl.x = sign(ld.x); else if (bf == af.y) fl.y = sign(ld.y); else fl.z = sign(ld.z);
+                    f = clamp((lo3 + ld * th + hs) / (2.0 * hs), 0.0, 1.0);
+                    tex = skinTexel(entBox[k * 6 + 5], a4.w, f, fl);
+                    if (tex.a < 0.5) continue;
+                    ln = -fl; // lit on the side facing the ray
+                }
+                col = srgbToLinear(tex.rgb) * a4.xyz; // tint (dyed wool etc.), already linear from EntityCapture
             }
             n = normalize(r0.xyz * ln.x + r1.xyz * ln.y + r2.xyz * ln.z); // back into the world: transpose of the inverse axes
             albedo = col;
