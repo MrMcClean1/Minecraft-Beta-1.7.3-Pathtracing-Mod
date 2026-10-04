@@ -281,13 +281,14 @@ public final class AutoTest {
                     try { png = outDir().resolve("vk-probe.png"); } catch (IOException ignored) {}
                     if (pt.lastCam != null) {
                         java.util.Map<String, Object> r = com.mrmcclean.betapt.render.VkBridge.probe(mc, pt.lastCam, pt.tanHalfFov(),
-                                pt.sunDir, pt.maxDist, pt.outWidth(), pt.outHeight(), 30, png);
+                                pt.sunDir, pt.maxDist, pt.outWidth(), pt.outHeight(), 60, png);
                         report.append("Vulkan ray-tracing probe (hardware RT, flat colours, ").append(pt.outWidth()).append('x').append(pt.outHeight()).append("):\n");
                         if (r.containsKey("error")) report.append("  failed: ").append(r.get("error")).append('\n');
                         else {
                             report.append("  device: ").append(r.get("device")).append('\n');
                             report.append(String.format("  %s triangles, mesh %.0f ms, BVH build %.0f ms, BVH %.1f MB%n",
                                     r.get("triangles"), (Double) r.get("meshMs"), (Double) r.get("buildMs"), (Double) r.get("bvhMB")));
+                            report.append(String.format("  camera rays only:         %.2f ms (compare GL 'camera rays only' trace)%n", (Double) r.get("ms.camera")));
                             report.append(String.format("  camera + sun shadow rays: %.2f ms (compare GL 'camera + sun shadow rays' trace)%n", (Double) r.get("ms.cameraSun")));
                             report.append(String.format("  + bounce + its sun ray:   %.2f ms (compare GL 'no torch/lava light ray' trace)%n", (Double) r.get("ms.full")));
                             report.append("Screenshot: vk-probe.png\n");
