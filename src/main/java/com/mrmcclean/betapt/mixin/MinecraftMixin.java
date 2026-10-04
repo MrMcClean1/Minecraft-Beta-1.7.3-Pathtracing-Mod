@@ -36,4 +36,9 @@ public class MinecraftMixin {
     private void betapt$tick(CallbackInfo ci) {
         AutoTest.onTick((Minecraft) (Object) this);
     }
+
+    @Inject(method = "tick", at = @At("RETURN"))
+    private void betapt$afterTick(CallbackInfo ci) {
+        AutoTest.afterTick((Minecraft) (Object) this);
+    }
 }
