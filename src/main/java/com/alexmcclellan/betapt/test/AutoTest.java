@@ -302,16 +302,17 @@ public final class AutoTest {
                     // M8c: the same view drawn live by the hardware tracer through Vulkan, shown by OpenGL
                     PathTracer.INSTANCE.view = PathTracer.View.VULKAN;
                     vkLiveSamples.clear();
-                    next(Stage.VK_LIVE, 2.5); // the first frame builds the search tree (~1 s)
+                    next(Stage.VK_LIVE, 4.0); // the first ~32 frames hand Vulkan the chunks; then let the denoiser settle
                 }
             }
             case VK_LIVE -> {
                 keepLooking(mc);
                 PathTracer pt = PathTracer.INSTANCE;
-                if (pt.view == PathTracer.View.VULKAN && stageEndNanos - now < 1_000_000_000L)
+                if (now >= stageEndNanos - 1_500_000_000L && now < stageEndNanos - 1_400_000_000L) pt.resetStageWindow();
+                if (pt.view == PathTracer.View.VULKAN && stageEndNanos - now < 1_400_000_000L)
                     vkLiveSamples.add(new double[]{pt.frameMs, com.alexmcclellan.betapt.render.VkBridge.liveGpuMs});
                 if (now >= stageEndNanos) {
-                    report.append("Vulkan live view (hardware RT every frame, shown through OpenGL):\n");
+                    report.append("Vulkan path tracer (RT hardware, cube blocks only; same denoiser, FSR and screen as the normal tracer):\n");
                     if (pt.view != PathTracer.View.VULKAN) {
                         report.append("  failed: ").append(com.alexmcclellan.betapt.render.VkBridge.liveError).append('\n');
                     } else {
@@ -319,7 +320,8 @@ public final class AutoTest {
                         for (double[] v : vkLiveSamples) { f += v[0]; g += v[1]; }
                         int n = Math.max(1, vkLiveSamples.size());
                         report.append("  ").append(com.alexmcclellan.betapt.render.VkBridge.liveInfo).append('\n');
-                        report.append(String.format("  frame %.2f ms (whole game frame), Vulkan trace %.2f ms GPU, over %d frames%n", f / n, g / n, vkLiveSamples.size()));
+                        report.append(String.format("  frame %.2f ms (whole game frame), Vulkan %.2f ms GPU (top tree + trace), over %d frames%n", f / n, g / n, vkLiveSamples.size()));
+                        report.append("  OpenGL stages: ").append(pt.stageWindowSummary()).append(" (trace = copying Vulkan's pictures)\n");
                         screenshot(mc, "vk-live");
                     }
                     pt.view = PathTracer.View.PATH;

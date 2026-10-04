@@ -85,6 +85,9 @@ public final class BlockTable {
     public int infoBuffer() { return infoBuffer; }
     public int boxBuffer() { return boxBuffer; }
 
+    /** M8c: the same table on the CPU side, for the Vulkan tracer's mesher. */
+    public int[] cpuInfo;
+
     public void build() {
         SingleBlockView view = new SingleBlockView();
         IntBuffer info = BufferUtils.createIntBuffer(ENTRIES * INTS);
@@ -162,6 +165,9 @@ public final class BlockTable {
         }
         info.flip();
         boxes.flip();
+        cpuInfo = new int[info.remaining()];
+        info.get(cpuInfo);
+        info.rewind();
         infoBuffer = upload(info, null);
         boxBuffer = upload(null, boxes);
         BetaPT.LOGGER.info("Block table built for {} block types ({} multi-box shapes)", counted / 16, multi);

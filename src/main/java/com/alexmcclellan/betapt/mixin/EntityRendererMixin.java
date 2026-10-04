@@ -16,6 +16,6 @@ public abstract class EntityRendererMixin {
     @Redirect(method = "postRender", at = @At(value = "INVOKE",
             target = "Lnet/minecraft/client/render/entity/EntityRenderer;renderShadow(Lnet/minecraft/entity/Entity;DDDFF)V"))
     private void betapt$shadow(EntityRenderer self, Entity entity, double x, double y, double z, float alpha, float tickDelta) {
-        if (!PathTracer.INSTANCE.active() || !PathTracer.INSTANCE.entityShadows) this.renderShadow(entity, x, y, z, alpha, tickDelta);
+        if (!PathTracer.INSTANCE.active() || !PathTracer.INSTANCE.tracesMobs()) this.renderShadow(entity, x, y, z, alpha, tickDelta);
     }
 }

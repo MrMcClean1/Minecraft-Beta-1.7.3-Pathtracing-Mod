@@ -27,7 +27,12 @@ public final class PathTracer {
 
     /** F8 cycles: path traced, flat (M3 look), debug map (surface), debug map (cutaway at eye level). */
     public enum View { PATH, FLAT, MAP_SURFACE, MAP_CUTAWAY, VULKAN }
-    private int vkFbo, vkFboTex; // M8c: framebuffer around the texture the Vulkan tracer draws into
+    /** M8c: true when this frame's six trace pictures came from the Vulkan hardware tracer. */
+    public boolean vkActive;
+    /** Path-traced views: the OpenGL tracer, or the same pipeline fed by the Vulkan hardware tracer. */
+    public boolean pathView() { return view == View.PATH || view == View.VULKAN; }
+    /** Mobs are traced (and Beta's models hidden) only by the OpenGL tracer so far. */
+    public boolean tracesMobs() { return entityShadows && !legacyFrame && view != View.VULKAN; }
     public View view = View.PATH;
 
     /**
@@ -430,12 +435,12 @@ public final class PathTracer {
 
         timer.begin();
         // M8: FSR needs the camera nudged by a different fraction of a pixel every frame
-        boolean useFsr = upscaler == UPSCALER_FSR && fsrInputsProgram != 0 && !fsr.failed() && view == View.PATH && !legacyFrame;
+        boolean useFsr = upscaler == UPSCALER_FSR && fsrInputsProgram != 0 && !fsr.failed() && pathView() && !legacyFrame;
         prevJitX = jitX; prevJitY = jitY;
         if (useFsr) { float[] j = Fsr3.jitter(jitterFrame++, width, outW); jitX = j[0]; jitY = j[1]; }
         else { jitX = 0f; jitY = 0f; }
         int groupsX = (width + 7) / 8, groupsY = (height + 7) / 8;
-        if (view == View.PATH) {
+        if (pathView()) {
             stages.begin();
             // 1. trace into the HDR image
             setupScene(mc, cam, tickDelta, pathProgram);
@@ -469,7 +474,10 @@ public final class PathTracer {
             bindImage(3, extraTex, GL15.GL_WRITE_ONLY);
             bindImage(4, geom[cur], GL15.GL_WRITE_ONLY);
             GL42.glBindImageTexture(5, depthTex, 0, false, 0, GL15.GL_WRITE_ONLY, GL30.GL_R32F);
-            GL43.glDispatchCompute(groupsX, groupsY, 1);
+            // M8c: the same six pictures from the GPU's ray-tracing hardware (Vulkan), when that view is on
+            vkActive = view == View.VULKAN && vulkanTrace(mc);
+            if (view == View.VULKAN && !vkActive) view = View.PATH; // couldn't run: back to this tracer (F3 shows why)
+            if (!vkActive) GL43.glDispatchCompute(groupsX, groupsY, 1);
             GL42.glMemoryBarrier(GL42.GL_TEXTURE_FETCH_BARRIER_BIT | GL42.GL_SHADER_IMAGE_ACCESS_BARRIER_BIT | GL43.GL_SHADER_STORAGE_BARRIER_BIT);
 
             stages.stamp(); // end of trace
@@ -501,19 +509,6 @@ public final class PathTracer {
             fsrActive = useFsr && fsrUpscale(cam, now);
             if (!fsrActive) upscaleAndSharpen();
             stages.stamp(); // end of upscale + sharpen
-        } else if (view == View.VULKAN) {
-            // M8c: the GPU's ray-tracing hardware draws the frame through Vulkan (flat colours for now)
-            setupScene(mc, cam, tickDelta, traceProgram); // works out the field of view, sun and ray range
-            GL20.glUseProgram(0);
-            int tex = VkBridge.liveFrame(mc, cam, tanHalfFov, sunDir, maxDist, outW, outH, frameIndex++);
-            if (tex == 0) view = View.PATH; // couldn't run: back to the normal tracer (F3 shows why)
-            else if (tex != vkFboTex) {
-                if (vkFbo == 0) vkFbo = GL30.glGenFramebuffers();
-                GL30.glBindFramebuffer(GL30.GL_READ_FRAMEBUFFER, vkFbo);
-                GL30.glFramebufferTexture2D(GL30.GL_READ_FRAMEBUFFER, GL30.GL_COLOR_ATTACHMENT0, GL11.GL_TEXTURE_2D, tex, 0);
-                GL30.glBindFramebuffer(GL30.GL_READ_FRAMEBUFFER, 0);
-                vkFboTex = tex;
-            }
         } else {
             if (view == View.FLAT) setupScene(mc, cam, tickDelta, traceProgram);
             else setupMap(cam);
@@ -536,14 +531,8 @@ public final class PathTracer {
         GL13.glActiveTexture(GL13.GL_TEXTURE0); // Beta assumes texture unit 0 is active
         GL20.glUseProgram(0);
 
-        if (view == View.PATH && !legacyFrame) {
+        if (pathView() && !legacyFrame) {
             present();
-        } else if (view == View.VULKAN) {
-            GL30.glBindFramebuffer(GL30.GL_READ_FRAMEBUFFER, vkFbo);
-            GL30.glBindFramebuffer(GL30.GL_DRAW_FRAMEBUFFER, 0);
-            GL30.glBlitFramebuffer(0, 0, outW, outH, 0, 0, outW, outH, GL11.GL_COLOR_BUFFER_BIT, GL11.GL_NEAREST);
-            GL30.glBindFramebuffer(GL30.GL_FRAMEBUFFER, 0);
-            GL11.glClear(GL11.GL_DEPTH_BUFFER_BIT);
         } else {
             // Debug views: copy the image and clear depth, so Beta's entities draw on top of everything.
             GL30.glBindFramebuffer(GL30.GL_READ_FRAMEBUFFER, fbo);
@@ -652,6 +641,56 @@ public final class PathTracer {
     private static void bindTexture(int unit, int target, int tex) {
         GL13.glActiveTexture(GL13.GL_TEXTURE0 + unit);
         GL11.glBindTexture(target, tex);
+    }
+
+    // ---------------------------------------------------------------- M8c Vulkan hardware tracer
+
+    private final java.nio.FloatBuffer uf = org.lwjgl.BufferUtils.createFloatBuffer(16);
+    private final java.nio.IntBuffer ui = org.lwjgl.BufferUtils.createIntBuffer(16);
+    private static final String[][] VK_FLOATS = { // name, how many floats: packed as vkpath.comp's Params.v[11]
+            {"uCamFrac", "3"}, {"uTanHalfFov", "1"}, {"uCamForward", "3"}, {"uMaxDist", "1"}, {"uCamRight", "3"}, {"uFogStart", "1"},
+            {"uCamUp", "3"}, {"uFogEnd", "1"}, {"uSkyColor", "3"}, {"uDaylight", "1"}, {"uFogColor", "3"}, {"uRain", "1"},
+            {"uSunrise", "4"}, {"uSunDir", "3"}, {"uAmbient", "1"}, {"uMoon", "1"}, {"uLowSunK", "1"}, {"uSkySat", "1"}, {"uSkyFill", "1"},
+            {"uJitter", "2"}, {"uCloudShadow", "1"}, {"-", "1"}, {"uCloud", "4"}};
+
+    /**
+     * Runs the Vulkan tracer with exactly the settings this frame's OpenGL tracer was just given
+     * (read back from the program, so the two can't drift apart), then copies its six pictures
+     * into the textures the denoiser reads. False if Vulkan can't run.
+     */
+    private boolean vulkanTrace(Minecraft mc) {
+        float[] f = new float[44];
+        int k = 0;
+        for (String[] u : VK_FLOATS) {
+            int n = Integer.parseInt(u[1]);
+            int l = u[0].equals("-") ? -1 : GL20.glGetUniformLocation(pathProgram, u[0]);
+            if (l >= 0) {
+                uf.clear();
+                GL20.glGetUniform(pathProgram, l, uf);
+                for (int i = 0; i < n; i++) f[k + i] = uf.get(i);
+            }
+            k += n;
+        }
+        int[] iv = new int[8];
+        String[][] ints = {{"uResolution", "2"}, {"uFrame", "1"}, {"uLightCount", "1"}, {"uCamBlock", "3"}, {"uDebugMask", "1"}};
+        k = 0;
+        for (String[] u : ints) {
+            int n = Integer.parseInt(u[1]);
+            int l = GL20.glGetUniformLocation(pathProgram, u[0]);
+            if (l >= 0) {
+                ui.clear();
+                GL20.glGetUniform(pathProgram, l, ui);
+                for (int i = 0; i < n; i++) iv[k + i] = ui.get(i);
+            }
+            k += n;
+        }
+        iv[0] = width; iv[1] = height; // in case the program left them out
+        int[] tex = VkBridge.liveTrace(mc, voxels, blocks.cpuInfo, width, height, f, iv, voxels.lightFloats());
+        if (tex == null) return false;
+        int[] dst = {light, skyFog, albedoTex, extraTex, geom[cur], depthTex};
+        for (int i = 0; i < 6; i++)
+            org.lwjgl.opengl.GL43.glCopyImageSubData(tex[i], GL11.GL_TEXTURE_2D, 0, 0, 0, 0, dst[i], GL11.GL_TEXTURE_2D, 0, 0, 0, 0, width, height, 1);
+        return true;
     }
 
     private static int loc(int program, String name) {

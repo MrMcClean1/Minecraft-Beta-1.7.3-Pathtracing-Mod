@@ -45,6 +45,17 @@ public final class VoxelWorld {
     private int grassTexture, foliageTexture; // biome tint per column, 512 x 512, same wrapping as the blocks
     private int slotBuffer;
     private final Chunk[] slotChunk = new Chunk[SLOTS * SLOTS];
+    /** M8c: bumped whenever a slot gets a new or changed chunk (or loses it), so the Vulkan tracer knows what to rebuild. */
+    public final int[] slotVersion = new int[SLOTS * SLOTS];
+    /** M8c: biome tints per slot, 0xRRGGBB per column (x * 16 + z), for the Vulkan tracer. */
+    public final int[][] slotGrass = new int[SLOTS * SLOTS][256], slotFoliage = new int[SLOTS * SLOTS][256];
+    public Chunk chunkIn(int slot) { return slotChunk[slot]; }
+    /** M8c: this frame's light list, 4 floats per light (as uploaded to the shader). */
+    public float[] lightFloats() {
+        float[] f = new float[lightCount * 4];
+        for (int i = 0; i < f.length; i++) f[i] = lightUpload.get(i);
+        return f;
+    }
     /** Light-emitting blocks in each slot's chunk, packed as x | z << 4 | y << 8 | id << 16. */
     private final int[][] slotLights = new int[SLOTS * SLOTS][];
     private final int[] lightScratch = new int[16 * 16 * HEIGHT];
@@ -119,6 +130,7 @@ public final class VoxelWorld {
     }
 
     private void clearSlots() {
+        for (int i = 0; i < slotChunk.length; i++) if (slotChunk[i] != null) slotVersion[i]++;
         java.util.Arrays.fill(slotChunk, null);
         java.util.Arrays.fill(slotLights, null);
         java.util.Arrays.fill(slotCoords, EMPTY);
@@ -155,6 +167,7 @@ public final class VoxelWorld {
                     // isChunkLoaded first: getChunk() on an unloaded chunk would load or generate it.
                     Chunk chunk = source.isChunkLoaded(cx, cz) ? source.getChunk(cx, cz) : null;
                     if (chunk == null || chunk.x != cx || chunk.z != cz || chunk.blocks == null) {
+                        if (slotChunk[slot] != null) slotVersion[slot]++;
                         slotChunk[slot] = null;
                         slotCoords[slot * 2] = EMPTY;
                         slotCoords[slot * 2 + 1] = EMPTY;
@@ -165,6 +178,7 @@ public final class VoxelWorld {
                         DIRTY.remove(chunk);
                         slotLights[slot] = upload(chunk, cx & (SLOTS - 1), cz & (SLOTS - 1));
                         slotChunk[slot] = chunk;
+                        slotVersion[slot]++;
                         slotCoords[slot * 2] = cx;
                         slotCoords[slot * 2 + 1] = cz;
                         budget--;
@@ -198,8 +212,11 @@ public final class VoxelWorld {
             for (int x = 0; x < 16; x++) {
                 int i = x * 16 + z; // BiomeSource fills x-major
                 double t = biomes.temperatureMap[i], d = biomes.downfallMap[i];
-                putRgb(grassData, net.minecraft.client.color.world.GrassColors.getColor(t, d));
-                putRgb(foliageData, net.minecraft.client.color.world.FoliageColors.getColor(t, d));
+                int g = net.minecraft.client.color.world.GrassColors.getColor(t, d), f = net.minecraft.client.color.world.FoliageColors.getColor(t, d);
+                putRgb(grassData, g);
+                putRgb(foliageData, f);
+                slotGrass[sx + sz * SLOTS][x * 16 + z] = g;
+                slotFoliage[sx + sz * SLOTS][x * 16 + z] = f;
             }
         }
         grassData.flip();
