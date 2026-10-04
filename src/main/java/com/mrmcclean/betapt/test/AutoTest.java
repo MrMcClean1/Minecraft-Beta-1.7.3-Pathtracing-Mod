@@ -108,7 +108,10 @@ public final class AutoTest {
                     if (BetaPTConfig.autotestFullscreen && !org.lwjgl.opengl.Display.isFullscreen()) mc.toggleFullscreen();
                     testStartNanos = now;
                     PathTracer.INSTANCE.enabled = true;
-                    mc.options.debugHud = true; // so the HUD screenshot shows our F3 lines
+                    // F3 off for the world shots: with it on, Beta labels every mob with its
+                    // entity ID. It's switched on only for the frame of each HUD screenshot.
+                    savedDebugHud = mc.options.debugHud;
+                    mc.options.debugHud = false;
                     report.append("Beta Path Tracer ").append(BetaPT.version).append(" autotest, ").append(LocalDateTime.now()).append('\n')
                             .append("GPU: ").append(GlProbe.renderer).append(" | GL ").append(GlProbe.glVersion).append('\n')
                             .append("Window: ").append(mc.displayWidth).append('x').append(mc.displayHeight).append('\n')
@@ -132,6 +135,7 @@ public final class AutoTest {
                     summarize(pt ? "Path tracer" : "Vanilla", pt);
                     screenshot(mc, pt ? "pathtracer" : "vanilla");
                     captureHudNext = true; // afterHud() grabs the same frame with the HUD drawn, then moves on
+                    mc.options.debugHud = true; // the HUD (drawn after this) shows our F3 lines; the world was drawn without ID labels
                 }
             }
             case MARKER_PLACED -> {
@@ -188,6 +192,7 @@ public final class AutoTest {
     public static void afterHud(Minecraft mc) {
         if (!captureHudNext) return;
         captureHudNext = false;
+        mc.options.debugHud = false;
         if (stage == Stage.SAMPLE_PT) {
             screenshot(mc, "pathtracer-hud");
             placeMarker(mc);
@@ -380,6 +385,7 @@ public final class AutoTest {
     }
 
     private static int savedDifficulty = -1;
+    private static boolean savedDebugHud;
 
     private static void finish(Minecraft mc) {
         stage = Stage.DONE;
@@ -388,6 +394,7 @@ public final class AutoTest {
             if (mc.world != null) mc.world.difficulty = savedDifficulty;
             savedDifficulty = -1;
         }
+        mc.options.debugHud = savedDebugHud;
         PathTracer.INSTANCE.enabled = BetaPTConfig.startEnabled;
         try {
             Files.writeString(outDir().resolve("autotest-report.txt"), report.toString());
