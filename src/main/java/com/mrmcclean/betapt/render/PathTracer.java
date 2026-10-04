@@ -35,9 +35,6 @@ public final class PathTracer {
     private int program;      // debug map
     private int traceProgram; // primary rays only, flat lighting (M3)
     private int pathProgram, exposureProgram, tonemapProgram; // M4
-    // TEMPORARY A/B experiment: the autotest times the M5 trace code against the current one
-    private int pathAbProgram;
-    public boolean abTrace;
     private int hdr;          // linear light, 16-bit float per channel
     private int skyFog;       // sky colour as Beta shows it (unaffected by exposure), alpha = how much of the pixel it covers
     private int exposureBuffer;
@@ -76,7 +73,6 @@ public final class PathTracer {
         program = ShaderUtil.loadCompute("voxel_map.comp");
         traceProgram = ShaderUtil.loadCompute("primary.comp");
         pathProgram = ShaderUtil.loadCompute("pathtrace.comp");
-        pathAbProgram = ShaderUtil.loadCompute("pathtrace_ab.comp");
         exposureProgram = ShaderUtil.loadCompute("exposure.comp");
         tonemapProgram = ShaderUtil.loadCompute("tonemap.comp");
         temporalProgram = ShaderUtil.loadCompute("temporal.comp");
@@ -243,7 +239,6 @@ public final class PathTracer {
         if (view == View.PATH) {
             stages.begin();
             // 1. trace into the HDR image
-            int pathProgram = abTrace && pathAbProgram != 0 ? pathAbProgram : this.pathProgram;
             setupScene(mc, cam, tickDelta, pathProgram);
             voxels.gatherLights((int) Math.floor(cam.x), (int) Math.floor(cam.y), (int) Math.floor(cam.z));
             GL20.glUniform1i(loc(pathProgram, "uLightCount"), voxels.lightCount);
