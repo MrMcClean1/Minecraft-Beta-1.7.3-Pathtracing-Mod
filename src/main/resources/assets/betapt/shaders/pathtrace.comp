@@ -20,6 +20,7 @@ layout(rgba16f, binding = 1) uniform writeonly image2D outSkyFog;
 layout(rgba16f, binding = 2) uniform writeonly image2D outAlbedo;  // surface colour (times what water/ice let through)
 layout(rgba16f, binding = 3) uniform writeonly image2D outExtra;   // glow and water surface, added on top
 layout(rgba16f, binding = 4) uniform writeonly image2D outGeom;    // xy = surface normal (packed), z = distance, w = 1 if a surface
+layout(r32f,    binding = 5) uniform writeonly image2D outDepth;   // M6: exact distance to what the camera sees (water surface if any), -1 = sky
 
 layout(binding = 1) uniform usampler3D uVoxels;
 layout(binding = 2) uniform sampler2D uAtlas;
@@ -536,5 +537,6 @@ void main() {
     imageStore(outAlbedo, px, vec4(albedo, 1.0));
     imageStore(outExtra, px, vec4(max(extra, vec3(0.0)), 1.0));
     imageStore(outGeom, px, geom);
+    imageStore(outDepth, px, vec4(h.water ? h.waterT : (h.hit ? h.t : -1.0)));
     imageStore(outSkyFog, px, max(skyFog, vec4(0.0)));
 }

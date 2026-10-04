@@ -10,15 +10,21 @@ import org.spongepowered.asm.mixin.Shadow;
 import org.spongepowered.asm.mixin.Unique;
 import org.spongepowered.asm.mixin.injection.At;
 import org.spongepowered.asm.mixin.injection.Inject;
+import org.spongepowered.asm.mixin.injection.Redirect;
+import net.minecraft.client.render.WorldRenderer;
+import net.minecraft.entity.LivingEntity;
+import org.lwjgl.opengl.GL11;
 import org.spongepowered.asm.mixin.injection.callback.CallbackInfo;
 
 /**
  * The core hook: swaps Beta's world rendering for the path tracer.
  *
- * renderFrame() first works out what the crosshair is pointing at (needed for mining
- * and placing blocks), then loops into the actual world drawing, starting with a
- * glViewport call. We let the crosshair logic run, then cancel at that glViewport,
- * so none of Beta's sky, terrain, entity or particle drawing happens.
+ * M6 ("hybrid"): Beta's frame runs as normal, except that the parts the path tracer
+ * replaces are skipped: the screen clear, the sky, and the terrain passes. Right after
+ * Beta sets up its camera (renderWorld), the path tracer draws the world using that exact
+ * camera and fills in the depth buffer from its own ray hits. Beta then draws entities,
+ * particles, the block outline, rain/snow, clouds and your hand as usual, and they sort
+ * correctly in front of or behind path-traced blocks because the depth is real.
  */
 @Mixin(GameRenderer.class)
 public class GameRendererMixin {
@@ -27,16 +33,33 @@ public class GameRendererMixin {
     @Unique private static boolean betapt$cutawayHeld;
     @Unique private static boolean betapt$denoiseHeld;
 
-    @Inject(
-            method = "renderFrame",
-            at = @At(value = "INVOKE", target = "Lorg/lwjgl/opengl/GL11;glViewport(IIII)V", ordinal = 0),
-            cancellable = true
-    )
-    private void betapt$replaceWorldRendering(float tickDelta, long time, CallbackInfo ci) {
-        if (PathTracer.INSTANCE.active()) {
-            PathTracer.INSTANCE.renderFrame(this.client, tickDelta);
-            ci.cancel();
-        }
+    /** The first glClear wipes colour and depth before Beta draws: the path tracer fills both itself. */
+    @Redirect(method = "renderFrame", at = @At(value = "INVOKE", target = "Lorg/lwjgl/opengl/GL11;glClear(I)V", ordinal = 0))
+    private void betapt$clear(int mask) {
+        if (!PathTracer.INSTANCE.active()) GL11.glClear(mask);
+    }
+
+    /** Camera matrices are set: trace the world now, with exactly Beta's camera (bobbing, F5 view and all). */
+    @Inject(method = "renderFrame", at = @At(value = "INVOKE", target = "Lnet/minecraft/client/render/GameRenderer;renderWorld(FI)V", shift = At.Shift.AFTER))
+    private void betapt$traceWorld(float tickDelta, long time, CallbackInfo ci) {
+        if (PathTracer.INSTANCE.active()) PathTracer.INSTANCE.renderFrame(this.client, tickDelta);
+    }
+
+    @Redirect(method = "renderFrame", at = @At(value = "INVOKE", target = "Lnet/minecraft/client/render/WorldRenderer;renderSky(F)V"))
+    private void betapt$sky(WorldRenderer wr, float tickDelta) {
+        if (!PathTracer.INSTANCE.active()) wr.renderSky(tickDelta);
+    }
+
+    /** Beta's terrain passes (solid, then water): skipped, the path tracer drew the world. */
+    @Redirect(method = "renderFrame", at = @At(value = "INVOKE", target = "Lnet/minecraft/client/render/WorldRenderer;render(Lnet/minecraft/entity/LivingEntity;ID)I"))
+    private int betapt$terrain(WorldRenderer wr, LivingEntity camera, int pass, double tickDelta) {
+        return PathTracer.INSTANCE.active() ? 0 : wr.render(camera, pass, tickDelta);
+    }
+
+    /** No point building Beta's chunk meshes while they aren't drawn (saves CPU); they catch up after F7. */
+    @Redirect(method = "renderFrame", at = @At(value = "INVOKE", target = "Lnet/minecraft/client/render/WorldRenderer;compileChunks(Lnet/minecraft/entity/LivingEntity;Z)Z"))
+    private boolean betapt$compile(WorldRenderer wr, LivingEntity camera, boolean all) {
+        return PathTracer.INSTANCE.active() || wr.compileChunks(camera, all);
     }
 
     @Inject(

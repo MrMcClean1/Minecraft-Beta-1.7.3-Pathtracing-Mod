@@ -15,6 +15,47 @@ public final class Camera {
     public float fx, fy, fz; // forward
     public float rx, ry, rz; // right
     public float ux, uy, uz; // up
+    public float tanHalfFov = Float.NaN; // known when read from Beta's matrices
+
+    /**
+     * The camera exactly as Beta set it up this frame, read back from OpenGL's matrices
+     * right after GameRenderer.renderWorld. That includes view bobbing, the hurt tilt and
+     * third-person (F5) view, so the path-traced world lines up with everything Beta still
+     * draws (entities, particles, hand).
+     *
+     * The modelview matrix maps "world position minus the camera entity's position" to eye
+     * space: eye = R * p + t. Its rows are the camera's right, up and backward directions,
+     * and the eye itself sits at -R^T t.
+     */
+    public static Camera fromGl(LivingEntity e, float tickDelta) {
+        java.nio.FloatBuffer mv = org.lwjgl.BufferUtils.createFloatBuffer(16), pr = org.lwjgl.BufferUtils.createFloatBuffer(16);
+        org.lwjgl.opengl.GL11.glGetFloat(org.lwjgl.opengl.GL11.GL_MODELVIEW_MATRIX, mv);
+        org.lwjgl.opengl.GL11.glGetFloat(org.lwjgl.opengl.GL11.GL_PROJECTION_MATRIX, pr);
+        float[] m = new float[16];
+        mv.get(m);
+        // column-major: element (row r, column c) is m[c * 4 + r]
+        double[] r0 = {m[0], m[4], m[8]}, r1 = {m[1], m[5], m[9]}, r2 = {m[2], m[6], m[10]};
+        double tx = m[12], ty = m[13], tz = m[14];
+        Camera c = new Camera();
+        double ex = -(r0[0] * tx + r1[0] * ty + r2[0] * tz);
+        double ey = -(r0[1] * tx + r1[1] * ty + r2[1] * tz);
+        double ez = -(r0[2] * tx + r1[2] * ty + r2[2] * tz);
+        c.x = e.lastTickX + (e.x - e.lastTickX) * tickDelta + ex;
+        c.y = e.lastTickY + (e.y - e.lastTickY) * tickDelta + ey;
+        c.z = e.lastTickZ + (e.z - e.lastTickZ) * tickDelta + ez;
+        double l0 = Math.sqrt(r0[0] * r0[0] + r0[1] * r0[1] + r0[2] * r0[2]);
+        double l1 = Math.sqrt(r1[0] * r1[0] + r1[1] * r1[1] + r1[2] * r1[2]);
+        double l2 = Math.sqrt(r2[0] * r2[0] + r2[1] * r2[1] + r2[2] * r2[2]);
+        c.rx = (float) (r0[0] / l0); c.ry = (float) (r0[1] / l0); c.rz = (float) (r0[2] / l0);
+        c.ux = (float) (r1[0] / l1); c.uy = (float) (r1[1] / l1); c.uz = (float) (r1[2] / l1);
+        c.fx = (float) (-r2[0] / l2); c.fy = (float) (-r2[1] / l2); c.fz = (float) (-r2[2] / l2);
+        c.tanHalfFov = 1f / pr.get(5);
+        projZ[0] = pr.get(10); projZ[1] = pr.get(14); projZ[2] = pr.get(11); projZ[3] = pr.get(15);
+        return c;
+    }
+
+    /** The projection rows that turn eye-space z into depth: (P22, P23, P32, P33). */
+    public static final float[] projZ = {0, 0, 0, 0};
 
     public static Camera from(LivingEntity e, float tickDelta) {
         Camera c = new Camera();

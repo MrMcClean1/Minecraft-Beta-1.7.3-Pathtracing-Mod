@@ -44,4 +44,35 @@ public final class ShaderUtil {
         BetaPT.LOGGER.info("Loaded shader {}", name);
         return program;
     }
+
+    /** A vertex + fragment shader pair (for drawing to the screen). Returns 0 on failure. */
+    public static int loadGraphics(String vertName, String fragName) {
+        int program = GL20.glCreateProgram();
+        for (String name : new String[]{vertName, fragName}) {
+            String source;
+            try (InputStream in = ShaderUtil.class.getResourceAsStream("/assets/betapt/shaders/" + name)) {
+                if (in == null) throw new IOException("missing shader " + name);
+                source = new String(in.readAllBytes(), StandardCharsets.UTF_8);
+            } catch (IOException e) {
+                BetaPT.LOGGER.error("Could not read shader {}", name, e);
+                return 0;
+            }
+            int shader = GL20.glCreateShader(name.endsWith(".vert") ? GL20.GL_VERTEX_SHADER : GL20.GL_FRAGMENT_SHADER);
+            GL20.glShaderSource(shader, source);
+            GL20.glCompileShader(shader);
+            if (GL20.glGetShaderi(shader, GL20.GL_COMPILE_STATUS) == GL11.GL_FALSE) {
+                BetaPT.LOGGER.error("Shader {} failed to compile:\n{}", name, GL20.glGetShaderInfoLog(shader, 8192));
+                return 0;
+            }
+            GL20.glAttachShader(program, shader);
+            GL20.glDeleteShader(shader);
+        }
+        GL20.glLinkProgram(program);
+        if (GL20.glGetProgrami(program, GL20.GL_LINK_STATUS) == GL11.GL_FALSE) {
+            BetaPT.LOGGER.error("Shaders {} + {} failed to link:\n{}", vertName, fragName, GL20.glGetProgramInfoLog(program, 8192));
+            return 0;
+        }
+        BetaPT.LOGGER.info("Loaded shaders {} + {}", vertName, fragName);
+        return program;
+    }
 }
