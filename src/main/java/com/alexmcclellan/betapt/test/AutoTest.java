@@ -253,6 +253,7 @@ public final class AutoTest {
                         screenshot(mc, "shapes-pt");
                         restoreQuietly(mc);
                         galleryView = false;
+                        if (groundLockY != 0) { lockY = groundLockY; groundLockY = 0; keepLooking(mc); } // back down to the test spot
                         mc.world.setTime(originalTime);
                         // M7: open the Path Tracer settings page and photograph it (afterHud, once it's drawn)
                         mc.setScreen(new com.alexmcclellan.betapt.gui.PathTracerOptionsScreen(null));
@@ -402,13 +403,18 @@ public final class AutoTest {
     private static final java.util.ArrayList<double[]> galleryMobs = new java.util.ArrayList<>();
     private static final java.util.ArrayList<net.minecraft.entity.Entity> galleryMobEntities = new java.util.ArrayList<>();
     private static float pitchNow() { return galleryView ? 30f : camPitch; }
+    private static double groundLockY;
 
     /**
      * A row of the block shapes M6 added (stairs in all 4 directions, a fence with a corner,
      * slab, cake, pressure plate, snow, lever, trapdoors, door, extended piston, and a torch,
-     * button and ladder on walls), built on a stone floor a few blocks in front of the camera.
-     * Placed without block updates so nothing pops off or reacts, recorded in the same undo
-     * journal as the marker, and put back afterwards.
+     * button and ladder on walls), built on a stone platform floating in open sky above the
+     * test spot, with the camera moved up onto it for the gallery shots.
+     *
+     * Why in the sky: it used to be built on the ground, clearing the space above it. Sand
+     * hanging over that cleared space later fell in, and the undo journal can't put back
+     * blocks it never recorded, so every run quietly dug a hole near spawn (and changed the
+     * benchmark scene). In open air everything it touches is air, so the undo is exact.
      */
     private static void buildGallery(Minecraft mc) {
         double fx = -Math.sin(Math.toRadians(camYaw)), fz = Math.cos(Math.toRadians(camYaw));
@@ -416,17 +422,24 @@ public final class AutoTest {
         if (Math.abs(fx) > Math.abs(fz)) { ax = (int) Math.signum(fx); az = 0; } else { ax = 0; az = (int) Math.signum(fz); }
         int rx = -az, rz = ax;                      // screen right
         int bx = (int) Math.floor(lockX), bz = (int) Math.floor(lockZ);
-        int gy = (int) Math.floor(lockY - 1.62) - 1; // the block we stand on
+        java.util.function.IntBinaryOperator X0 = (dist, col) -> bx + ax * dist + rx * col;
+        java.util.function.IntBinaryOperator Z0 = (dist, col) -> bz + az * dist + rz * col;
+        int highest = 0; // tallest thing under the platform
+        for (int dist = -1; dist <= 9; dist++) for (int col = -5; col <= 5; col++)
+            highest = Math.max(highest, mc.world.getTopY(X0.applyAsInt(dist, col), Z0.applyAsInt(dist, col)));
+        int gy = Math.min(118, Math.max(100, highest + 6)); // platform height: clear sky, at least 6 above everything
+        groundLockY = lockY;
+        lockY = gy + 1 + 1.62;                            // stand on the platform for the gallery shots
         java.util.LinkedHashMap<Long, int[]> place = new java.util.LinkedHashMap<>();
         java.util.function.BiConsumer<int[], int[]> put = (pos, blk) -> place.put(
                 ((long) pos[0] & 0xFFFFFFL) << 32 | ((long) pos[1] & 0xFFL) << 24 | ((long) pos[2] & 0xFFFFFFL),
                 new int[]{pos[0], pos[1], pos[2], blk[0], blk[1]});
         java.util.function.IntBinaryOperator X = (dist, col) -> bx + ax * dist + rx * col;
         java.util.function.IntBinaryOperator Z = (dist, col) -> bz + az * dist + rz * col;
-        for (int dist = 2; dist <= 9; dist++) for (int col = -5; col <= 5; col++) {
+        for (int dist = -1; dist <= 9; dist++) for (int col = -5; col <= 5; col++) {
             int x = X.applyAsInt(dist, col), z = Z.applyAsInt(dist, col);
-            put.accept(new int[]{x, gy, z}, new int[]{1, 0});                                   // stone floor
-            for (int y = gy + 1; y <= gy + 4; y++) put.accept(new int[]{x, y, z}, new int[]{0, 0}); // clear the air above
+            put.accept(new int[]{x, gy, z}, new int[]{1, 0});                                   // stone floor (camera stands at dist 0)
+            for (int y = gy + 1; y <= gy + 4; y++) put.accept(new int[]{x, y, z}, new int[]{0, 0}); // air (already is: recorded for the undo)
         }
         // metadata that points at the block the item hangs on (torch/button use one scheme, ladder another)
         int wallMeta = ax == -1 ? 1 : ax == 1 ? 2 : az == -1 ? 3 : 4;   // support is "forward" of the item
@@ -714,6 +727,7 @@ public final class AutoTest {
             savedLook = null;
         }
         // Hand the player back one block above the test spot, so they never end up stuck in the ground.
+        if (groundLockY != 0) { lockY = groundLockY; groundLockY = 0; } // stopped during the gallery: not up on the platform
         if (mc.player != null && lockY != 0) {
             mc.player.setPositionAndAngles(lockX, lockY + 1.0, lockZ, mc.player.yaw, mc.player.pitch);
             mc.player.velocityX = mc.player.velocityY = mc.player.velocityZ = 0;
