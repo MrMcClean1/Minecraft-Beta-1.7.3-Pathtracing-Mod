@@ -224,7 +224,8 @@ public final class PathTracer {
         if (lastFrameNanos != 0) frameMs = frameMs * 0.95 + (now - lastFrameNanos) / 1.0e6 * 0.05;
         lastFrameNanos = now;
 
-        Camera cam = Camera.from(mc.camera, tickDelta);
+        Camera cam = com.alexmcclellan.betapt.test.AutoTest.lockedCamera();
+        if (cam == null) cam = Camera.from(mc.camera, tickDelta);
         voxels.update(mc.world, cam.x, cam.z);
 
         timer.begin();

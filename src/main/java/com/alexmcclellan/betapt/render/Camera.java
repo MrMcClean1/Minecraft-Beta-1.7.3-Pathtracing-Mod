@@ -23,8 +23,22 @@ public final class Camera {
         c.y = e.prevY + (e.y - e.prevY) * tickDelta - eyeOffset;
         c.z = e.prevZ + (e.z - e.prevZ) * tickDelta;
 
-        double yaw = Math.toRadians(e.prevYaw + (e.yaw - e.prevYaw) * tickDelta);
-        double pitch = Math.toRadians(e.prevPitch + (e.pitch - e.prevPitch) * tickDelta);
+        c.setAngles(e.prevYaw + (e.yaw - e.prevYaw) * tickDelta, e.prevPitch + (e.pitch - e.prevPitch) * tickDelta);
+        return c;
+    }
+
+    /** A camera at an exact eye position and angle (used by the autotest so every shot matches). */
+    public static Camera at(double x, double y, double z, float yawDeg, float pitchDeg) {
+        Camera c = new Camera();
+        c.x = x; c.y = y; c.z = z;
+        c.setAngles(yawDeg, pitchDeg);
+        return c;
+    }
+
+    private void setAngles(float yawDeg, float pitchDeg) {
+        Camera c = this;
+        double yaw = Math.toRadians(yawDeg);
+        double pitch = Math.toRadians(pitchDeg);
         double cp = Math.cos(pitch);
         c.fx = (float) (-Math.sin(yaw) * cp);
         c.fy = (float) (-Math.sin(pitch));
@@ -42,6 +56,5 @@ public final class Camera {
         c.ux = c.ry * c.fz - c.rz * c.fy;
         c.uy = c.rz * c.fx - c.rx * c.fz;
         c.uz = c.rx * c.fy - c.ry * c.fx;
-        return c;
     }
 }

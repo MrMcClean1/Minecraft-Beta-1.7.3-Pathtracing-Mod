@@ -55,6 +55,17 @@ public final class AutoTest {
         return BetaPTConfig.autotest && stage != Stage.WAIT_TITLE && stage != Stage.DONE;
     }
 
+    /**
+     * While the test drives the path tracer, it hands it the exact locked camera instead of
+     * the player's. The player still runs physics each tick, and after a slow frame (saving a
+     * screenshot takes ~0.3 s) several ticks run at once and nudge the view for a frame,
+     * which made some shots come out from a slightly different spot.
+     */
+    public static com.alexmcclellan.betapt.render.Camera lockedCamera() {
+        if (!running() || stage == Stage.LOADING || stage.ordinal() > Stage.SWEEP_PT.ordinal()) return null;
+        return com.alexmcclellan.betapt.render.Camera.at(lockX, lockY, lockZ, camYaw + panDegrees, camPitch);
+    }
+
     /** Short status for the on-screen banner. */
     public static String status() {
         return "Automatic test running (" + stage.name().toLowerCase().replace('_', ' ') + "), hands off for a few seconds";
