@@ -5,14 +5,17 @@
 // block outline, rain, clouds) is hidden behind or shown in front of blocks correctly.
 layout(binding = 0) uniform sampler2D uColor;
 layout(r32f, binding = 0) uniform readonly image2D uDepth;   // ray distance, < 0 for sky
-uniform ivec2 uResolution;
+uniform ivec2 uResolution;   // the path tracer's resolution (render scale)
+uniform ivec2 uOutSize;      // the window
 uniform vec2  uTan;    // tan(half fov) * aspect, tan(half fov)
 uniform vec4  uProjZ;  // projection matrix entries P22, P23, P32, P33
 out vec4 fragColor;
 
 void main() {
-    ivec2 px = ivec2(gl_FragCoord.xy);
-    fragColor = texelFetch(uColor, px, 0);
+    ivec2 opx = ivec2(gl_FragCoord.xy);
+    fragColor = texelFetch(uColor, opx, 0);       // final, window-sized picture
+    // depth comes from the path tracer's own (possibly smaller) grid of rays
+    ivec2 px = min(ivec2((vec2(opx) + 0.5) * vec2(uResolution) / vec2(uOutSize)), uResolution - 1);
     float t = imageLoad(uDepth, px).r;
     if (t < 0.0) { gl_FragDepth = 1.0; return; } // sky: as far as it gets
     vec2 ndc = (vec2(px) + 0.5) / vec2(uResolution) * 2.0 - 1.0;

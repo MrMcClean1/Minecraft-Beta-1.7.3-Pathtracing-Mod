@@ -72,7 +72,15 @@ public final class PathTracer {
     private static final int[] ATROUS_STEPS = {1, 2, 4, 8, 16};
     private int frameIndex;
     private int image, fbo;
-    private int width, height;
+    private int width, height;      // the path tracer's own resolution (render scale x window)
+    private int outW, outH;         // the window
+    /** M7: fraction of the window size the path tracer draws at (per side); 1 = native. */
+    public float renderScale = 1f;
+    /** M7: sharpening strength 0..1 (0 = off), AMD RCAS. */
+    public float sharpen = 0.5f;
+    private int upscaleProgram, rcasProgram;
+    private int upImage, outImage;  // window-sized: upscaled, then sharpened
+    private int presentTex;         // whichever image ends up on screen this frame
     private GpuTimer timer;
     private StageTimer stages;
     /** GPU time per stage, e.g. "trace 6.12, temporal 0.21, ..." (path traced view only). */
@@ -103,11 +111,13 @@ public final class PathTracer {
         exposureProgram = ShaderUtil.loadCompute("exposure.comp");
         tonemapProgram = ShaderUtil.loadCompute("tonemap.comp");
         presentProgram = ShaderUtil.loadGraphics("present.vert", "present.frag");
+        upscaleProgram = ShaderUtil.loadCompute("upscale.comp");
+        rcasProgram = ShaderUtil.loadCompute("rcas.comp");
         presentVao = GL30.glGenVertexArrays();
         temporalProgram = ShaderUtil.loadCompute("temporal.comp");
         atrousProgram = ShaderUtil.loadCompute("atrous.comp");
         if (program == 0 || traceProgram == 0 || pathProgram == 0 || exposureProgram == 0 || tonemapProgram == 0
-                || temporalProgram == 0 || atrousProgram == 0 || presentProgram == 0) {
+                || temporalProgram == 0 || atrousProgram == 0 || presentProgram == 0 || upscaleProgram == 0 || rcasProgram == 0) {
             broken = true;
             BetaPT.LOGGER.error("Path tracer disabled: shader did not load");
             return;
@@ -137,6 +147,10 @@ public final class PathTracer {
         image = GL11.glGenTextures();
         GL11.glBindTexture(GL11.GL_TEXTURE_2D, image);
         GL42.glTexStorage2D(GL11.GL_TEXTURE_2D, 1, GL11.GL_RGBA8, w, h);
+        GL11.glTexParameteri(GL11.GL_TEXTURE_2D, GL11.GL_TEXTURE_MIN_FILTER, GL11.GL_LINEAR); // the upscaler blends between its pixels
+        GL11.glTexParameteri(GL11.GL_TEXTURE_2D, GL11.GL_TEXTURE_MAG_FILTER, GL11.GL_LINEAR);
+        GL11.glTexParameteri(GL11.GL_TEXTURE_2D, GL11.GL_TEXTURE_WRAP_S, GL12.GL_CLAMP_TO_EDGE);
+        GL11.glTexParameteri(GL11.GL_TEXTURE_2D, GL11.GL_TEXTURE_WRAP_T, GL12.GL_CLAMP_TO_EDGE);
         hdr = GL11.glGenTextures();
         GL11.glBindTexture(GL11.GL_TEXTURE_2D, hdr);
         GL42.glTexStorage2D(GL11.GL_TEXTURE_2D, 1, GL30.GL_RGBA16F, w, h);
@@ -166,6 +180,54 @@ public final class PathTracer {
             broken = true;
         }
         BetaPT.LOGGER.info("Path tracer output resized to {}x{}", w, h);
+    }
+
+    private void resizeOutput(int w, int h) {
+        if (upImage != 0) { GL11.glDeleteTextures(upImage); GL11.glDeleteTextures(outImage); }
+        outW = w;
+        outH = h;
+        upImage = newRgba8(w, h);
+        outImage = newRgba8(w, h);
+    }
+
+    private static int newRgba8(int w, int h) {
+        int t = GL11.glGenTextures();
+        GL11.glBindTexture(GL11.GL_TEXTURE_2D, t);
+        GL42.glTexStorage2D(GL11.GL_TEXTURE_2D, 1, GL11.GL_RGBA8, w, h);
+        GL11.glTexParameteri(GL11.GL_TEXTURE_2D, GL11.GL_TEXTURE_MIN_FILTER, GL11.GL_NEAREST);
+        GL11.glTexParameteri(GL11.GL_TEXTURE_2D, GL11.GL_TEXTURE_MAG_FILTER, GL11.GL_NEAREST);
+        GL11.glBindTexture(GL11.GL_TEXTURE_2D, 0);
+        return t;
+    }
+
+    /**
+     * M7: stretch the picture from the path tracer's resolution to the window (upscale.comp)
+     * when render scale is below 100%, then sharpen it (rcas.comp) if sharpening is on.
+     * Leaves presentTex pointing at whichever image is final.
+     */
+    private void upscaleAndSharpen() {
+        presentTex = image;
+        if (width != outW || height != outH) {
+            GL20.glUseProgram(upscaleProgram);
+            GL20.glUniform2i(loc(upscaleProgram, "uOutSize"), outW, outH);
+            GL20.glUniform2f(loc(upscaleProgram, "uSrcSize"), width, height);
+            bindTexture(0, GL11.GL_TEXTURE_2D, image);
+            GL42.glBindImageTexture(0, upImage, 0, false, 0, GL15.GL_WRITE_ONLY, GL11.GL_RGBA8);
+            GL43.glDispatchCompute((outW + 7) / 8, (outH + 7) / 8, 1);
+            GL42.glMemoryBarrier(GL42.GL_TEXTURE_FETCH_BARRIER_BIT | GL42.GL_FRAMEBUFFER_BARRIER_BIT);
+            presentTex = upImage;
+        }
+        if (sharpen > 0.001f) {
+            GL20.glUseProgram(rcasProgram);
+            GL20.glUniform2i(loc(rcasProgram, "uSize"), outW, outH);
+            GL20.glUniform1f(loc(rcasProgram, "uSharpness"), (float) Math.pow(2.0, -2.0 * (1.0 - Math.min(1f, sharpen))));
+            bindTexture(0, GL11.GL_TEXTURE_2D, presentTex);
+            GL42.glBindImageTexture(0, outImage, 0, false, 0, GL15.GL_WRITE_ONLY, GL11.GL_RGBA8);
+            GL43.glDispatchCompute((outW + 7) / 8, (outH + 7) / 8, 1);
+            GL42.glMemoryBarrier(GL42.GL_TEXTURE_FETCH_BARRIER_BIT | GL42.GL_FRAMEBUFFER_BARRIER_BIT);
+            presentTex = outImage;
+        }
+        bindTexture(0, GL11.GL_TEXTURE_2D, 0);
     }
 
     /** A full-screen RGBA16F image for compute shaders (read and written with imageLoad/imageStore). */
@@ -257,9 +319,14 @@ public final class PathTracer {
     public void renderFrame(Minecraft mc, float tickDelta) {
         if (program == 0 && !broken) init(mc);
         if (broken) return;
-        if (mc.displayWidth != width || mc.displayHeight != height) resize(mc.displayWidth, mc.displayHeight);
+        int dw = mc.displayWidth, dh = mc.displayHeight;
+        float scale = Math.max(0.25f, Math.min(1f, renderScale));
+        int iw = Math.max(16, Math.round(dw * scale)), ih = Math.max(16, Math.round(dh * scale));
+        if (iw != width || ih != height) resize(iw, ih);
+        if (dw != outW || dh != outH) resizeOutput(dw, dh);
         if (broken) return;
 
+        int savedTex0 = GL11.glGetInteger(GL11.GL_TEXTURE_BINDING_2D); // Beta's texture on unit 0, put back at the end
         long now = System.nanoTime();
         if (lastFrameNanos != 0) frameMs = frameMs * 0.95 + (now - lastFrameNanos) / 1.0e6 * 0.05;
         lastFrameNanos = now;
@@ -324,6 +391,8 @@ public final class PathTracer {
             GL42.glMemoryBarrier(GL42.GL_FRAMEBUFFER_BARRIER_BIT);
             GL42.glBindImageTexture(1, 0, 0, false, 0, GL15.GL_READ_ONLY, GL30.GL_RGBA16F);
             stages.stamp(); // end of exposure + tone map
+            upscaleAndSharpen();
+            stages.stamp(); // end of upscale + sharpen
         } else {
             if (view == View.FLAT) setupScene(mc, cam, tickDelta, traceProgram);
             else setupMap(cam);
@@ -348,10 +417,12 @@ public final class PathTracer {
             // Debug views: copy the image and clear depth, so Beta's entities draw on top of everything.
             GL30.glBindFramebuffer(GL30.GL_READ_FRAMEBUFFER, fbo);
             GL30.glBindFramebuffer(GL30.GL_DRAW_FRAMEBUFFER, 0);
-            GL30.glBlitFramebuffer(0, 0, width, height, 0, 0, width, height, GL11.GL_COLOR_BUFFER_BIT, GL11.GL_NEAREST);
+            GL30.glBlitFramebuffer(0, 0, width, height, 0, 0, outW, outH, GL11.GL_COLOR_BUFFER_BIT, GL11.GL_LINEAR);
             GL30.glBindFramebuffer(GL30.GL_FRAMEBUFFER, 0);
             GL11.glClear(GL11.GL_DEPTH_BUFFER_BIT);
         }
+        GL13.glActiveTexture(GL13.GL_TEXTURE0);
+        GL11.glBindTexture(GL11.GL_TEXTURE_2D, savedTex0);
         timer.end();
     }
 
@@ -371,15 +442,16 @@ public final class PathTracer {
         GL11.glDepthFunc(GL11.GL_ALWAYS);
         GL11.glDepthMask(true);
         GL11.glColorMask(true, true, true, true);
-        GL11.glViewport(0, 0, width, height);
+        GL11.glViewport(0, 0, outW, outH);
 
         GL20.glUseProgram(presentProgram);
         GL20.glUniform2i(loc(presentProgram, "uResolution"), width, height);
+        GL20.glUniform2i(loc(presentProgram, "uOutSize"), outW, outH);
         float aspect = (float) width / height;
         GL20.glUniform2f(loc(presentProgram, "uTan"), tanHalfFov * aspect, tanHalfFov);
         GL20.glUniform4f(loc(presentProgram, "uProjZ"), Camera.projZ[0], Camera.projZ[1], Camera.projZ[2], Camera.projZ[3]);
         GL13.glActiveTexture(GL13.GL_TEXTURE0);
-        GL11.glBindTexture(GL11.GL_TEXTURE_2D, image);
+        GL11.glBindTexture(GL11.GL_TEXTURE_2D, presentTex);
         GL42.glBindImageTexture(0, depthTex, 0, false, 0, GL15.GL_READ_ONLY, GL30.GL_R32F);
         GL30.glBindVertexArray(presentVao);
         GL11.glDrawArrays(GL11.GL_TRIANGLES, 0, 3);

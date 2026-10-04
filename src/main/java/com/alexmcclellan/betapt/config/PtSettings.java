@@ -31,6 +31,8 @@ public final class PtSettings {
             pt.realism = clamp(Float.parseFloat(p.getProperty("look.realism", Float.toString(pt.realism))), 0f, 1f);
             pt.brightness = clamp(Float.parseFloat(p.getProperty("brightness", Float.toString(pt.brightness))), 0.5f, 2f);
             pt.denoise = Boolean.parseBoolean(p.getProperty("denoise", Boolean.toString(pt.denoise)));
+            pt.renderScale = clamp(Float.parseFloat(p.getProperty("renderScale", Float.toString(pt.renderScale))), 0.5f, 1f);
+            pt.sharpen = clamp(Float.parseFloat(p.getProperty("sharpen", Float.toString(pt.sharpen))), 0f, 1f);
         } catch (Exception e) {
             BetaPT.LOGGER.error("Could not read {}", f, e);
         }
@@ -42,6 +44,8 @@ public final class PtSettings {
         p.setProperty("look.realism", Float.toString(pt.realism));
         p.setProperty("brightness", Float.toString(pt.brightness));
         p.setProperty("denoise", Boolean.toString(pt.denoise));
+        p.setProperty("renderScale", Float.toString(pt.renderScale));
+        p.setProperty("sharpen", Float.toString(pt.sharpen));
         try {
             Files.createDirectories(file().getParent());
             try (Writer w = Files.newBufferedWriter(file())) {

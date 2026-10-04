@@ -89,15 +89,21 @@ public final class AutoTest {
      * part costs. "Old frame order" draws the path tracer the pre-M6 way (Beta's own drawing
      * cancelled), to see whether sharing the frame with Beta slows the tracer down.
      */
-    private record Probe(String name, int mask, boolean legacy) {}
+    private record Probe(String name, int mask, boolean legacy, float scale, String shot) {
+        Probe(String name, int mask, boolean legacy) { this(name, mask, legacy, 1f, null); }
+    }
     private static final Probe[] PROBES = {
-            new Probe("everything", 0, false),
-            new Probe("old frame order (pre-M6)", 0, true),
+            new Probe("everything", 0, false, 1f, "scale-100"),
             new Probe("no sun shadow ray", 1, false),
             new Probe("no torch/lava light ray", 2, false),
             new Probe("no bounce (and its sun ray)", 4 | 8, false),
             new Probe("no sun ray from the bounce", 8, false),
             new Probe("camera rays only", 15, false),
+            // M7 render scale: same view traced at fewer pixels and upscaled (screenshots for the quality check)
+            new Probe("render scale 85%", 0, false, 0.85f, "scale-85"),
+            new Probe("render scale 75%", 0, false, 0.75f, "scale-75"),
+            new Probe("render scale 67%", 0, false, 0.67f, "scale-67"),
+            new Probe("render scale 50%", 0, false, 0.5f, "scale-50"),
     };
     private static int probeIndex;
     private static long probeMeasureNanos;
@@ -107,6 +113,7 @@ public final class AutoTest {
         if (probeIndex == 0) report.append("Cost probe (GPU ms per frame, averaged over 1 s each):\n");
         PathTracer.INSTANCE.debugMask = PROBES[probeIndex].mask;
         PathTracer.INSTANCE.legacyFrame = PROBES[probeIndex].legacy;
+        PathTracer.INSTANCE.renderScale = PROBES[probeIndex].scale;
         next(Stage.PROBE_PT, 1.5);
         probeMeasureNanos = System.nanoTime() + 500_000_000L; // half a second to settle, then one second measured
         probeMeasuring = false;
@@ -178,7 +185,10 @@ public final class AutoTest {
                     // Peaceful while testing: mobs would wander into the vanilla shots (the path
                     // tracer can't draw them until M6) and could attack the locked-in-place player.
                     // The test always runs with the default look, so runs stay comparable; your menu settings come back after.
-                    savedLook = new float[]{PathTracer.INSTANCE.realism, PathTracer.INSTANCE.brightness, PathTracer.INSTANCE.denoise ? 1 : 0};
+                    savedLook = new float[]{PathTracer.INSTANCE.realism, PathTracer.INSTANCE.brightness, PathTracer.INSTANCE.denoise ? 1 : 0,
+                            PathTracer.INSTANCE.renderScale, PathTracer.INSTANCE.sharpen};
+                    PathTracer.INSTANCE.renderScale = 1f;
+                    PathTracer.INSTANCE.sharpen = 0.5f;
                     PathTracer.INSTANCE.realism = PathTracer.DEFAULT_REALISM;
                     PathTracer.INSTANCE.brightness = 1f;
                     PathTracer.INSTANCE.denoise = true;
@@ -236,11 +246,13 @@ public final class AutoTest {
                 }
                 if (now >= stageEndNanos) {
                     report.append(String.format("  %-34s %s%n", PROBES[probeIndex].name + ":", PathTracer.INSTANCE.stageWindowSummary()));
+                    if (PROBES[probeIndex].shot != null) screenshot(mc, PROBES[probeIndex].shot);
                     if (++probeIndex < PROBES.length) {
                         startProbe();
                     } else {
                         PathTracer.INSTANCE.debugMask = 0;
                         PathTracer.INSTANCE.legacyFrame = false;
+                        PathTracer.INSTANCE.renderScale = 1f;
                         // one frame with the denoiser off, to compare with the raw 1-sample image
                         PathTracer.INSTANCE.denoise = false;
                         next(Stage.RAW_PT, 0);
@@ -840,6 +852,8 @@ public final class AutoTest {
             PathTracer.INSTANCE.realism = savedLook[0];
             PathTracer.INSTANCE.brightness = savedLook[1];
             PathTracer.INSTANCE.denoise = savedLook[2] != 0;
+            PathTracer.INSTANCE.renderScale = savedLook[3];
+            PathTracer.INSTANCE.sharpen = savedLook[4];
             savedLook = null;
         }
         // Hand the player back one block above the test spot, so they never end up stuck in the ground.
