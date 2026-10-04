@@ -28,7 +28,7 @@ import java.util.Arrays;
  * comparison, writes a report to .minecraft/betapt/, and quits.
  */
 public final class AutoTest {
-    private enum Stage { WAIT_TITLE, LOADING, WARMUP, SAMPLE_PT, PROBE_PT, RAW_PT, MARKER_PLACED, MARKER_RESTORED, PAN_PT, SWEEP_PT, LOOK_PT, SWITCH_VANILLA, SAMPLE_VANILLA, SWEEP_VANILLA, GALLERY_VANILLA, GALLERY_PT, FLASH_PT, FLASH_VANILLA, MENU, DONE }
+    private enum Stage { WAIT_TITLE, LOADING, WARMUP, SAMPLE_PT, PROBE_PT, VK_PROBE, RAW_PT, MARKER_PLACED, MARKER_RESTORED, PAN_PT, SWEEP_PT, LOOK_PT, SWITCH_VANILLA, SAMPLE_VANILLA, SWEEP_VANILLA, GALLERY_VANILLA, GALLERY_PT, FLASH_PT, FLASH_VANILLA, MENU, DONE }
 
     // Times of day photographed in both renderers: Beta time 6000 is noon, 12000 sunset, 18000 midnight.
     private static final long[] SWEEP_TIMES = {6000, 12000, 12800, 18000, 23300};
@@ -112,6 +112,7 @@ public final class AutoTest {
             new Probe("no bounce (and its sun ray)", 4 | 8, false),
             new Probe("no sun ray from the bounce", 8, false),
             new Probe("camera rays only", 15, false),
+            new Probe("camera + sun shadow rays", 2 | 4 | 8, false), // M8b: compare with the Vulkan probe
             new Probe("mobs drawn by Beta (not traced)", 32, false, 1f, "mobs-beta"),
             // M7 render scale: same view traced at fewer pixels and upscaled (screenshots for the quality check)
             new Probe("render scale 85%", 0, false, 0.85f, "scale-85"),
@@ -271,6 +272,33 @@ public final class AutoTest {
                     mc.options.debugHud = true; // the HUD (drawn after this) shows our F3 lines; the world was drawn without ID labels
                 }
             }
+            case VK_PROBE -> {
+                keepLooking(mc);
+                if (now >= stageEndNanos) {
+                    // M8b: the same view traced by the GPU's ray-tracing hardware through Vulkan (see VkBridge)
+                    PathTracer pt = PathTracer.INSTANCE;
+                    Path png = null;
+                    try { png = outDir().resolve("vk-probe.png"); } catch (IOException ignored) {}
+                    if (pt.lastCam != null) {
+                        java.util.Map<String, Object> r = com.alexmcclellan.betapt.render.VkBridge.probe(mc, pt.lastCam, pt.tanHalfFov(),
+                                pt.sunDir, pt.maxDist, pt.outWidth(), pt.outHeight(), 30, png);
+                        report.append("Vulkan ray-tracing probe (hardware RT, flat colours, ").append(pt.outWidth()).append('x').append(pt.outHeight()).append("):\n");
+                        if (r.containsKey("error")) report.append("  failed: ").append(r.get("error")).append('\n');
+                        else {
+                            report.append("  device: ").append(r.get("device")).append('\n');
+                            report.append(String.format("  %s triangles, mesh %.0f ms, BVH build %.0f ms, BVH %.1f MB%n",
+                                    r.get("triangles"), (Double) r.get("meshMs"), (Double) r.get("buildMs"), (Double) r.get("bvhMB")));
+                            report.append(String.format("  camera + sun shadow rays: %.2f ms (compare GL 'camera + sun shadow rays' trace)%n", (Double) r.get("ms.cameraSun")));
+                            report.append(String.format("  + bounce + its sun ray:   %.2f ms (compare GL 'no torch/lava light ray' trace)%n", (Double) r.get("ms.full")));
+                            report.append("Screenshot: vk-probe.png\n");
+                        }
+                    }
+                    // one frame with the denoiser off, to compare with the raw 1-sample image
+                    PathTracer.INSTANCE.denoise = false;
+                    next(Stage.RAW_PT, 0);
+                    frameCountdown = 2;
+                }
+            }
             case PROBE_PT -> {
                 keepLooking(mc);
                 if (now >= probeMeasureNanos && !probeMeasuring) {   // settled: start averaging
@@ -289,10 +317,7 @@ public final class AutoTest {
                         PathTracer.INSTANCE.upscaler = PathTracer.UPSCALER_FSR;
                         PathTracer.INSTANCE.entityShadows = true;
                         mc.options.viewDistance = probeSavedViewDistance;
-                        // one frame with the denoiser off, to compare with the raw 1-sample image
-                        PathTracer.INSTANCE.denoise = false;
-                        next(Stage.RAW_PT, 0);
-                        frameCountdown = 2;
+                        next(Stage.VK_PROBE, 0.3);
                     }
                 }
             }

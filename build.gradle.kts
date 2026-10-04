@@ -76,6 +76,39 @@ configurations.all {
 	exclude("babric")
 }
 
+// ---- M8b: the Vulkan ray-tracing probe (src/vk), built against LWJGL 3 ----
+// The game runs on LWJGL 2, so the probe and LWJGL 3 travel inside our jar as resources
+// (assets/betapt/vk/*.bin) and are loaded in a separate class loader by VkBridge.
+val lwjgl3Version = "3.3.6"
+val vk: SourceSet by sourceSets.creating // src/vk/java + src/vk/resources (Gradle's defaults)
+val lwjgl3: Configuration by configurations.creating { isTransitive = false }
+dependencies {
+	"vkCompileOnly"("org.lwjgl:lwjgl:$lwjgl3Version")
+	"vkCompileOnly"("org.lwjgl:lwjgl-vulkan:$lwjgl3Version")
+	lwjgl3("org.lwjgl:lwjgl:$lwjgl3Version")
+	lwjgl3("org.lwjgl:lwjgl:$lwjgl3Version:natives-windows")
+	lwjgl3("org.lwjgl:lwjgl-vulkan:$lwjgl3Version")
+}
+val vkJar by tasks.registering(Jar::class) {
+	archiveFileName.set("betapt-vk.bin")
+	destinationDirectory.set(layout.buildDirectory.dir("vk"))
+	from(vk.output)
+}
+tasks.named<ProcessResources>("processResources") {
+	dependsOn(vkJar)
+	from(vkJar) { into("assets/betapt/vk") }
+	from(lwjgl3) {
+		into("assets/betapt/vk")
+		rename { name ->
+			when {
+				name.contains("natives-windows") -> "lwjgl-natives-windows.bin"
+				name.startsWith("lwjgl-vulkan") -> "lwjgl-vulkan.bin"
+				else -> "lwjgl.bin"
+			}
+		}
+	}
+}
+
 tasks.withType<ProcessResources> {
 	inputs.property("version", project.properties["version"])
 
