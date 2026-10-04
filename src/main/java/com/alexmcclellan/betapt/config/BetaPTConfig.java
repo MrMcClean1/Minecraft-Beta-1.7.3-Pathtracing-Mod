@@ -21,8 +21,8 @@ public final class BetaPTConfig {
     public static boolean autotest = false;
     public static String autotestWorld = "PTTest";
     public static long autotestSeed = 1234567890L;
-    public static float autotestYaw = 0f;
-    public static float autotestPitch = 15f;
+    public static float autotestYaw = Float.NaN; // NaN = "auto": pick the most open view from spawn
+    public static float autotestPitch = 8f;
     public static double autotestWarmupSeconds = 3;
     public static double autotestSampleSeconds = 5;
     public static boolean autotestQuit = true;
@@ -49,7 +49,8 @@ public final class BetaPTConfig {
         autotest = bool(p, "autotest", autotest);
         autotestWorld = p.getProperty("autotest.world", autotestWorld);
         autotestSeed = Long.parseLong(p.getProperty("autotest.seed", Long.toString(autotestSeed)).trim());
-        autotestYaw = Float.parseFloat(p.getProperty("autotest.yaw", Float.toString(autotestYaw)).trim());
+        String yaw = p.getProperty("autotest.yaw", "auto").trim();
+        autotestYaw = yaw.equalsIgnoreCase("auto") ? Float.NaN : Float.parseFloat(yaw);
         autotestPitch = Float.parseFloat(p.getProperty("autotest.pitch", Float.toString(autotestPitch)).trim());
         autotestWarmupSeconds = Double.parseDouble(p.getProperty("autotest.warmupSeconds", Double.toString(autotestWarmupSeconds)).trim());
         autotestSampleSeconds = Double.parseDouble(p.getProperty("autotest.sampleSeconds", Double.toString(autotestSampleSeconds)).trim());
