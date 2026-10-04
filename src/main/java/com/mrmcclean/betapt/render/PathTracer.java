@@ -95,6 +95,13 @@ public final class PathTracer {
     private long fsrLastNanos;
     /** True when the last frame was upscaled by FSR 3.1 (for F3 and the test report). */
     public boolean fsrActive;
+    /** M8b: last frame's camera, sun and ray range, for the Vulkan probe to trace the same view. */
+    public Camera lastCam;
+    public final float[] sunDir = new float[3];
+    public float maxDist = 128f;
+    public float tanHalfFov() { return tanHalfFov; }
+    public int outWidth() { return outW; }
+    public int outHeight() { return outH; }
     private static final float FSR_NEAR = 0.05f;
     private int upImage, outImage;  // window-sized: upscaled, then sharpened
     private int presentTex;         // whichever image ends up on screen this frame
@@ -394,6 +401,7 @@ public final class PathTracer {
         // Beta has just set its camera up: use exactly that (the legacy order runs before Beta's camera exists)
         Camera cam = legacyFrame ? Camera.from(mc.camera, tickDelta) : Camera.fromGl(mc.camera, tickDelta);
         voxels.update(mc.world, cam.x, cam.z);
+        lastCam = cam;
 
         timer.begin();
         // M8: FSR needs the camera nudged by a different fraction of a pixel every frame
@@ -572,11 +580,13 @@ public final class PathTracer {
         // Beta 1.7.3 spins the sun around the X axis, so it rises in -Z and sets in +Z
         // (the famous "sun rises in the north"). Later versions added a 90 degree turn.
         GL20.glUniform3f(loc(p, "uSunDir"), 0f, (float) Math.cos(angle), (float) Math.sin(angle));
+        sunDir[0] = 0f; sunDir[1] = (float) Math.cos(angle); sunDir[2] = (float) Math.sin(angle);
         float daylight = Math.max(0f, Math.min(1f, (float) Math.cos(angle) * 2f + 0.5f));
         GL20.glUniform1f(loc(p, "uDaylight"), daylight);
         // Same distances as GameRenderer: fog from a quarter of the view distance to all of it.
         float viewDist = 256 >> Math.max(0, Math.min(3, mc.options.viewDistance));
         GL20.glUniform1f(loc(p, "uMaxDist"), Math.min(viewDist, 248f));
+        maxDist = Math.min(viewDist, 248f);
         GL20.glUniform1f(loc(p, "uFogStart"), viewDist * 0.25f);
         GL20.glUniform1f(loc(p, "uFogEnd"), viewDist);
 

@@ -21,6 +21,8 @@ import java.nio.FloatBuffer;
  */
 public final class BlockPalette {
     private int buffer;
+    /** M8b: each block's average colour (meta 0) as 0xRRGGBB, for the Vulkan probe. */
+    public static final int[] RGB = new int[256];
 
     public int buffer() { return buffer; }
 
@@ -53,6 +55,7 @@ public final class BlockPalette {
                         c[0] *= 0.55f; c[1] *= 0.85f; c[2] *= 0.40f;
                     }
                 }
+                if (meta == 0) RGB[id] = (Math.min(255, (int) (c[0] * 255)) << 16) | (Math.min(255, (int) (c[1] * 255)) << 8) | Math.min(255, (int) (c[2] * 255));
                 colors.put(c);
             }
         }
