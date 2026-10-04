@@ -83,7 +83,7 @@ public final class PathTracer {
     public int entityCount;
     private int upscaleProgram, rcasProgram;
     /** M8: which upscaler turns the render-scale picture into the window picture. */
-    public static final int UPSCALER_FSR = 0, UPSCALER_BASIC = 1;
+    public static final int UPSCALER_FSR = 0, UPSCALER_BASIC = 1, UPSCALER_OFF = 2; // OFF: always native size, no upscaling
     public int upscaler = UPSCALER_FSR;
     private final Fsr3 fsr = new Fsr3();
     private int fsrInputsProgram;
@@ -380,7 +380,7 @@ public final class PathTracer {
         if (program == 0 && !broken) init(mc);
         if (broken) return;
         int dw = mc.displayWidth, dh = mc.displayHeight;
-        float scale = Math.max(0.25f, Math.min(1f, renderScale));
+        float scale = upscaler == UPSCALER_OFF ? 1f : Math.max(0.25f, Math.min(1f, renderScale));
         int iw = Math.max(16, Math.round(dw * scale)), ih = Math.max(16, Math.round(dh * scale));
         if (iw != width || ih != height) resize(iw, ih);
         if (dw != outW || dh != outH) resizeOutput(dw, dh);
