@@ -220,7 +220,8 @@ public final class AutoTest {
                     // The test always runs with the default look, so runs stay comparable; your menu settings come back after.
                     savedLook = new float[]{PathTracer.INSTANCE.realism, PathTracer.INSTANCE.brightness, PathTracer.INSTANCE.denoise ? 1 : 0,
                             PathTracer.INSTANCE.renderScale, PathTracer.INSTANCE.sharpen, PathTracer.INSTANCE.upscaler,
-                            PathTracer.INSTANCE.cloudShadows};
+                            PathTracer.INSTANCE.cloudShadows, PathTracer.INSTANCE.traceDistance};
+                    PathTracer.INSTANCE.traceDistance = 0; // Auto: follows the render distance the probes set
                     PathTracer.INSTANCE.cloudShadows = PathTracer.DEFAULT_CLOUD_SHADOWS;
                     PathTracer.INSTANCE.renderScale = 1f;
                     PathTracer.INSTANCE.upscaler = PathTracer.UPSCALER_FSR;
@@ -972,6 +973,7 @@ public final class AutoTest {
             PathTracer.INSTANCE.sharpen = savedLook[4];
             PathTracer.INSTANCE.upscaler = (int) savedLook[5];
             PathTracer.INSTANCE.cloudShadows = savedLook[6];
+            PathTracer.INSTANCE.traceDistance = (int) savedLook[7];
             PathTracer.INSTANCE.entityShadows = savedMobShadows;
             savedLook = null;
         }
