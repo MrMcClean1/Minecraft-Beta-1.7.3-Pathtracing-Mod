@@ -415,7 +415,11 @@ void main() {
         Hit b = trace(p + n * 1e-3, bdir, 96.0, false);
         vec3 indirect;
         if (!b.hit) {
-            indirect = skyRadiance(bdir) * 1.0 * (0.25 + 0.75 * uDaylight) * b.transmit;
+            // Beta's sky blue is very saturated; as light on the ground it reads too blue
+            // (grey-blue sand at sunset), so the light it casts is partly desaturated.
+            vec3 sky = skyRadiance(bdir);
+            sky = mix(vec3(dot(sky, vec3(0.2126, 0.7152, 0.0722))), sky, 0.6);
+            indirect = sky * (0.25 + 0.75 * uDaylight) * b.transmit;
         } else {
             vec3 bp = p + n * 1e-3 + bdir * b.t;
             vec3 bn = b.n;
@@ -440,8 +444,8 @@ void main() {
 
     // water surface: its own colour lit by sky and sun, laid over what's beneath
     if (h.water) {
-        float a = h.waterAlpha * 0.7;
-        vec3 surf = h.waterColor * (skyRadiance(vec3(0, 1, 0)) * (0.25 + 0.75 * uDaylight) + sunLight() * max(uSunDir.y, 0.0)) * 0.45;
+        float a = h.waterAlpha * 0.85;
+        vec3 surf = h.waterColor * (skyRadiance(vec3(0, 1, 0)) * (0.25 + 0.75 * uDaylight) + sunLight() * max(uSunDir.y, 0.0)) * 0.5;
         albedo *= 1.0 - a;
         extra = mix(extra, surf, a);
         if (!h.hit) skyFog.rgb = mix(skyFog.rgb, surf, a);
