@@ -1,5 +1,7 @@
 package com.alexmcclellan.betapt;
 
+import com.alexmcclellan.betapt.config.BetaPTConfig;
+import com.alexmcclellan.betapt.render.PathTracer;
 import net.fabricmc.api.ClientModInitializer;
 import net.fabricmc.loader.api.FabricLoader;
 import org.apache.logging.log4j.LogManager;
@@ -22,6 +24,8 @@ public class BetaPT implements ClientModInitializer {
         version = FabricLoader.getInstance().getModContainer(MOD_ID)
                 .map(c -> c.getMetadata().getVersion().getFriendlyString())
                 .orElse("dev");
+        BetaPTConfig.load();
+        PathTracer.INSTANCE.enabled = BetaPTConfig.startEnabled;
         LOGGER.info("Beta Path Tracer {} loaded. Waiting for the OpenGL context.", version);
     }
 }

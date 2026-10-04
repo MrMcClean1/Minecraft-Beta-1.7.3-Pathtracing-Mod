@@ -1,0 +1,179 @@
+package com.alexmcclellan.betapt.test;
+
+import com.alexmcclellan.betapt.BetaPT;
+import com.alexmcclellan.betapt.config.BetaPTConfig;
+import com.alexmcclellan.betapt.gl.GlProbe;
+import com.alexmcclellan.betapt.render.PathTracer;
+import net.minecraft.client.Minecraft;
+import net.minecraft.client.SingleplayerInteractionManager;
+import net.minecraft.client.gui.screen.TitleScreen;
+import org.lwjgl.BufferUtils;
+import org.lwjgl.opengl.GL11;
+
+import javax.imageio.ImageIO;
+import java.awt.image.BufferedImage;
+import java.io.IOException;
+import java.nio.ByteBuffer;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.time.LocalDateTime;
+import java.util.Arrays;
+
+/**
+ * Hands-free test run, so a build can be checked without anyone at the keyboard.
+ *
+ * Enabled by autotest=true in betapt.properties. It opens (or creates) a fixed-seed
+ * world, points the camera a fixed way, lets things settle, measures frame times with
+ * the path tracer on, saves a screenshot, does the same with vanilla rendering for
+ * comparison, writes a report to .minecraft/betapt/, and quits.
+ */
+public final class AutoTest {
+    private enum Stage { WAIT_TITLE, LOADING, WARMUP, SAMPLE_PT, SWITCH_VANILLA, SAMPLE_VANILLA, DONE }
+
+    private static Stage stage = Stage.WAIT_TITLE;
+    private static long stageEndNanos;
+    private static final java.util.ArrayList<Double> samples = new java.util.ArrayList<>();
+    private static boolean captureHudNext;
+    private static long lastNanos;
+    private static final StringBuilder report = new StringBuilder();
+
+    private AutoTest() {}
+
+    /** Called at the start of every game tick. */
+    public static void onTick(Minecraft mc) {
+        if (!BetaPTConfig.autotest) return;
+        if (stage == Stage.WAIT_TITLE && mc.world == null && mc.currentScreen instanceof TitleScreen) {
+            BetaPT.LOGGER.info("Autotest: opening world {} (seed {})", BetaPTConfig.autotestWorld, BetaPTConfig.autotestSeed);
+            stage = Stage.LOADING;
+            // Same steps as Beta's own Create World button: close the menu, set up a
+            // singleplayer session, load or generate the world, then close the menu again.
+            mc.setScreen(null);
+            mc.interactionManager = new SingleplayerInteractionManager(mc);
+            mc.startGame(BetaPTConfig.autotestWorld, BetaPTConfig.autotestWorld, BetaPTConfig.autotestSeed);
+            mc.setScreen(null);
+        }
+    }
+
+    /** Called after the world has been drawn each frame (by either renderer), before the HUD. */
+    public static void afterWorld(Minecraft mc) {
+        if (!BetaPTConfig.autotest || stage == Stage.DONE) return;
+        long now = System.nanoTime();
+        double ms = lastNanos == 0 ? 0 : (now - lastNanos) / 1.0e6;
+        lastNanos = now;
+
+        switch (stage) {
+            case LOADING -> {
+                if (mc.world != null && mc.player != null && mc.currentScreen == null) {
+                    mc.player.setPositionAndAngles(mc.player.x, mc.player.y, mc.player.z,
+                            BetaPTConfig.autotestYaw, BetaPTConfig.autotestPitch);
+                    PathTracer.INSTANCE.enabled = true;
+                    mc.options.debugHud = true; // so the HUD screenshot shows our F3 lines
+                    report.append("Beta Path Tracer ").append(BetaPT.version).append(" autotest, ").append(LocalDateTime.now()).append('\n')
+                            .append("GPU: ").append(GlProbe.renderer).append(" | GL ").append(GlProbe.glVersion).append('\n')
+                            .append("Window: ").append(mc.displayWidth).append('x').append(mc.displayHeight).append('\n')
+                            .append(String.format("Player: x=%.2f y=%.2f z=%.2f yaw=%.1f pitch=%.1f%n",
+                                    mc.player.x, mc.player.y, mc.player.z, BetaPTConfig.autotestYaw, BetaPTConfig.autotestPitch));
+                    next(Stage.WARMUP, BetaPTConfig.autotestWarmupSeconds);
+                }
+            }
+            case WARMUP -> {
+                keepLooking(mc);
+                if (now >= stageEndNanos) next(Stage.SAMPLE_PT, BetaPTConfig.autotestSampleSeconds);
+            }
+            case SAMPLE_PT, SAMPLE_VANILLA -> {
+                keepLooking(mc);
+                samples.add(ms);
+                if (now >= stageEndNanos && !captureHudNext) {
+                    boolean pt = stage == Stage.SAMPLE_PT;
+                    summarize(pt ? "Path tracer" : "Vanilla", pt);
+                    screenshot(mc, pt ? "pathtracer" : "vanilla");
+                    captureHudNext = true; // afterHud() grabs the same frame with the HUD drawn, then moves on
+                }
+            }
+            case SWITCH_VANILLA -> {
+                keepLooking(mc);
+                if (now >= stageEndNanos) next(Stage.SAMPLE_VANILLA, BetaPTConfig.autotestSampleSeconds);
+            }
+            default -> {}
+        }
+    }
+
+    /** Called at the very end of each frame, after the HUD and any menu are drawn. */
+    public static void afterHud(Minecraft mc) {
+        if (!captureHudNext) return;
+        captureHudNext = false;
+        if (stage == Stage.SAMPLE_PT) {
+            screenshot(mc, "pathtracer-hud");
+            PathTracer.INSTANCE.enabled = false;
+            next(Stage.SWITCH_VANILLA, 3); // give vanilla time to rebuild its chunk meshes
+        } else if (stage == Stage.SAMPLE_VANILLA) {
+            screenshot(mc, "vanilla-hud");
+            finish(mc);
+        }
+    }
+
+    private static void keepLooking(Minecraft mc) {
+        mc.player.yaw = mc.player.prevYaw = BetaPTConfig.autotestYaw;
+        mc.player.pitch = mc.player.prevPitch = BetaPTConfig.autotestPitch;
+    }
+
+    private static void next(Stage s, double seconds) {
+        stage = s;
+        stageEndNanos = System.nanoTime() + (long) (seconds * 1e9);
+        samples.clear();
+        BetaPT.LOGGER.info("Autotest: {}", s);
+    }
+
+    private static void summarize(String label, boolean pt) {
+        double[] sorted = samples.stream().mapToDouble(Double::doubleValue).toArray();
+        Arrays.sort(sorted);
+        double avg = Arrays.stream(sorted).average().orElse(0);
+        double p50 = sorted[sorted.length / 2];
+        double p99 = sorted[(int) Math.min(sorted.length - 1, Math.floor(sorted.length * 0.99))];
+        String line = String.format("%s: %d frames, avg %.2f ms (%.0f fps), median %.2f ms, 99th pct %.2f ms%s%n",
+                label, sorted.length, avg, 1000.0 / avg, p50, p99,
+                pt ? String.format(", GPU time for our pass %.3f ms", PathTracer.INSTANCE.gpuMs()) : "");
+        report.append(line);
+        BetaPT.LOGGER.info("Autotest: {}", line.trim());
+    }
+
+    private static void screenshot(Minecraft mc, String name) {
+        int w = mc.displayWidth, h = mc.displayHeight;
+        ByteBuffer buf = BufferUtils.createByteBuffer(w * h * 4);
+        GL11.glPixelStorei(GL11.GL_PACK_ALIGNMENT, 1);
+        GL11.glReadPixels(0, 0, w, h, GL11.GL_RGBA, GL11.GL_UNSIGNED_BYTE, buf);
+        BufferedImage img = new BufferedImage(w, h, BufferedImage.TYPE_INT_RGB);
+        for (int y = 0; y < h; y++) {
+            for (int x = 0; x < w; x++) {
+                int i = ((h - 1 - y) * w + x) * 4; // GL rows run bottom to top
+                img.setRGB(x, y, (buf.get(i) & 0xFF) << 16 | (buf.get(i + 1) & 0xFF) << 8 | (buf.get(i + 2) & 0xFF));
+            }
+        }
+        try {
+            Path dir = outDir();
+            Path file = dir.resolve(name + ".png");
+            ImageIO.write(img, "png", file.toFile());
+            report.append("Screenshot: ").append(file.getFileName()).append('\n');
+        } catch (IOException e) {
+            BetaPT.LOGGER.error("Autotest screenshot failed", e);
+        }
+    }
+
+    private static void finish(Minecraft mc) {
+        stage = Stage.DONE;
+        PathTracer.INSTANCE.enabled = BetaPTConfig.startEnabled;
+        try {
+            Files.writeString(outDir().resolve("autotest-report.txt"), report.toString());
+        } catch (IOException e) {
+            BetaPT.LOGGER.error("Autotest report failed", e);
+        }
+        BetaPT.LOGGER.info("Autotest finished:\n{}", report);
+        if (BetaPTConfig.autotestQuit) mc.scheduleStop();
+    }
+
+    private static Path outDir() throws IOException {
+        Path dir = BetaPTConfig.gameDir().resolve("betapt");
+        Files.createDirectories(dir);
+        return dir;
+    }
+}

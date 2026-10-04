@@ -1,6 +1,7 @@
 package com.alexmcclellan.betapt.mixin;
 
 import com.alexmcclellan.betapt.gl.GlProbe;
+import com.alexmcclellan.betapt.test.AutoTest;
 import net.minecraft.client.Minecraft;
 import org.spongepowered.asm.mixin.Mixin;
 import org.spongepowered.asm.mixin.injection.At;
@@ -22,5 +23,10 @@ public class MinecraftMixin {
     )
     private void betapt$afterDisplayCreate(CallbackInfo ci) {
         GlProbe.probe();
+    }
+
+    @Inject(method = "tick", at = @At("HEAD"))
+    private void betapt$tick(CallbackInfo ci) {
+        AutoTest.onTick((Minecraft) (Object) this);
     }
 }
