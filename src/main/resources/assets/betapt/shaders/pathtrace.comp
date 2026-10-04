@@ -51,6 +51,7 @@ uniform float uAmbient;      // light floor everywhere (caves, nights)
 uniform float uMoon;         // moonlight strength
 uniform float uLowSunK;      // how much a low sun still lights flat ground (0 = fully, 1 = real cosine)
 uniform float uSkySat;       // how much of the sky's blue colours the light it casts
+uniform float uSkyFill;      // multiplier on daylight from the sky (fills shadows; high = Beta's nearly shadowless look)
 
 const int SIZE = 512, SLOTS = 32;
 const uint CUBE = 1u, CROSS = 2u, BOX = 3u, LIQUID = 4u;
@@ -504,7 +505,7 @@ void main() {
             // (grey-blue sand at sunset), so the light it casts is partly desaturated.
             vec3 sky = skyRadiance(bdir);
             sky = mix(vec3(dot(sky, vec3(0.2126, 0.7152, 0.0722))), sky, uSkySat);
-            indirect = sky * (0.25 + 0.75 * uDaylight) * b.transmit;
+            indirect = sky * (0.25 + 0.75 * uDaylight) * mix(1.0, uSkyFill, uDaylight) * b.transmit;
         } else {
             vec3 bp = p + n * 1e-3 + bdir * b.t;
             vec3 bn = b.n;
