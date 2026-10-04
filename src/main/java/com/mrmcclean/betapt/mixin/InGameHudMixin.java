@@ -47,11 +47,12 @@ public abstract class InGameHudMixin extends DrawContext {
             this.drawTextWithShadow(text, String.format("Voxels: %d/1024 chunks on GPU, %d uploads this frame, %d total",
                     pt.voxels.loadedSlots, pt.voxels.uploadsLastFrame, pt.voxels.totalUploads), 2, y += 10, info);
             String v = switch (pt.view) {
-                case TRACED -> "traced";
+                case PATH -> "path traced";
+                case FLAT -> "flat (M3 look)";
                 case MAP_SURFACE -> "debug map, surface";
                 case MAP_CUTAWAY -> "debug map, cutaway at eye level";
             };
-            this.drawTextWithShadow(text, "View: " + v + " (F8 to switch)", 2, y += 10, info);
+            this.drawTextWithShadow(text, "View: " + v + " (F8 to switch), " + pt.voxels.lightCount + " light blocks nearby", 2, y += 10, info);
         }
     }
 
