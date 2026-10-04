@@ -50,6 +50,8 @@ public final class Camera {
         c.ux = (float) (r1[0] / l1); c.uy = (float) (r1[1] / l1); c.uz = (float) (r1[2] / l1);
         c.fx = (float) (-r2[0] / l2); c.fy = (float) (-r2[1] / l2); c.fz = (float) (-r2[2] / l2);
         c.tanHalfFov = 1f / pr.get(5);
+        EntityCapture.setView(m, e.lastTickX + (e.x - e.lastTickX) * tickDelta, e.lastTickY + (e.y - e.lastTickY) * tickDelta,
+                e.lastTickZ + (e.z - e.lastTickZ) * tickDelta);
         projZ[0] = pr.get(10); projZ[1] = pr.get(14); projZ[2] = pr.get(11); projZ[3] = pr.get(15);
         return c;
     }

@@ -34,7 +34,8 @@ public class PathTracerOptionsScreen extends Screen {
                 v -> "Render scale: " + Math.round((0.5f + v * 0.5f) * 100) + "%", v -> pt.renderScale = 0.5f + v * 0.5f));
         this.buttons.add(new PtSlider(7, right, top + 48, pt.sharpen, 20,
                 v -> "Sharpening: " + (v < 0.001f ? "OFF" : Math.round(v * 100) + "%"), v -> pt.sharpen = v));
-        this.buttons.add(new ButtonWidget(5, left, top + 72, 150, 20, "Reset to defaults"));
+        this.buttons.add(new ButtonWidget(8, left, top + 72, 150, 20, mobText()));
+        this.buttons.add(new ButtonWidget(5, right, top + 72, 150, 20, "Reset to defaults"));
         this.buttons.add(new ButtonWidget(200, this.width / 2 - 100, top + 168, 200, 20, "Done"));
     }
 
@@ -46,6 +47,7 @@ public class PathTracerOptionsScreen extends Screen {
     }
 
     private String enabledText() { return "Path tracer: " + (PathTracer.INSTANCE.enabled ? "ON" : "OFF"); }
+    private String mobText() { return "Mob shadows: " + (PathTracer.INSTANCE.entityShadows ? "ON" : "OFF"); }
     private String denoiseText() { return "Denoiser: " + (PathTracer.INSTANCE.denoise ? "ON" : "OFF"); }
 
     @Override
@@ -54,12 +56,14 @@ public class PathTracerOptionsScreen extends Screen {
         switch (b.id) {
             case 1 -> { pt.enabled = !pt.enabled; b.text = enabledText(); }
             case 2 -> { pt.denoise = !pt.denoise; b.text = denoiseText(); }
+            case 8 -> { pt.entityShadows = !pt.entityShadows; b.text = mobText(); }
             case 5 -> {
                 pt.realism = PathTracer.DEFAULT_REALISM;
                 pt.brightness = 1f;
                 pt.denoise = true;
                 pt.renderScale = 1f;
                 pt.sharpen = 0.5f;
+                pt.entityShadows = true;
                 this.init(); // rebuild the widgets so they show the new values
             }
             case 200 -> {

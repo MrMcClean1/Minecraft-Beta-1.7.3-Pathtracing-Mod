@@ -32,6 +32,10 @@ layout(std430, binding = 2) readonly buffer Slots  { ivec2 slotChunk[]; };
 layout(std430, binding = 3) readonly buffer Info   { uint blockInfo[]; };
 layout(std430, binding = 4) readonly buffer Boxes  { vec4 blockBox[]; };
 layout(std430, binding = 5) readonly buffer Lights { vec4 lights[]; }; // xyz relative to uCamBlock, w = block id
+// M6: mobs as boxes (EntityCapture). Per box: centre + half x | inverse axes rows (+ half y, half z) | albedo.
+layout(std430, binding = 7) readonly buffer EntBoxes { vec4 entBox[]; };
+// per mob: bounding box min + first box index | max + number of boxes
+layout(std430, binding = 8) readonly buffer Ents { vec4 ent[]; };
 
 uniform ivec2 uResolution;
 uniform ivec3 uCamBlock;
@@ -47,7 +51,8 @@ uniform int   uTileSize;
 uniform int   uFrame;
 uniform int   uLightCount;
 uniform float uRain;
-uniform int   uDebugMask;    // autotest cost probe: 1 = no sun shadow ray, 2 = no torch ray, 4 = no bounce, 8 = no sun ray from the bounce
+uniform int   uDebugMask;
+uniform int   uEntityCount;  // mobs to test shadow and bounce rays against (0 = none)    // autotest cost probe: 1 = no sun shadow ray, 2 = no torch ray, 4 = no bounce, 8 = no sun ray from the bounce
 // "Look" slider (Beta-faithful <-> realistic), worked out on the CPU, see PathTracer.Look
 uniform float uAmbient;      // light floor everywhere (caves, nights)
 uniform float uMoon;         // moonlight strength
@@ -165,6 +170,44 @@ bool hitBox(vec3 o, vec3 invD, vec3 bmin, vec3 bmax, float tMin, float tMaxV, ou
     else if (tNear == tn.y) n.y = -sign(1.0 / invD.y);
     else n.z = -sign(1.0 / invD.z);
     return true;
+}
+
+// M6: nearest mob box along the ray before maxT. Each mob's bounding box is tested first;
+// only rays passing through it look at its parts. A part is a rotated box: the ray is moved
+// into the box's own axes (inverse matrix), where it's a plain box test.
+bool traceEntities(vec3 o, vec3 d, inout float maxT, out vec3 n, out vec3 albedo) {
+    bool any = false;
+    n = vec3(0, 1, 0); albedo = vec3(0.5);
+    vec3 invD = 1.0 / d;
+    for (int e = 0; e < uEntityCount; e++) {
+        vec4 lo = ent[e * 2], hi = ent[e * 2 + 1];
+        vec3 t0 = (lo.xyz - o) * invD, t1 = (hi.xyz - o) * invD;
+        vec3 tn = min(t0, t1), tf = max(t0, t1);
+        float tNear = max(max(tn.x, tn.y), tn.z), tFar = min(min(tf.x, tf.y), tf.z);
+        if (tNear > tFar || tFar < 0.0 || tNear > maxT) continue;
+        int first = int(lo.w), count = int(hi.w);
+        for (int k = first; k < first + count; k++) {
+            vec4 c = entBox[k * 5], r0 = entBox[k * 5 + 1], r1 = entBox[k * 5 + 2], r2 = entBox[k * 5 + 3];
+            vec3 hs = vec3(c.w, r0.w, r1.w); // half size
+            vec3 rel = o - c.xyz;
+            vec3 lo3 = vec3(dot(r0.xyz, rel), dot(r1.xyz, rel), dot(r2.xyz, rel));
+            vec3 ld = vec3(dot(r0.xyz, d), dot(r1.xyz, d), dot(r2.xyz, d));
+            vec3 li = 1.0 / mix(ld, vec3(1e-8), lessThan(abs(ld), vec3(1e-8)));
+            vec3 a0 = (-hs - lo3) * li, a1 = (hs - lo3) * li;
+            vec3 an = min(a0, a1), af = max(a0, a1);
+            float bn = max(max(an.x, an.y), an.z), bf = min(min(af.x, af.y), af.z);
+            if (bn > bf || bf < 1e-3 || bn > maxT) continue;
+            float th = max(bn, 0.0);
+            vec3 ln = vec3(0.0);
+            if (bn == an.x) ln.x = -sign(ld.x); else if (bn == an.y) ln.y = -sign(ld.y); else ln.z = -sign(ld.z);
+            // normal back into the world: transpose of the inverse axes
+            n = normalize(r0.xyz * ln.x + r1.xyz * ln.y + r2.xyz * ln.z);
+            albedo = entBox[k * 5 + 4].xyz;
+            maxT = th;
+            any = true;
+        }
+    }
+    return any;
 }
 
 // o: ray origin relative to uCamBlock. Walks up to maxT blocks.
@@ -350,7 +393,7 @@ Hit trace(vec3 o, vec3 d, float maxT, bool primary) {
                         h.albedo = albedo; h.id = id; h.cell = cell;
                         bool flame = id == 50u || id == 51u || id == 76u;
                         h.glow = flame ? smoothstep(0.55, 0.85, max(tex.r, max(tex.g, tex.b))) : 1.0;
-                        return h;
+                        break; // done walking; a mob in front of this block is still checked below
                     }
                 }
             }
@@ -360,6 +403,14 @@ Hit trace(vec3 o, vec3 d, float maxT, bool primary) {
         if (tMax.x < tMax.y && tMax.x < tMax.z) { cell.x += stepDir.x; tMax.x += tDelta.x; }
         else if (tMax.y < tMax.z) { cell.y += stepDir.y; tMax.y += tDelta.y; }
         else { cell.z += stepDir.z; tMax.z += tDelta.z; }
+    }
+    // M6: mobs block shadow and bounce rays (camera rays see Beta's own mob drawing)
+    if ((!primary || (uDebugMask & 16) != 0) && uEntityCount > 0) { // debug 16: camera rays see the boxes too
+        float tm = h.hit ? h.t : maxT;
+        vec3 en, ea;
+        if (traceEntities(o, d, tm, en, ea)) {
+            h.hit = true; h.t = tm; h.n = en; h.albedo = ea; h.id = 0u; h.glow = 0.0;
+        }
     }
     return h;
 }

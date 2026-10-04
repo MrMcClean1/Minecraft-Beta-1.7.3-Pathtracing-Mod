@@ -13,7 +13,10 @@
     "GameRendererMixin",
     "ChunkMixin",
     "AppletCanvasMixin",
-    "VideoOptionsScreenMixin"
+    "VideoOptionsScreenMixin",
+    "ModelPartMixin",
+    "EntityRenderDispatcherMixin",
+    "EntityRendererMixin"
   ],
   "injectors": {
     "defaultRequire": 1
