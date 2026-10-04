@@ -25,12 +25,15 @@ public final class PathTracer {
     public boolean enabled = true;
     public boolean broken; // set if the shader failed to load; we then fall back to vanilla
 
-    /** F8: map shows the surface (false) or cuts away everything above eye level (true). */
-    public boolean cutaway;
+    /** F8 cycles: traced view, debug map (surface), debug map (cutaway at eye level). */
+    public enum View { TRACED, MAP_SURFACE, MAP_CUTAWAY }
+    public View view = View.TRACED;
 
     public final VoxelWorld voxels = new VoxelWorld();
     private final BlockPalette palette = new BlockPalette();
-    private int program;
+    private final BlockTable blocks = new BlockTable();
+    private int program;      // debug map
+    private int traceProgram; // primary rays
     private int image, fbo;
     private int width, height;
     private GpuTimer timer;
@@ -45,13 +48,15 @@ public final class PathTracer {
 
     private void init(Minecraft mc) {
         program = ShaderUtil.loadCompute("voxel_map.comp");
-        if (program == 0) {
+        traceProgram = ShaderUtil.loadCompute("primary.comp");
+        if (program == 0 || traceProgram == 0) {
             broken = true;
             BetaPT.LOGGER.error("Path tracer disabled: shader did not load");
             return;
         }
         timer = new GpuTimer();
         palette.build(mc);
+        blocks.build();
     }
 
     private void resize(int w, int h) {
@@ -93,27 +98,20 @@ public final class PathTracer {
         voxels.update(mc.world, cam.x, cam.z);
 
         timer.begin();
-        GL20.glUseProgram(program);
-        GL20.glUniform2i(loc("uResolution"), width, height);
-        GL20.glUniform3f(loc("uCamPos"), (float) cam.x, (float) cam.y, (float) cam.z);
-        GL20.glUniform2f(loc("uCamDirXZ"), cam.fx, cam.fz);
-        GL20.glUniform1f(loc("uBlocksPerPixel"), 320f / height); // about 320 blocks top to bottom
-        GL20.glUniform1i(loc("uStartY"), cutaway ? Math.min(127, (int) Math.floor(cam.y) + 1) : 127);
-
-        GL13.glActiveTexture(GL13.GL_TEXTURE1);
-        GL11.glBindTexture(GL12.GL_TEXTURE_3D, voxels.texture());
-        GL20.glUniform1i(loc("uVoxels"), 1);
-        GL30.glBindBufferBase(GL43.GL_SHADER_STORAGE_BUFFER, 1, palette.buffer());
-        GL30.glBindBufferBase(GL43.GL_SHADER_STORAGE_BUFFER, 2, voxels.slotBuffer());
+        if (view == View.TRACED) setupTrace(mc, cam, tickDelta);
+        else setupMap(cam);
 
         GL42.glBindImageTexture(0, image, 0, false, 0, GL15.GL_WRITE_ONLY, GL11.GL_RGBA8);
         GL43.glDispatchCompute((width + 7) / 8, (height + 7) / 8, 1);
         GL42.glMemoryBarrier(GL42.GL_FRAMEBUFFER_BARRIER_BIT);
 
         GL42.glBindImageTexture(0, 0, 0, false, 0, GL15.GL_WRITE_ONLY, GL11.GL_RGBA8);
-        GL30.glBindBufferBase(GL43.GL_SHADER_STORAGE_BUFFER, 1, 0);
-        GL30.glBindBufferBase(GL43.GL_SHADER_STORAGE_BUFFER, 2, 0);
-        GL11.glBindTexture(GL12.GL_TEXTURE_3D, 0);
+        for (int b = 1; b <= 4; b++) GL30.glBindBufferBase(GL43.GL_SHADER_STORAGE_BUFFER, b, 0);
+        for (int unit = 4; unit >= 1; unit--) {
+            GL13.glActiveTexture(GL13.GL_TEXTURE0 + unit);
+            GL11.glBindTexture(GL11.GL_TEXTURE_2D, 0);
+            GL11.glBindTexture(GL12.GL_TEXTURE_3D, 0);
+        }
         GL13.glActiveTexture(GL13.GL_TEXTURE0); // Beta assumes texture unit 0 is active
         GL20.glUseProgram(0);
 
@@ -128,11 +126,67 @@ public final class PathTracer {
         GL11.glClear(GL11.GL_DEPTH_BUFFER_BIT);
     }
 
+    private void setupMap(Camera cam) {
+        GL20.glUseProgram(program);
+        GL20.glUniform2i(loc(program, "uResolution"), width, height);
+        GL20.glUniform3f(loc(program, "uCamPos"), (float) cam.x, (float) cam.y, (float) cam.z);
+        GL20.glUniform2f(loc(program, "uCamDirXZ"), cam.fx, cam.fz);
+        GL20.glUniform1f(loc(program, "uBlocksPerPixel"), 320f / height); // about 320 blocks top to bottom
+        GL20.glUniform1i(loc(program, "uStartY"), view == View.MAP_CUTAWAY ? Math.min(127, (int) Math.floor(cam.y) + 1) : 127);
+        bindTexture(1, GL12.GL_TEXTURE_3D, voxels.texture());
+        GL30.glBindBufferBase(GL43.GL_SHADER_STORAGE_BUFFER, 1, palette.buffer());
+        GL30.glBindBufferBase(GL43.GL_SHADER_STORAGE_BUFFER, 2, voxels.slotBuffer());
+    }
+
+    private void setupTrace(Minecraft mc, Camera cam, float tickDelta) {
+        int p = traceProgram;
+        GL20.glUseProgram(p);
+        GL20.glUniform2i(loc(p, "uResolution"), width, height);
+        int bx = (int) Math.floor(cam.x), by = (int) Math.floor(cam.y), bz = (int) Math.floor(cam.z);
+        GL20.glUniform3i(loc(p, "uCamBlock"), bx, by, bz);
+        GL20.glUniform3f(loc(p, "uCamFrac"), (float) (cam.x - bx), (float) (cam.y - by), (float) (cam.z - bz));
+        GL20.glUniform3f(loc(p, "uCamForward"), cam.fx, cam.fy, cam.fz);
+        GL20.glUniform3f(loc(p, "uCamRight"), cam.rx, cam.ry, cam.rz);
+        GL20.glUniform3f(loc(p, "uCamUp"), cam.ux, cam.uy, cam.uz);
+        float fov = mc.camera.isInFluid(net.minecraft.block.material.Material.WATER) ? 60f : 70f;
+        GL20.glUniform1f(loc(p, "uTanHalfFov"), (float) Math.tan(Math.toRadians(fov) / 2.0));
+
+        net.minecraft.util.math.Vec3d skyC = mc.world.getSkyColor(mc.camera, tickDelta);
+        net.minecraft.util.math.Vec3d fogC = mc.world.getFogColor(tickDelta);
+        GL20.glUniform3f(loc(p, "uSkyColor"), (float) skyC.x, (float) skyC.y, (float) skyC.z);
+        GL20.glUniform3f(loc(p, "uFogColor"), (float) fogC.x, (float) fogC.y, (float) fogC.z);
+        float angle = mc.world.getTime(tickDelta) * (float) (Math.PI * 2.0);
+        GL20.glUniform3f(loc(p, "uSunDir"), (float) -Math.sin(angle), (float) Math.cos(angle), 0f);
+        float daylight = Math.max(0f, Math.min(1f, (float) Math.cos(angle) * 2f + 0.5f));
+        GL20.glUniform1f(loc(p, "uDaylight"), daylight);
+        // Same distances as GameRenderer: fog from a quarter of the view distance to all of it.
+        float viewDist = 256 >> Math.max(0, Math.min(3, mc.options.viewDistance));
+        GL20.glUniform1f(loc(p, "uMaxDist"), Math.min(viewDist, 248f));
+        GL20.glUniform1f(loc(p, "uFogStart"), viewDist * 0.25f);
+        GL20.glUniform1f(loc(p, "uFogEnd"), viewDist);
+
+        int terrain = mc.textureManager.getTextureId("/terrain.png");
+        bindTexture(2, GL11.GL_TEXTURE_2D, terrain);
+        GL20.glUniform1i(loc(p, "uTileSize"), Math.max(1, GL11.glGetTexLevelParameteri(GL11.GL_TEXTURE_2D, 0, GL11.GL_TEXTURE_WIDTH) / 16));
+        bindTexture(1, GL12.GL_TEXTURE_3D, voxels.texture());
+        bindTexture(3, GL11.GL_TEXTURE_2D, voxels.grassTexture());
+        bindTexture(4, GL11.GL_TEXTURE_2D, voxels.foliageTexture());
+        GL30.glBindBufferBase(GL43.GL_SHADER_STORAGE_BUFFER, 2, voxels.slotBuffer());
+        GL30.glBindBufferBase(GL43.GL_SHADER_STORAGE_BUFFER, 3, blocks.infoBuffer());
+        GL30.glBindBufferBase(GL43.GL_SHADER_STORAGE_BUFFER, 4, blocks.boxBuffer());
+    }
+
+    private static void bindTexture(int unit, int target, int tex) {
+        GL13.glActiveTexture(GL13.GL_TEXTURE0 + unit);
+        GL11.glBindTexture(target, tex);
+    }
+
+    private static int loc(int program, String name) {
+        return GL20.glGetUniformLocation(program, name);
+    }
+
     public double gpuMs() {
         return timer == null ? 0 : timer.smoothedMs;
     }
 
-    private int loc(String name) {
-        return GL20.glGetUniformLocation(program, name);
-    }
 }
