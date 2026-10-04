@@ -109,7 +109,7 @@ public class PathTracerOptionsScreen extends Screen {
         int y = this.height / 6 + 146;
         this.drawCenteredTextWithShadow(this.textRenderer, "Look: Beta keeps Beta's brightness, nights and soft shadows.", this.width / 2, y, 0xA0A0A0);
         this.drawCenteredTextWithShadow(this.textRenderer, "Realistic: real moonlight, pitch-black caves, strong eye adjustment.", this.width / 2, y + 11, 0xA0A0A0);
-        this.drawCenteredTextWithShadow(this.textRenderer, "Render scale: below 100% traces fewer pixels (faster); FSR 3.1 rebuilds the detail.", this.width / 2, y + 22, 0xA0A0A0);
+        this.drawCenteredTextWithShadow(this.textRenderer, "Render scale: under 100% is faster; FSR 3.1 restores the detail.", this.width / 2, y + 22, 0xA0A0A0);
         this.drawCenteredTextWithShadow(this.textRenderer, "Hotkeys: F7 path tracer, F9 denoiser, F10 look.", this.width / 2, y + 39, 0xA0A0A0);
         super.render(mouseX, mouseY, delta);
     }
