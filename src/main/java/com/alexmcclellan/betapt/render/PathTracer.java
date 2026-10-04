@@ -264,8 +264,10 @@ public final class PathTracer {
             voxels.gatherLights((int) Math.floor(cam.x), (int) Math.floor(cam.y), (int) Math.floor(cam.z));
             GL20.glUniform1i(loc(pathProgram, "uLightCount"), voxels.lightCount);
             GL20.glUniform1i(loc(pathProgram, "uFrame"), frameIndex++);
-            GL20.glUniform1f(loc(pathProgram, "uAmbient"), look(0.016f, 0.008f, 0.0005f)); // caves: readable .. pitch black
-            GL20.glUniform1f(loc(pathProgram, "uMoon"), look(0.035f, 0.02f, 0.006f));      // nights: Beta-bright .. real moonlight
+            // Beta end calibrated to vanilla's measured midnight (sand ~27/255); realistic end: no light floor at all
+            GL20.glUniform1f(loc(pathProgram, "uAmbient"), look(0.005f, 0.008f, 0.0005f)); // light floor in caves / at night
+            GL20.glUniform1f(loc(pathProgram, "uMoon"), look(0.013f, 0.02f, 0.006f));      // moonlight
+            GL20.glUniform1f(loc(pathProgram, "uSkyFill"), look(1.8f, 1.0f, 1.0f));        // daylight in shadows: Beta barely has shadows
             GL20.glUniform1f(loc(pathProgram, "uLowSunK"), look(0.2f, 0.45f, 1.0f));       // sunset ground: stays lit .. real angle
             GL20.glUniform1f(loc(pathProgram, "uSkySat"), look(0.4f, 0.6f, 1.0f));         // sky light: soft .. Beta's full blue
             GL20.glUniform1f(loc(pathProgram, "uRain"), mc.world.getRainGradient(tickDelta));
@@ -294,7 +296,7 @@ public final class PathTracer {
             GL20.glUniform1f(loc(exposureProgram, "uKey"), 0.5f);
             GL20.glUniform1f(loc(exposureProgram, "uAdapt"), look(0.2f, 0.45f, 0.8f));     // eye adjustment: fixed .. strong
             GL20.glUniform1f(loc(exposureProgram, "uMinExposure"), 0.1f);
-            GL20.glUniform1f(loc(exposureProgram, "uMaxExposure"), look(1.0f, 1.25f, 4.0f)); // how far darkness gets brightened
+            GL20.glUniform1f(loc(exposureProgram, "uMaxExposure"), look(1.0f, 1.25f, 2.5f)); // how far darkness gets brightened
             GL43.glDispatchCompute(1, 1, 1);
             GL42.glMemoryBarrier(GL43.GL_SHADER_STORAGE_BARRIER_BIT);
 
