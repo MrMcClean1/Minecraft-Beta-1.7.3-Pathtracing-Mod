@@ -1,105 +1,259 @@
 package com.alexmcclellan.betapt.vk;
 
 /**
- * One chunk (16 x 128 x 16) to triangles for the hardware tracer: a square for every full-cube
- * block face that isn't hidden behind another full cube. Faces of blocks with see-through
- * texture pixels (leaves, glass) go in a second list, which the tracer tests pixel by pixel.
+ * One chunk (16 x 128 x 16) to triangles for the hardware tracer, block shapes as the OpenGL
+ * tracer sees them (BlockTable): full cubes, plants (two crossed squares), multi-box blocks
+ * (torches, slabs, stairs, fences, doors...) and liquids with their lowered surface.
  *
- * Each triangle also carries what the shader needs to colour it: block id, which face (Beta's
- * numbering), the texture tile, and the biome tint for grass tops and leaves.
+ * Three groups, which the tracer treats differently:
+ *   opaque   - full cubes and lava: the hardware just takes the nearest one;
+ *   cutout   - anything whose texture has holes (leaves, glass, plants, torches, fences...): each
+ *              hit is handed back to the shader, which keeps it only where the texture pixel is solid;
+ *   clear    - water and ice: never stop a ray, only tint and dim what's behind them.
+ *
+ * Per triangle, 12 ints (vkpath.comp's Tri): block id | texture tile << 8 | kind << 16, tint,
+ * packed normal, spare, then the texture position (0..1 inside the tile) at its three corners.
  */
 final class ChunkMesher {
-    float[] verts;      // chunk-local x, y, z per corner, 4 corners per face; opaque faces first
-    int[] indices;      // 6 per face
-    int[] info;         // 2 per triangle (see vkpath.comp TriInfo)
-    int opaqueFaces, cutoutFaces;
+    static final int INTS_PER_TRI = 12;
+    static final int CUBE = 1, CROSS = 2, BOX = 3, LIQUID = 4;
+    static final int KIND_FACE = 0, KIND_CROSS = 1;
 
-    static final int CUBE = 1;
-    private static final int[][] DIR = {{-1, 0, 0}, {1, 0, 0}, {0, -1, 0}, {0, 1, 0}, {0, 0, -1}, {0, 0, 1}};
-    private static final int[] BETA_FACE = {4, 5, 0, 1, 2, 3};
-    private static final int[][][] CORNERS = {
-            {{0, 0, 0}, {0, 0, 1}, {0, 1, 1}, {0, 1, 0}},
-            {{1, 0, 0}, {1, 1, 0}, {1, 1, 1}, {1, 0, 1}},
-            {{0, 0, 0}, {1, 0, 0}, {1, 0, 1}, {0, 0, 1}},
-            {{0, 1, 0}, {0, 1, 1}, {1, 1, 1}, {1, 1, 0}},
-            {{0, 0, 0}, {0, 1, 0}, {1, 1, 0}, {1, 0, 0}},
-            {{0, 0, 1}, {1, 0, 1}, {1, 1, 1}, {0, 1, 1}},
+    /** One group: corners (x, y, z), 6 indices per square, 2 x 12 ints per square. */
+    static final class Group {
+        float[] v = new float[3 * 4 * 256];
+        int[] idx = new int[6 * 256];
+        int[] tri = new int[2 * INTS_PER_TRI * 256];
+        int quads;
+
+        void quad(float[][] p, float[][] uv, int id, int tile, int kind, int tint, float nx, float ny, float nz) {
+            if ((quads + 1) * 12 > v.length) {
+                v = java.util.Arrays.copyOf(v, v.length * 2);
+                idx = java.util.Arrays.copyOf(idx, idx.length * 2);
+                tri = java.util.Arrays.copyOf(tri, tri.length * 2);
+            }
+            int base = quads * 4;
+            for (int c = 0; c < 4; c++) { v[(base + c) * 3] = p[c][0]; v[(base + c) * 3 + 1] = p[c][1]; v[(base + c) * 3 + 2] = p[c][2]; }
+            int i = quads * 6;
+            idx[i] = base; idx[i + 1] = base + 1; idx[i + 2] = base + 2;
+            idx[i + 3] = base; idx[i + 4] = base + 2; idx[i + 5] = base + 3;
+            int n = packNormal(nx, ny, nz);
+            int[][] corners = {{0, 1, 2}, {0, 2, 3}};
+            for (int t = 0; t < 2; t++) {
+                int o = (quads * 2 + t) * INTS_PER_TRI;
+                tri[o] = id | tile << 8 | kind << 16;
+                tri[o + 1] = tint;
+                tri[o + 2] = n;
+                tri[o + 3] = 0;
+                for (int k = 0; k < 3; k++) {
+                    tri[o + 4 + k * 2] = Float.floatToRawIntBits(uv[corners[t][k]][0]);
+                    tri[o + 5 + k * 2] = Float.floatToRawIntBits(uv[corners[t][k]][1]);
+                }
+                tri[o + 10] = 0;
+                tri[o + 11] = 0;
+            }
+            quads++;
+        }
+    }
+
+    final Group opaque = new Group(), cutout = new Group(), clear = new Group();
+
+    private final byte[] ids, meta;
+    private final int[] info;
+    private final float[] boxes;
+
+    static int packNormal(float x, float y, float z) {
+        return (Math.round(x * 127) & 255) | (Math.round(y * 127) & 255) << 8 | (Math.round(z * 127) & 255) << 16;
+    }
+
+    private int id(int x, int y, int z) {
+        if (x < 0 || z < 0 || x > 15 || z > 15 || y < 0 || y > 127) return 0;
+        return ids[x << 11 | z << 7 | y] & 255;
+    }
+    private int meta(int x, int y, int z) {
+        int i = x << 11 | z << 7 | y;
+        return (i & 1) == 0 ? meta[i >> 1] & 15 : (meta[i >> 1] >> 4) & 15;
+    }
+    private int shapeAt(int x, int y, int z) {
+        int id = id(x, y, z);
+        if (id == 0) return 0;
+        return info[(id * 16 + meta(x, y, z)) * 8] & 15;
+    }
+    private static boolean clearId(int id) { return id == 8 || id == 9 || id == 79; }
+    static boolean holes(int id) { return id == 18 || id == 20 || id == 52; } // leaves, glass, spawner: see-through pixels
+    /** True if a full, solid cube is at x,y,z (hides the faces touching it). */
+    private boolean solidCube(int x, int y, int z) {
+        int id = id(x, y, z);
+        return id != 0 && !holes(id) && !clearId(id) && shapeAt(x, y, z) == CUBE;
+    }
+
+    // the six faces: Beta's face number, normal, corners on the unit cube
+    private static final int[] FACE = {0, 1, 2, 3, 4, 5};
+    private static final float[][] N = {{0, -1, 0}, {0, 1, 0}, {0, 0, -1}, {0, 0, 1}, {-1, 0, 0}, {1, 0, 0}};
+    private static final int[][][] CORNER = {
+            {{0, 0, 0}, {1, 0, 0}, {1, 0, 1}, {0, 0, 1}},   // bottom
+            {{0, 1, 0}, {0, 1, 1}, {1, 1, 1}, {1, 1, 0}},   // top
+            {{0, 0, 0}, {0, 1, 0}, {1, 1, 0}, {1, 0, 0}},   // north (-z)
+            {{0, 0, 1}, {1, 0, 1}, {1, 1, 1}, {0, 1, 1}},   // south (+z)
+            {{0, 0, 0}, {0, 0, 1}, {0, 1, 1}, {0, 1, 0}},   // west (-x)
+            {{1, 0, 0}, {1, 1, 0}, {1, 1, 1}, {1, 0, 1}},   // east (+x)
     };
 
-    static boolean cutout(int id) { return id == 18 || id == 20 || id == 52 || id == 79; } // leaves, glass, spawner, ice
+    /** pathtrace.comp's faceUV: where a block-space point lands on the face's texture. */
+    static float[] faceUV(int face, float x, float y, float z) {
+        switch (face) {
+            case 0: case 1: return new float[]{x, z};
+            case 2: return new float[]{1 - x, 1 - y};
+            case 3: return new float[]{x, 1 - y};
+            case 4: return new float[]{z, 1 - y};
+            default: return new float[]{1 - z, 1 - y};
+        }
+    }
+
+    private int tint(int word, int face, int x, int z, int[] grass, int[] foliage) {
+        int tintType = (word >> 4) & 15, tintMask = (word >> 8) & 63;
+        if ((tintMask & (1 << face)) == 0) return 0;
+        int rgb = switch (tintType) {
+            case 1 -> grass[x * 16 + z];
+            case 2 -> foliage[x * 16 + z];
+            case 3 -> 0x619961;
+            case 4 -> 0x80A755;
+            default -> 0xFFFFFF;
+        };
+        return (rgb & 0xFFFFFF) | 1 << 24;
+    }
 
     /**
-     * ids, meta: Beta's chunk arrays (index x << 11 | z << 7 | y; meta 4 bits per block).
-     * grass, foliage: 0xRRGGBB per column, index x * 16 + z. blockInfo: BlockTable's table, 8 ints per (id, meta).
+     * ids, meta: Beta's chunk arrays (index x << 11 | z << 7 | y; meta 4 bits per block). grass, foliage:
+     * 0xRRGGBB per column (x * 16 + z). blockInfo, blockBoxes: BlockTable's tables.
      */
-    ChunkMesher(byte[] ids, byte[] meta, int[] grass, int[] foliage, int[] blockInfo) {
-        for (int pass = 0; pass < 2; pass++) {
-            int op = 0, cu = 0;
-            for (int x = 0; x < 16; x++)
-                for (int z = 0; z < 16; z++)
-                    for (int y = 0; y < 128; y++) {
-                        int i = x << 11 | z << 7 | y;
-                        int id = ids[i] & 255;
-                        if (id == 0) continue;
-                        int m = (i & 1) == 0 ? meta[i >> 1] & 15 : (meta[i >> 1] >> 4) & 15;
-                        int entry = id * 16 + m;
-                        int word = blockInfo[entry * 8];
-                        if ((word & 15) != CUBE) continue;
-                        boolean cut = cutout(id);
-                        for (int d = 0; d < 6; d++) {
-                            int nx = x + DIR[d][0], ny = y + DIR[d][1], nz = z + DIR[d][2];
+    ChunkMesher(byte[] ids, byte[] meta, int[] grass, int[] foliage, int[] blockInfo, float[] blockBoxes) {
+        this.ids = ids;
+        this.meta = meta;
+        this.info = blockInfo;
+        this.boxes = blockBoxes;
+        float[][] p = new float[4][3], uv = new float[4][2];
+        for (int x = 0; x < 16; x++)
+            for (int z = 0; z < 16; z++)
+                for (int y = 0; y < 128; y++) {
+                    int id = ids[x << 11 | z << 7 | y] & 255;
+                    if (id == 0) continue;
+                    int m = meta(x, y, z);
+                    int entry = id * 16 + m;
+                    int word = info[entry * 8];
+                    int shape = word & 15;
+                    if (shape == CUBE) {
+                        Group g = clearId(id) ? clear : holes(id) ? cutout : opaque;
+                        for (int f = 0; f < 6; f++) {
+                            int nx = x + (int) N[f][0], ny = y + (int) N[f][1], nz = z + (int) N[f][2];
                             if (ny < 0) continue;
-                            if (nx >= 0 && nz >= 0 && nx < 16 && nz < 16 && ny < 128) {
-                                int ni = nx << 11 | nz << 7 | ny;
-                                int nid = ids[ni] & 255;
-                                if (nid != 0 && !cutout(nid)) {
-                                    int nm = (ni & 1) == 0 ? meta[ni >> 1] & 15 : (meta[ni >> 1] >> 4) & 15;
-                                    if ((blockInfo[(nid * 16 + nm) * 8] & 15) == CUBE) continue; // hidden behind a full cube
-                                }
+                            if (solidCube(nx, ny, nz)) continue;
+                            if (clearId(id) && id(nx, ny, nz) == id) continue; // inside a run of ice: no face
+                            int tile = info[entry * 8 + 1 + f] & 255;
+                            if (id == 2 && f >= 2 && (id(x, y + 1, z) == 78 || id(x, y + 1, z) == 80)) tile = 68; // snowy grass side
+                            for (int c = 0; c < 4; c++) {
+                                p[c][0] = x + CORNER[f][c][0]; p[c][1] = y + CORNER[f][c][1]; p[c][2] = z + CORNER[f][c][2];
+                                uv[c] = faceUV(f, CORNER[f][c][0], CORNER[f][c][1], CORNER[f][c][2]);
                             }
-                            if (pass == 1) {
-                                int f = cut ? opaqueFaces + cu : op;
-                                int face = BETA_FACE[d];
-                                int tile = blockInfo[entry * 8 + 1 + face] & 255;
-                                if (id == 2 && face >= 2 && y < 127) {
-                                    int above = ids[i + 1] & 255;
-                                    if (above == 78 || above == 80) tile = 68; // snowy grass side
-                                }
-                                int tintType = (word >> 4) & 15, tintMask = (word >> 8) & 63;
-                                int tint = 0;
-                                if ((tintMask & (1 << face)) != 0) {
-                                    int rgb = switch (tintType) {
-                                        case 1 -> grass[x * 16 + z];
-                                        case 2 -> foliage[x * 16 + z];
-                                        case 3 -> 0x619961;
-                                        case 4 -> 0x80A755;
-                                        default -> 0xFFFFFF;
-                                    };
-                                    tint = (rgb & 0xFFFFFF) | 1 << 24;
-                                }
-                                int v = f * 4;
+                            g.quad(p, uv, id, tile, KIND_FACE, tint(word, f, x, z, grass, foliage), N[f][0], N[f][1], N[f][2]);
+                        }
+                    } else if (shape == LIQUID) {
+                        boolean water = id == 8 || id == 9;
+                        Group g = water ? clear : opaque;
+                        int b = entry * 12 * 20;
+                        float top = blockBoxes[b + 5];
+                        int above = id(x, y + 1, z);
+                        boolean sameAbove = water ? (above == 8 || above == 9) : (above == 10 || above == 11);
+                        if (sameAbove) top = 1f;
+                        for (int f = 0; f < 6; f++) {
+                            int nx = x + (int) N[f][0], ny = y + (int) N[f][1], nz = z + (int) N[f][2];
+                            if (ny < 0) continue;
+                            int nid = id(nx, ny, nz);
+                            boolean sameLiquid = water ? (nid == 8 || nid == 9) : (nid == 10 || nid == 11);
+                            if (sameLiquid && !(f == 1 && top < 1f)) continue; // inside the lake: no face (a lowered top always shows)
+                            if (solidCube(nx, ny, nz) && !(f == 1 && top < 1f)) continue;
+                            int tile = info[entry * 8 + 1 + f] & 255;
+                            for (int c = 0; c < 4; c++) {
+                                float cy = CORNER[f][c][1] * top;
+                                p[c][0] = x + CORNER[f][c][0]; p[c][1] = y + cy; p[c][2] = z + CORNER[f][c][2];
+                                uv[c] = faceUV(f, CORNER[f][c][0], cy, CORNER[f][c][2]);
+                            }
+                            g.quad(p, uv, id, tile, KIND_FACE, tint(word, f, x, z, grass, foliage), N[f][0], N[f][1], N[f][2]);
+                        }
+                    } else if (shape == CROSS) {
+                        int tile = info[entry * 8 + 3] & 255;
+                        int t = tint(word, 2, x, z, grass, foliage);
+                        // two upright squares along the block's diagonals (pathtrace.comp's CROSS)
+                        float[][][] diag = {{{0, 0, 0}, {1, 0, 1}, {1, 1, 1}, {0, 1, 0}}, {{0, 0, 1}, {1, 0, 0}, {1, 1, 0}, {0, 1, 1}}};
+                        for (int k = 0; k < 2; k++) {
+                            for (int c = 0; c < 4; c++) {
+                                float lx = diag[k][c][0], ly = diag[k][c][1], lz = diag[k][c][2];
+                                p[c][0] = x + lx; p[c][1] = y + ly; p[c][2] = z + lz;
+                                uv[c][0] = k == 0 ? lx : 1 - lx;
+                                uv[c][1] = 1 - ly;
+                            }
+                            cutout.quad(p, uv, id, tile, KIND_CROSS, t, 0, 1, 0); // lit as if facing up, like the OpenGL tracer
+                        }
+                    } else if (shape == BOX) {
+                        int n = info[entry * 8 + 7];
+                        boolean boxUvFlag = ((word >> 16) & 2) != 0;
+                        for (int k = 0; k < n; k++) {
+                            int b = (entry * 12 + k) * 20;
+                            int aw = Math.round(blockBoxes[b + 3]);
+                            int cond = aw & 15;
+                            if (cond != 0) {
+                                boolean w = id(x - 1, y, z) == id, e = id(x + 1, y, z) == id;
+                                boolean ok = cond == 1 ? w : cond == 2 ? e : cond == 3 ? id(x, y, z - 1) == id : cond == 4 ? id(x, y, z + 1) == id
+                                        : cond == 5 ? (w || e) : !(w || e);
+                                if (!ok) continue;
+                            }
+                            float[] lo = {blockBoxes[b], blockBoxes[b + 1], blockBoxes[b + 2]}, hi = {blockBoxes[b + 4], blockBoxes[b + 5], blockBoxes[b + 6]};
+                            int tileOverride = blockBoxes[b + 7] > 0.5f ? Math.round(blockBoxes[b + 7]) - 1 : -1;
+                            float[] m0 = {blockBoxes[b + 8], blockBoxes[b + 9], blockBoxes[b + 10], blockBoxes[b + 11]};
+                            float[] m1 = {blockBoxes[b + 12], blockBoxes[b + 13], blockBoxes[b + 14], blockBoxes[b + 15]};
+                            float[] m2 = {blockBoxes[b + 16], blockBoxes[b + 17], blockBoxes[b + 18], blockBoxes[b + 19]};
+                            boolean tilted = m0[0] != 0 || m0[1] != 0 || m0[2] != 0;
+                            double[] inv = tilted ? invert(m0, m1, m2) : null;
+                            boolean stick = (aw & 16) != 0 || boxUvFlag;
+                            float ccx = (lo[0] + hi[0]) * 0.5f, ccz = (lo[2] + hi[2]) * 0.5f;
+                            for (int f = 0; f < 6; f++) {
+                                int tile = tileOverride >= 0 ? tileOverride : info[entry * 8 + 1 + f] & 255;
                                 for (int c = 0; c < 4; c++) {
-                                    verts[(v + c) * 3] = x + CORNERS[d][c][0];
-                                    verts[(v + c) * 3 + 1] = y + CORNERS[d][c][1];
-                                    verts[(v + c) * 3 + 2] = z + CORNERS[d][c][2];
+                                    float lx = CORNER[f][c][0] == 0 ? lo[0] : hi[0];
+                                    float ly = CORNER[f][c][1] == 0 ? lo[1] : hi[1];
+                                    float lz = CORNER[f][c][2] == 0 ? lo[2] : hi[2];
+                                    float hx = lx, hy = ly, hz = lz;
+                                    if (stick) { hx = lx - ccx + 0.5f; hy = ly - lo[1]; hz = lz - ccz + 0.5f; }
+                                    uv[c] = faceUV(f, hx, hy, hz);
+                                    if (tilted) { // block space = M^-1 * local + pivot
+                                        float wx = (float) (inv[0] * lx + inv[1] * ly + inv[2] * lz) + m0[3];
+                                        float wy = (float) (inv[3] * lx + inv[4] * ly + inv[5] * lz) + m1[3];
+                                        float wz = (float) (inv[6] * lx + inv[7] * ly + inv[8] * lz) + m2[3];
+                                        lx = wx; ly = wy; lz = wz;
+                                    }
+                                    p[c][0] = x + lx; p[c][1] = y + ly; p[c][2] = z + lz;
                                 }
-                                int k = f * 6;
-                                indices[k] = v; indices[k + 1] = v + 1; indices[k + 2] = v + 2;
-                                indices[k + 3] = v; indices[k + 4] = v + 2; indices[k + 5] = v + 3;
-                                int w0 = id | face << 8 | tile << 11;
-                                info[f * 4] = w0; info[f * 4 + 1] = tint; info[f * 4 + 2] = w0; info[f * 4 + 3] = tint;
+                                float nx = N[f][0], ny = N[f][1], nz = N[f][2];
+                                if (tilted) { // normal turned back with M's transpose (as the OpenGL tracer does)
+                                    float tx = m0[0] * nx + m1[0] * ny + m2[0] * nz, ty = m0[1] * nx + m1[1] * ny + m2[1] * nz, tz = m0[2] * nx + m1[2] * ny + m2[2] * nz;
+                                    float len = (float) Math.sqrt(tx * tx + ty * ty + tz * tz);
+                                    nx = tx / len; ny = ty / len; nz = tz / len;
+                                }
+                                cutout.quad(p, uv, id, tile, KIND_FACE, tint(word, f, x, z, grass, foliage), nx, ny, nz);
                             }
-                            if (cut) cu++; else op++;
                         }
                     }
-            if (pass == 0) {
-                opaqueFaces = op;
-                cutoutFaces = cu;
-                int faces = Math.max(1, op + cu);
-                verts = new float[faces * 12];
-                indices = new int[faces * 6];
-                info = new int[faces * 4];
-            }
-        }
+                }
+    }
+
+    /** Inverse of the 3 x 3 matrix with rows m0, m1, m2 (xyz), row-major. */
+    private static double[] invert(float[] r0, float[] r1, float[] r2) {
+        double a = r0[0], b = r0[1], c = r0[2], d = r1[0], e = r1[1], f = r1[2], g = r2[0], h = r2[1], i = r2[2];
+        double A = e * i - f * h, B = -(d * i - f * g), C = d * h - e * g;
+        double det = a * A + b * B + c * C;
+        if (Math.abs(det) < 1e-9) det = 1e-9;
+        return new double[]{A / det, -(b * i - c * h) / det, (b * f - c * e) / det,
+                B / det, (a * i - c * g) / det, -(a * f - c * d) / det,
+                C / det, -(a * h - b * g) / det, (a * e - b * d) / det};
     }
 }

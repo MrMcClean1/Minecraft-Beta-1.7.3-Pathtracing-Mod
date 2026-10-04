@@ -8,7 +8,7 @@
 // faces (one small tree per chunk, plus one tree over all the chunks, rebuilt every frame).
 //
 // The lighting code below is copied from pathtrace.comp; keep the two in step.
-// Not here yet: non-cube blocks (plants, torches, slabs, fences...), water and glass, mobs.
+// Not here yet: mobs (Beta still draws them on top in this view).
 #extension GL_EXT_ray_query : require
 #extension GL_EXT_buffer_reference : require
 #extension GL_EXT_shader_explicit_arithmetic_types_int64 : require
@@ -20,14 +20,17 @@ layout(set = 0, binding = 2, rgba16f) uniform writeonly image2D outSkyFog;
 layout(set = 0, binding = 3, rgba16f) uniform writeonly image2D outAlbedo;
 layout(set = 0, binding = 4, rgba16f) uniform writeonly image2D outExtra;
 layout(set = 0, binding = 5, rgba16f) uniform writeonly image2D outGeom;
+layout(set = 0, binding = 12, rgba16f) uniform writeonly image2D outGeom2; // geometry alternates between two pictures (this frame, last frame)
 layout(set = 0, binding = 6, r32f)    uniform writeonly image2D outDepth;
 layout(set = 0, binding = 7, std140) uniform Params {
     vec4 v[11];
-    ivec4 iv[2];
+    ivec4 iv[3];
 } P;
 layout(set = 0, binding = 8, std430) readonly buffer Lights { vec4 lights[]; };
-// per triangle: x = block id | Beta face << 8 | atlas tile << 11, y = tint colour (0xRRGGBB) | 1 << 24 if tinted
-layout(buffer_reference, std430, buffer_reference_align = 8) readonly buffer TriInfo { uvec2 tri[]; };
+// per triangle (ChunkMesher): id | tile << 8 | kind << 16, tint (0xRRGGBB | 1 << 24 if tinted), packed normal, spare,
+// then the texture position at its 3 corners (6 floats), 2 spare
+struct Tri { uvec4 a; vec2 uv0; vec2 uv1; vec2 uv2; vec2 pad; };
+layout(buffer_reference, std430, buffer_reference_align = 16) readonly buffer TriInfo { Tri tri[]; };
 struct ChunkRef { uint64_t info; uint cutoutBase; uint pad; };
 layout(set = 0, binding = 9, std430) readonly buffer Chunks { ChunkRef chunks[]; };
 layout(set = 0, binding = 10) uniform sampler2D uAtlas;
@@ -60,6 +63,9 @@ layout(set = 0, binding = 11) uniform sampler2D uClouds;
 #define uLightCount   P.iv[0].w
 #define uCamBlock     P.iv[1].xyz
 #define uDebugMask    P.iv[1].w
+#define uGeomIndex    P.iv[2].x
+const uint MASK_SOLID = 1u, MASK_CLEAR = 2u;
+const uint KIND_CROSS = 1u;
 
 const float PI = 3.14159265;
 const vec3 FACE_N[6] = vec3[](vec3(0, -1, 0), vec3(0, 1, 0), vec3(0, 0, -1), vec3(0, 0, 1), vec3(-1, 0, 0), vec3(1, 0, 0));
@@ -107,51 +113,92 @@ vec3 emission(uint id) {
 }
 
 // ---------------------------------------------------------------- hardware ray queries
-struct Hit { bool hit; float t; vec3 n; vec3 albedo; uint id; };
+// Two passes per ray: solid things first (full cubes; then anything with see-through pixels, where the
+// shader checks the pixel), then water and ice up to what the first pass hit, which only tint and dim.
+struct Hit {
+    bool hit; float t; vec3 n; vec3 albedo; uint id; float glow;
+    vec3 transmit;                                        // colour that got through water/ice on the way
+    bool water; vec3 waterColor; float waterAlpha; float waterT; // first water/ice surface (camera rays)
+};
 
-uvec2 triInfo(uint chunk, uint geometry, uint prim) {
-    ChunkRef c = chunks[chunk];
+Tri triAt(uint index, uint geometry, uint prim) {
+    ChunkRef c = chunks[index];
     return TriInfo(c.info).tri[(geometry == 1u ? c.cutoutBase : 0u) + prim];
 }
-
-// texture colour at a point on a block face; a = see-through or not
-vec4 surface(uvec2 info, vec3 p) {
-    int face = int((info.x >> 8) & 7u);
-    vec3 n = FACE_N[face];
-    vec3 cell = floor(p - n * 0.5);
-    vec4 tex = atlas(info.x >> 11, faceUV(face, p - cell));
-    if ((info.y & (1u << 24)) != 0u) tex.rgb *= vec3((info.y >> 16) & 255u, (info.y >> 8) & 255u, info.y & 255u) / 255.0;
+vec3 unpackNormal(uint p) {
+    return normalize(vec3(float(int(p << 24) >> 24), float(int(p << 16) >> 24), float(int(p << 8) >> 24)));
+}
+vec4 texel(Tri t, vec2 bary) {
+    vec2 uv = t.uv0 * (1.0 - bary.x - bary.y) + t.uv1 * bary.x + t.uv2 * bary.y;
+    vec4 tex = atlas((t.a.x >> 8) & 255u, uv);
+    if ((t.a.y & (1u << 24)) != 0u) tex.rgb *= vec3((t.a.y >> 16) & 255u, (t.a.y >> 8) & 255u, t.a.y & 255u) / 255.0;
     return tex;
 }
+// A see-through face counts only where the ray goes into its block through it, like the OpenGL grid walk,
+// which only looks at a cell's entry side (two leaf blocks touching share one face, not two).
+bool counts(Tri t, vec3 d) { return ((t.a.x >> 16) & 255u) == KIND_CROSS || dot(d, unpackNormal(t.a.z)) < 0.0; }
 
-// Faces with see-through pixels (leaves, glass) are "not opaque" to the hardware: it hands each one
-// it crosses back to us, and we accept it only where the texture pixel is solid.
-Hit trace(vec3 o, vec3 d, float maxT, bool anyHit) {
+const vec3 WATER_ABSORB = vec3(0.55, 0.32, 0.10); // per block travelled, as pathtrace.comp
+
+Hit trace(vec3 o, vec3 d, float maxT, bool anyHit, bool primary) {
+    Hit h;
+    h.hit = false; h.t = maxT; h.n = vec3(0, 1, 0); h.albedo = vec3(0.0); h.id = 0u; h.glow = 1.0;
+    h.transmit = vec3(1.0); h.water = false; h.waterColor = vec3(0.0); h.waterAlpha = 0.0; h.waterT = 0.0;
+
     rayQueryEXT q;
-    uint flags = anyHit ? gl_RayFlagsTerminateOnFirstHitEXT : gl_RayFlagsNoneEXT;
-    rayQueryInitializeEXT(q, uScene, flags, 0xFF, o, 0.0, d, maxT);
+    rayQueryInitializeEXT(q, uScene, anyHit ? gl_RayFlagsTerminateOnFirstHitEXT : gl_RayFlagsNoneEXT, MASK_SOLID, o, 0.0, d, maxT);
     while (rayQueryProceedEXT(q)) {
         if (rayQueryGetIntersectionTypeEXT(q, false) == gl_RayQueryCandidateIntersectionTriangleEXT) {
-            uvec2 info = triInfo(rayQueryGetIntersectionInstanceCustomIndexEXT(q, false), rayQueryGetIntersectionGeometryIndexEXT(q, false),
-                                 rayQueryGetIntersectionPrimitiveIndexEXT(q, false));
-            float tc = rayQueryGetIntersectionTEXT(q, false);
-            if (surface(info, o + d * tc).a >= 0.5) rayQueryConfirmIntersectionEXT(q);
+            Tri t = triAt(rayQueryGetIntersectionInstanceCustomIndexEXT(q, false), rayQueryGetIntersectionGeometryIndexEXT(q, false),
+                          rayQueryGetIntersectionPrimitiveIndexEXT(q, false));
+            if (counts(t, d) && texel(t, rayQueryGetIntersectionBarycentricsEXT(q, false)).a >= 0.5) rayQueryConfirmIntersectionEXT(q);
         }
     }
-    Hit h;
-    h.hit = rayQueryGetIntersectionTypeEXT(q, true) == gl_RayQueryCommittedIntersectionTriangleEXT;
-    h.t = maxT; h.n = vec3(0, 1, 0); h.albedo = vec3(0.0); h.id = 0u;
-    if (h.hit && !anyHit) {
-        uvec2 info = triInfo(rayQueryGetIntersectionInstanceCustomIndexEXT(q, true), rayQueryGetIntersectionGeometryIndexEXT(q, true),
-                             rayQueryGetIntersectionPrimitiveIndexEXT(q, true));
+    if (rayQueryGetIntersectionTypeEXT(q, true) == gl_RayQueryCommittedIntersectionTriangleEXT) {
+        h.hit = true;
         h.t = rayQueryGetIntersectionTEXT(q, true);
-        h.n = FACE_N[(info.x >> 8) & 7u];
-        h.albedo = srgbToLinear(surface(info, o + d * h.t).rgb);
-        h.id = info.x & 255u;
+        if (!anyHit) {
+            Tri t = triAt(rayQueryGetIntersectionInstanceCustomIndexEXT(q, true), rayQueryGetIntersectionGeometryIndexEXT(q, true),
+                          rayQueryGetIntersectionPrimitiveIndexEXT(q, true));
+            vec4 tex = texel(t, rayQueryGetIntersectionBarycentricsEXT(q, true));
+            h.n = unpackNormal(t.a.z);
+            h.albedo = srgbToLinear(tex.rgb);
+            h.id = t.a.x & 255u;
+            bool flame = h.id == 50u || h.id == 51u || h.id == 76u;
+            h.glow = flame ? smoothstep(0.55, 0.85, max(tex.r, max(tex.g, tex.b))) : 1.0;
+        }
     }
+    if (h.hit && anyHit) return h; // a shadow ray stopped by something solid: no need to look at water
+
+    // water and ice in front of what was hit (or to maxT): each surface the ray goes into tints it,
+    // and every block of water it passes through dims it, more in red than in blue
+    float tEnd = h.hit ? h.t : maxT;
+    rayQueryInitializeEXT(q, uScene, gl_RayFlagsNoneEXT, MASK_CLEAR, o, 0.0, d, tEnd);
+    float enterSum = 0.0, exitSum = 0.0;
+    int enters = 0, exits = 0;
+    while (rayQueryProceedEXT(q)) {
+        if (rayQueryGetIntersectionTypeEXT(q, false) != gl_RayQueryCandidateIntersectionTriangleEXT) continue;
+        float tc = rayQueryGetIntersectionTEXT(q, false);
+        Tri t = triAt(rayQueryGetIntersectionInstanceCustomIndexEXT(q, false), 0u, rayQueryGetIntersectionPrimitiveIndexEXT(q, false));
+        uint id = t.a.x & 255u;
+        bool isWater = id == 8u || id == 9u;
+        if (dot(d, unpackNormal(t.a.z)) < 0.0) {             // going in
+            vec4 tex = texel(t, rayQueryGetIntersectionBarycentricsEXT(q, false));
+            vec3 alb = srgbToLinear(tex.rgb);
+            float a = clamp(tex.a, 0.35, 0.9);
+            h.transmit *= mix(vec3(1.0), alb * 1.4, a);
+            if (isWater) { enterSum += tc; enters++; }
+            if (primary && (!h.water || tc < h.waterT)) { h.water = true; h.waterColor = alb; h.waterAlpha = a; h.waterT = tc; }
+        } else if (isWater) {                                  // coming out
+            exitSum += tc; exits++;
+        }
+    }
+    // water path length: every exit minus every entry, plus the end of the ray if it's still underwater there
+    float waterLen = exitSum - enterSum + float(max(enters - exits, 0)) * tEnd;
+    if (enters + exits > 0) h.transmit *= exp(-WATER_ABSORB * max(waterLen, 0.0));
     return h;
 }
-bool blocked(vec3 o, vec3 d, float maxT) { return trace(o, d, maxT, true).hit; }
+bool blocked(vec3 o, vec3 d, float maxT) { return trace(o, d, maxT, true, false).hit; }
 
 // ---------------------------------------------------------------- sky, sun, clouds (as pathtrace.comp)
 float sunUp() { return smoothstep(-0.03, 0.18, uSunDir.y); }
@@ -231,7 +278,8 @@ vec3 sunAndMoon(vec3 p, vec3 n, float maxT) {
     if (cosN > 0.0 && max(light.r, light.b) > 0.0) {
         vec3 l = coneSample(dir, 0.99985);
         float k = day ? mix(uLowSunK, 1.0, smoothstep(0.1, 0.5, uSunDir.y)) : 1.0;
-        if (!blocked(p + n * 1e-3, l, maxT)) result = light * pow(cosN, k) * (1.0 - uCloudShadow * cloudCover(p, l));
+        Hit s = trace(p + n * 1e-3, l, maxT, true, false);
+        if (!s.hit) result = light * s.transmit * pow(cosN, k) * (1.0 - uCloudShadow * cloudCover(p, l));
     }
     return result;
 }
@@ -267,8 +315,9 @@ vec3 blockLights(vec3 p, vec3 n) {
     vec3 l = toL / dist;
     vec3 contrib = chosenCol * max(dot(n, l), 0.0) / (max(dist * dist, 0.25) + 1.0);
     // the light block itself is solid in the tree, so stop a little short of it
-    if (blocked(p + n * 1e-3, l, max(dist - 0.6, 0.0))) return vec3(0.0);
-    return contrib * (wSum / float(M)) / chosenPHat;
+    Hit s = trace(p + n * 1e-3, l, max(dist - 0.6, 0.0), true, false);
+    if (s.hit) return vec3(0.0);
+    return contrib * s.transmit * (wSum / float(M)) / chosenPHat;
 }
 
 void main() {
@@ -279,47 +328,55 @@ void main() {
     float aspect = float(uResolution.x) / float(uResolution.y);
     vec3 d = normalize(uCamForward + ndc.x * uTanHalfFov * aspect * uCamRight + ndc.y * uTanHalfFov * uCamUp);
 
-    Hit h = trace(uCamFrac, d, uMaxDist, false);
+    Hit h = trace(uCamFrac, d, uMaxDist, false, true);
     vec3 light = vec3(0.0), albedo = vec3(0.0), extra = vec3(0.0);
     vec4 geom = vec4(0.0), skyFog = vec4(0.0);
     if (!h.hit) {
-        extra = skyView(d);
+        extra = skyView(d) * h.transmit;
         skyFog = vec4(extra, 1.0);
     } else {
         vec3 p = uCamFrac + d * h.t;
         vec3 n = h.n;
         if (dot(n, d) > 0.0) n = -n;
-        vec3 emit = emission(h.id) * h.albedo * 1.5;
+        vec3 emit = emission(h.id) * h.albedo * 1.5 * h.glow;
         vec3 direct = ((uDebugMask & 1) == 0 ? sunAndMoon(p, n, 256.0) : vec3(0.0))
                     + ((uDebugMask & 2) == 0 ? blockLights(p, n) : vec3(0.0));
         vec3 bdir = cosineSample(n);
         vec3 indirect = vec3(0.0);
         if ((uDebugMask & 4) == 0) {
-            Hit b = trace(p + n * 1e-3, bdir, 96.0, false);
+            Hit b = trace(p + n * 1e-3, bdir, 96.0, false, false);
             if (!b.hit) {
                 vec3 sky = skyRadiance(bdir);
                 sky = mix(vec3(dot(sky, vec3(0.2126, 0.7152, 0.0722))), sky, uSkySat);
-                indirect = sky * (0.25 + 0.75 * uDaylight) * mix(1.0, uSkyFill, uDaylight) * (1.0 - 0.4 * uCloudShadow * cloudCover(p, bdir));
+                indirect = sky * (0.25 + 0.75 * uDaylight) * mix(1.0, uSkyFill, uDaylight) * b.transmit * (1.0 - 0.4 * uCloudShadow * cloudCover(p, bdir));
             } else {
                 vec3 bp = p + n * 1e-3 + bdir * b.t;
                 vec3 bn = b.n;
                 if (dot(bn, bdir) > 0.0) bn = -bn;
-                indirect = emission(b.id) * b.albedo * 1.5 + b.albedo * ((uDebugMask & 8) == 0 ? sunAndMoon(bp, bn, 128.0) : vec3(0.0));
+                indirect = (emission(b.id) * b.albedo * 1.5 * b.glow + b.albedo * ((uDebugMask & 8) == 0 ? sunAndMoon(bp, bn, 128.0) : vec3(0.0))) * b.transmit;
             }
         }
         light = direct + indirect + vec3(uAmbient);
         float lum = dot(light, vec3(0.2126, 0.7152, 0.0722));
         if (lum > 12.0) light *= 12.0 / lum;
-        albedo = h.albedo;
-        extra = emit;
+        albedo = h.albedo * h.transmit;
+        extra = emit * h.transmit;
         geom = vec4(octEncode(n), h.t, 1.0);
         float fog = clamp((h.t - uFogStart) / (uFogEnd - uFogStart), 0.0, 1.0);
         skyFog = vec4(skyRadiance(d), fog);
     }
+    // water surface: its own colour lit by sky and sun, laid over what's beneath (as pathtrace.comp)
+    if (h.water) {
+        float a = h.waterAlpha * 0.85;
+        vec3 surf = h.waterColor * (skyRadiance(vec3(0, 1, 0)) * (0.25 + 0.75 * uDaylight) + sunLight() * max(uSunDir.y, 0.0)) * 0.26;
+        albedo *= 1.0 - a;
+        extra = mix(extra, surf, a);
+        if (!h.hit) skyFog.rgb = mix(skyFog.rgb, surf, a);
+    }
     imageStore(outLight, px, vec4(max(light, vec3(0.0)), 1.0));
     imageStore(outAlbedo, px, vec4(albedo, 1.0));
     imageStore(outExtra, px, vec4(max(extra, vec3(0.0)), 1.0));
-    imageStore(outGeom, px, geom);
-    imageStore(outDepth, px, vec4(h.hit ? h.t : -1.0));
+    if (uGeomIndex == 0) imageStore(outGeom, px, geom); else imageStore(outGeom2, px, geom);
+    imageStore(outDepth, px, vec4(h.water ? h.waterT : (h.hit ? h.t : -1.0)));
     imageStore(outSkyFog, px, max(skyFog, vec4(0.0)));
 }

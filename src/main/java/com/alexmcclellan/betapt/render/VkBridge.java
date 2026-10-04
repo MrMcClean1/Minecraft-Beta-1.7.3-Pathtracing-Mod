@@ -137,10 +137,10 @@ public final class VkBridge {
 
     /**
      * Traces one frame with the hardware tracer. Sends Vulkan any chunks that changed since last
-     * time (up to CHUNKS_PER_FRAME), then traces. Returns the six OpenGL textures it wrote (light,
-     * sky/fog, albedo, extra, geometry, depth) or null if it can't run (reason in liveError).
+     * time (up to CHUNKS_PER_FRAME), then traces. Returns the OpenGL textures it wrote (light, sky/fog,
+     * albedo, extra, geometry A, depth, geometry B) or null if it can't run (reason in liveError).
      */
-    public static int[] liveTrace(Minecraft mc, VoxelWorld voxels, int[] blockInfo, int w, int h,
+    public static int[] liveTrace(Minecraft mc, VoxelWorld voxels, int[] blockInfo, float[] blockBoxes, int w, int h,
                                   float[] params, int[] iparams, float[] lights) {
         if (liveFailed) return null;
         try {
@@ -153,6 +153,7 @@ public final class VkBridge {
                     in.put("atlas", BlockPalette.ATLAS); in.put("atlasW", BlockPalette.ATLAS_W); in.put("atlasH", BlockPalette.ATLAS_H);
                     in.put("clouds", clouds(mc));
                     in.put("blockInfo", blockInfo);
+                    in.put("blockBox", blockBoxes);
                     live = c.getMethod("open", Map.class).invoke(null, in);
                     mTrace = c.getMethod("trace", float[].class, int[].class, float[].class);
                     mSetChunk = c.getMethod("setChunk", int.class, int.class, int.class, byte[].class, byte[].class, int[].class, int[].class);
