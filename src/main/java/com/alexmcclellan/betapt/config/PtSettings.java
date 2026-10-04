@@ -33,6 +33,7 @@ public final class PtSettings {
             pt.denoise = Boolean.parseBoolean(p.getProperty("denoise", Boolean.toString(pt.denoise)));
             pt.renderScale = clamp(Float.parseFloat(p.getProperty("renderScale", Float.toString(pt.renderScale))), 0.5f, 1f);
             pt.entityShadows = Boolean.parseBoolean(p.getProperty("mobShadows", Boolean.toString(pt.entityShadows)));
+            pt.upscaler = "basic".equalsIgnoreCase(p.getProperty("upscaler", "fsr")) ? PathTracer.UPSCALER_BASIC : PathTracer.UPSCALER_FSR;
             pt.sharpen = clamp(Float.parseFloat(p.getProperty("sharpen", Float.toString(pt.sharpen))), 0f, 1f);
         } catch (Exception e) {
             BetaPT.LOGGER.error("Could not read {}", f, e);
@@ -47,6 +48,7 @@ public final class PtSettings {
         p.setProperty("denoise", Boolean.toString(pt.denoise));
         p.setProperty("renderScale", Float.toString(pt.renderScale));
         p.setProperty("sharpen", Float.toString(pt.sharpen));
+        p.setProperty("upscaler", pt.upscaler == PathTracer.UPSCALER_BASIC ? "basic" : "fsr");
         p.setProperty("mobShadows", Boolean.toString(pt.entityShadows));
         try {
             Files.createDirectories(file().getParent());

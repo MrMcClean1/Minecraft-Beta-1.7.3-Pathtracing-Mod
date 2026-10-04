@@ -118,6 +118,9 @@ public final class AutoTest {
             new Probe("render scale 75%", 0, false, 0.75f, "scale-75"),
             new Probe("render scale 67%", 0, false, 0.67f, "scale-67"),
             new Probe("render scale 50%", 0, false, 0.5f, "scale-50"),
+            // M8: the same with the M7 basic upscaler (Catmull-Rom + RCAS) instead of FSR 3.1, for comparison
+            new Probe("basic upscaler, 100%", 64, false, 1f, "basic-100"),
+            new Probe("basic upscaler, 67%", 64, false, 0.67f, "basic-67"),
             // Far render distance (Beta's option 0: 256 blocks, vs Normal's 128): rays travel twice as far
             new Probe("Far distance, 100%", 0, false, 1f, "far-100", 0),
             new Probe("Far distance, 75%", 0, false, 0.75f, null, 0),
@@ -135,7 +138,8 @@ public final class AutoTest {
         }
         int vd = PROBES[probeIndex].viewDistance;
         mc.options.viewDistance = vd >= 0 ? vd : probeSavedViewDistance;
-        PathTracer.INSTANCE.debugMask = PROBES[probeIndex].mask & ~32;
+        PathTracer.INSTANCE.debugMask = PROBES[probeIndex].mask & ~(32 | 64);
+        PathTracer.INSTANCE.upscaler = (PROBES[probeIndex].mask & 64) != 0 ? PathTracer.UPSCALER_BASIC : PathTracer.UPSCALER_FSR;
         PathTracer.INSTANCE.entityShadows = (PROBES[probeIndex].mask & 32) == 0;
         PathTracer.INSTANCE.legacyFrame = PROBES[probeIndex].legacy;
         PathTracer.INSTANCE.renderScale = PROBES[probeIndex].scale;
@@ -211,8 +215,9 @@ public final class AutoTest {
                     // tracer can't draw them until M6) and could attack the locked-in-place player.
                     // The test always runs with the default look, so runs stay comparable; your menu settings come back after.
                     savedLook = new float[]{PathTracer.INSTANCE.realism, PathTracer.INSTANCE.brightness, PathTracer.INSTANCE.denoise ? 1 : 0,
-                            PathTracer.INSTANCE.renderScale, PathTracer.INSTANCE.sharpen};
+                            PathTracer.INSTANCE.renderScale, PathTracer.INSTANCE.sharpen, PathTracer.INSTANCE.upscaler};
                     PathTracer.INSTANCE.renderScale = 1f;
+                    PathTracer.INSTANCE.upscaler = PathTracer.UPSCALER_FSR;
                     PathTracer.INSTANCE.sharpen = 0.5f;
                     savedMobShadows = PathTracer.INSTANCE.entityShadows;
                     PathTracer.INSTANCE.entityShadows = true;
@@ -260,6 +265,7 @@ public final class AutoTest {
                     MC_W = mc.displayWidth;
                     MC_H = mc.displayHeight;
                     summarize(pt ? "Path tracer" : "Vanilla", pt);
+                    if (pt) report.append("Upscaler: ").append(PathTracer.INSTANCE.fsrActive ? "AMD FSR 3.1 (OpenGL port)" : "basic (FSR 3.1 did not run, see latest.log)").append('\n');
                     screenshot(mc, pt ? "pathtracer" : "vanilla");
                     captureHudNext = true; // afterHud() grabs the same frame with the HUD drawn, then moves on
                     mc.options.debugHud = true; // the HUD (drawn after this) shows our F3 lines; the world was drawn without ID labels
@@ -280,6 +286,7 @@ public final class AutoTest {
                         PathTracer.INSTANCE.debugMask = 0;
                         PathTracer.INSTANCE.legacyFrame = false;
                         PathTracer.INSTANCE.renderScale = 1f;
+                        PathTracer.INSTANCE.upscaler = PathTracer.UPSCALER_FSR;
                         PathTracer.INSTANCE.entityShadows = true;
                         mc.options.viewDistance = probeSavedViewDistance;
                         // one frame with the denoiser off, to compare with the raw 1-sample image
@@ -905,6 +912,7 @@ public final class AutoTest {
             PathTracer.INSTANCE.denoise = savedLook[2] != 0;
             PathTracer.INSTANCE.renderScale = savedLook[3];
             PathTracer.INSTANCE.sharpen = savedLook[4];
+            PathTracer.INSTANCE.upscaler = (int) savedLook[5];
             PathTracer.INSTANCE.entityShadows = savedMobShadows;
             savedLook = null;
         }

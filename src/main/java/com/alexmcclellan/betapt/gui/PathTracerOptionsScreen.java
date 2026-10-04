@@ -35,8 +35,9 @@ public class PathTracerOptionsScreen extends Screen {
         this.buttons.add(new PtSlider(7, right, top + 48, pt.sharpen, 20,
                 v -> "Sharpening: " + (v < 0.001f ? "OFF" : Math.round(v * 100) + "%"), v -> pt.sharpen = v));
         this.buttons.add(new ButtonWidget(8, left, top + 72, 150, 20, mobText()));
-        this.buttons.add(new ButtonWidget(5, right, top + 72, 150, 20, "Reset to defaults"));
-        this.buttons.add(new ButtonWidget(200, this.width / 2 - 100, top + 168, 200, 20, "Done"));
+        this.buttons.add(new ButtonWidget(9, right, top + 72, 150, 20, upscalerText()));
+        this.buttons.add(new ButtonWidget(5, left, top + 96, 150, 20, "Reset to defaults"));
+        this.buttons.add(new ButtonWidget(200, this.width / 2 - 100, top + 176, 200, 20, "Done"));
     }
 
     static String lookName(float v) {
@@ -48,6 +49,7 @@ public class PathTracerOptionsScreen extends Screen {
 
     private String enabledText() { return "Path tracer: " + (PathTracer.INSTANCE.enabled ? "ON" : "OFF"); }
     private String mobText() { return "Path-traced mobs: " + (PathTracer.INSTANCE.entityShadows ? "ON" : "OFF"); }
+    private String upscalerText() { return "Upscaler: " + (PathTracer.INSTANCE.upscaler == PathTracer.UPSCALER_FSR ? "AMD FSR 3.1" : "Basic"); }
     private String denoiseText() { return "Denoiser: " + (PathTracer.INSTANCE.denoise ? "ON" : "OFF"); }
 
     @Override
@@ -57,6 +59,7 @@ public class PathTracerOptionsScreen extends Screen {
             case 1 -> { pt.enabled = !pt.enabled; b.text = enabledText(); }
             case 2 -> { pt.denoise = !pt.denoise; b.text = denoiseText(); }
             case 8 -> { pt.entityShadows = !pt.entityShadows; b.text = mobText(); }
+            case 9 -> { pt.upscaler = pt.upscaler == PathTracer.UPSCALER_FSR ? PathTracer.UPSCALER_BASIC : PathTracer.UPSCALER_FSR; b.text = upscalerText(); }
             case 5 -> {
                 pt.realism = PathTracer.DEFAULT_REALISM;
                 pt.brightness = 1f;
@@ -64,6 +67,7 @@ public class PathTracerOptionsScreen extends Screen {
                 pt.renderScale = 1f;
                 pt.sharpen = 0.5f;
                 pt.entityShadows = true;
+                pt.upscaler = PathTracer.UPSCALER_FSR;
                 this.init(); // rebuild the widgets so they show the new values
             }
             case 200 -> {
@@ -78,10 +82,10 @@ public class PathTracerOptionsScreen extends Screen {
     public void render(int mouseX, int mouseY, float delta) {
         this.renderBackground();
         this.drawCenteredTextWithShadow(this.textRenderer, "Path Tracer Settings", this.width / 2, 20, 0xFFFFFF);
-        int y = this.height / 6 + 100;
+        int y = this.height / 6 + 124;
         this.drawCenteredTextWithShadow(this.textRenderer, "Look: Beta keeps Beta's brightness, nights and soft shadows.", this.width / 2, y, 0xA0A0A0);
         this.drawCenteredTextWithShadow(this.textRenderer, "Realistic: real moonlight, pitch-black caves, strong eye adjustment.", this.width / 2, y + 11, 0xA0A0A0);
-        this.drawCenteredTextWithShadow(this.textRenderer, "Render scale: below 100% traces fewer pixels (faster) and upscales.", this.width / 2, y + 22, 0xA0A0A0);
+        this.drawCenteredTextWithShadow(this.textRenderer, "Render scale: below 100% traces fewer pixels (faster); FSR 3.1 rebuilds the detail.", this.width / 2, y + 22, 0xA0A0A0);
         this.drawCenteredTextWithShadow(this.textRenderer, "Hotkeys: F7 path tracer, F9 denoiser, F10 look.", this.width / 2, y + 39, 0xA0A0A0);
         super.render(mouseX, mouseY, delta);
     }

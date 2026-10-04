@@ -82,6 +82,20 @@ public final class PathTracer {
     public boolean entityShadows = true;
     public int entityCount;
     private int upscaleProgram, rcasProgram;
+    /** M8: which upscaler turns the render-scale picture into the window picture. */
+    public static final int UPSCALER_FSR = 0, UPSCALER_BASIC = 1;
+    public int upscaler = UPSCALER_FSR;
+    private final Fsr3 fsr = new Fsr3();
+    private int fsrInputsProgram;
+    private int fsrDepth, fsrMotion;                 // render-size inputs FSR needs (fsr_inputs.comp)
+    private float jitX, jitY, prevJitX, prevJitY;    // sub-pixel camera nudge this frame and last (FSR only)
+    private int jitterFrame;
+    private Camera fsrPrevCam;
+    private float fsrPrevTan;
+    private long fsrLastNanos;
+    /** True when the last frame was upscaled by FSR 3.1 (for F3 and the test report). */
+    public boolean fsrActive;
+    private static final float FSR_NEAR = 0.05f;
     private int upImage, outImage;  // window-sized: upscaled, then sharpened
     private int presentTex;         // whichever image ends up on screen this frame
     private GpuTimer timer;
@@ -119,6 +133,7 @@ public final class PathTracer {
         presentVao = GL30.glGenVertexArrays();
         temporalProgram = ShaderUtil.loadCompute("temporal.comp");
         atrousProgram = ShaderUtil.loadCompute("atrous.comp");
+        fsrInputsProgram = ShaderUtil.loadCompute("fsr_inputs.comp"); // 0 = FSR unavailable, basic upscaler used
         if (program == 0 || traceProgram == 0 || pathProgram == 0 || exposureProgram == 0 || tonemapProgram == 0
                 || temporalProgram == 0 || atrousProgram == 0 || presentProgram == 0 || upscaleProgram == 0 || rcasProgram == 0) {
             broken = true;
@@ -141,6 +156,8 @@ public final class PathTracer {
             GL11.glDeleteTextures(hdr);
             GL11.glDeleteTextures(skyFog);
             GL11.glDeleteTextures(depthTex);
+            GL11.glDeleteTextures(fsrDepth);
+            GL11.glDeleteTextures(fsrMotion);
             for (int t : new int[]{light, albedoTex, extraTex, geom[0], geom[1], accum[0], accum[1], moments[0], moments[1], filt[0], filt[1]})
                 GL11.glDeleteTextures(t);
             GL30.glDeleteFramebuffers(fbo);
@@ -167,6 +184,12 @@ public final class PathTracer {
         depthTex = GL11.glGenTextures();
         GL11.glBindTexture(GL11.GL_TEXTURE_2D, depthTex);
         GL42.glTexStorage2D(GL11.GL_TEXTURE_2D, 1, GL30.GL_R32F, w, h);
+        fsrDepth = GL11.glGenTextures();
+        GL11.glBindTexture(GL11.GL_TEXTURE_2D, fsrDepth);
+        GL42.glTexStorage2D(GL11.GL_TEXTURE_2D, 1, GL30.GL_R32F, w, h);
+        fsrMotion = GL11.glGenTextures();
+        GL11.glBindTexture(GL11.GL_TEXTURE_2D, fsrMotion);
+        GL42.glTexStorage2D(GL11.GL_TEXTURE_2D, 1, GL30.GL_RG16F, w, h);
         GL11.glBindTexture(GL11.GL_TEXTURE_2D, 0);
         for (int i = 0; i < 2; i++) {
             geom[i] = newImage(w, h); accum[i] = newImage(w, h); moments[i] = newImage(w, h); filt[i] = newImage(w, h);
@@ -254,6 +277,39 @@ public final class PathTracer {
         GL20.glUniform3f(loc(p, "uCamRight"), cam.rx, cam.ry, cam.rz);
         GL20.glUniform3f(loc(p, "uCamUp"), cam.ux, cam.uy, cam.uz);
         GL20.glUniform1f(loc(p, "uTanHalfFov"), tanHalfFov);
+        GL20.glUniform2f(loc(p, "uJitter"), jitX, jitY);
+    }
+
+    /**
+     * M8: FSR 3.1. First fsr_inputs.comp turns ray distances into the depth and motion
+     * vectors FSR wants, then Fsr3 runs AMD's passes. Returns false if FSR can't run (the
+     * caller then uses the basic upscaler).
+     */
+    private boolean fsrUpscale(Camera cam, long now) {
+        boolean reset = fsrPrevCam == null || now - fsrLastNanos > 250_000_000L
+                || Math.abs(cam.x - fsrPrevCam.x) + Math.abs(cam.y - fsrPrevCam.y) + Math.abs(cam.z - fsrPrevCam.z) > 8.0;
+        Camera pc = fsrPrevCam != null && !reset ? fsrPrevCam : cam;
+        GL20.glUseProgram(fsrInputsProgram);
+        cameraUniforms(fsrInputsProgram, cam);
+        GL20.glUniform3f(loc(fsrInputsProgram, "uPrevForward"), pc.fx, pc.fy, pc.fz);
+        GL20.glUniform3f(loc(fsrInputsProgram, "uPrevRight"), pc.rx, pc.ry, pc.rz);
+        GL20.glUniform3f(loc(fsrInputsProgram, "uPrevUp"), pc.ux, pc.uy, pc.uz);
+        GL20.glUniform1f(loc(fsrInputsProgram, "uPrevTanHalfFov"), pc == cam ? tanHalfFov : fsrPrevTan);
+        GL20.glUniform3f(loc(fsrInputsProgram, "uEyeDelta"), (float) (cam.x - pc.x), (float) (cam.y - pc.y), (float) (cam.z - pc.z));
+        GL20.glUniform1f(loc(fsrInputsProgram, "uNear"), FSR_NEAR);
+        GL42.glBindImageTexture(0, depthTex, 0, false, 0, GL15.GL_READ_ONLY, GL30.GL_R32F);
+        GL42.glBindImageTexture(1, fsrDepth, 0, false, 0, GL15.GL_WRITE_ONLY, GL30.GL_R32F);
+        GL42.glBindImageTexture(2, fsrMotion, 0, false, 0, GL15.GL_WRITE_ONLY, GL30.GL_RG16F);
+        GL43.glDispatchCompute((width + 7) / 8, (height + 7) / 8, 1);
+        GL42.glMemoryBarrier(GL42.GL_TEXTURE_FETCH_BARRIER_BIT | GL42.GL_SHADER_IMAGE_ACCESS_BARRIER_BIT);
+        for (int u = 0; u < 3; u++) GL42.glBindImageTexture(u, 0, 0, false, 0, GL15.GL_READ_ONLY, GL11.GL_RGBA8);
+        boolean ran = fsr.dispatch(image, fsrDepth, fsrMotion, width, height, outW, outH, jitX, jitY, tanHalfFov, FSR_NEAR,
+                (float) (frameMs / 1000.0), sharpen, reset);
+        fsrPrevCam = cam;
+        fsrPrevTan = tanHalfFov;
+        fsrLastNanos = now;
+        if (ran) presentTex = fsr.output();
+        return ran;
     }
 
     /**
@@ -274,6 +330,7 @@ public final class PathTracer {
             GL20.glUniform3f(loc(temporalProgram, "uPrevRight"), pc.rx, pc.ry, pc.rz);
             GL20.glUniform3f(loc(temporalProgram, "uPrevUp"), pc.ux, pc.uy, pc.uz);
             GL20.glUniform1f(loc(temporalProgram, "uPrevTanHalfFov"), prevCam != null ? prevTanHalfFov : tanHalfFov);
+            GL20.glUniform2f(loc(temporalProgram, "uPrevJitter"), prevJitX, prevJitY);
             GL20.glUniform3f(loc(temporalProgram, "uEyeDelta"), (float) (cam.x - pc.x), (float) (cam.y - pc.y), (float) (cam.z - pc.z));
             GL20.glUniform1i(loc(temporalProgram, "uHistoryValid"), valid ? 1 : 0);
             GL20.glUniform1f(loc(temporalProgram, "uMaxHistory"), 24f);
@@ -339,6 +396,11 @@ public final class PathTracer {
         voxels.update(mc.world, cam.x, cam.z);
 
         timer.begin();
+        // M8: FSR needs the camera nudged by a different fraction of a pixel every frame
+        boolean useFsr = upscaler == UPSCALER_FSR && fsrInputsProgram != 0 && !fsr.failed() && view == View.PATH && !legacyFrame;
+        prevJitX = jitX; prevJitY = jitY;
+        if (useFsr) { float[] j = Fsr3.jitter(jitterFrame++, width, outW); jitX = j[0]; jitY = j[1]; }
+        else { jitX = 0f; jitY = 0f; }
         int groupsX = (width + 7) / 8, groupsY = (height + 7) / 8;
         if (view == View.PATH) {
             stages.begin();
@@ -348,6 +410,7 @@ public final class PathTracer {
             GL20.glUniform1i(loc(pathProgram, "uLightCount"), voxels.lightCount);
             GL20.glUniform1i(loc(pathProgram, "uFrame"), frameIndex++);
             GL20.glUniform1i(loc(pathProgram, "uDebugMask"), debugMask);
+            GL20.glUniform2f(loc(pathProgram, "uJitter"), jitX, jitY);
             // M6: last frame's mob boxes, positioned relative to this frame's camera block
             entityCount = entityShadows && !legacyFrame
                     ? EntityCapture.upload((int) Math.floor(cam.x), (int) Math.floor(cam.y), (int) Math.floor(cam.z)) : 0;
@@ -401,7 +464,8 @@ public final class PathTracer {
             GL42.glMemoryBarrier(GL42.GL_FRAMEBUFFER_BARRIER_BIT);
             GL42.glBindImageTexture(1, 0, 0, false, 0, GL15.GL_READ_ONLY, GL30.GL_RGBA16F);
             stages.stamp(); // end of exposure + tone map
-            upscaleAndSharpen();
+            fsrActive = useFsr && fsrUpscale(cam, now);
+            if (!fsrActive) upscaleAndSharpen();
             stages.stamp(); // end of upscale + sharpen
         } else {
             if (view == View.FLAT) setupScene(mc, cam, tickDelta, traceProgram);
