@@ -23,6 +23,9 @@ public final class BlockPalette {
     private int buffer;
     /** M8b: each block's average colour (meta 0) as 0xRRGGBB, for the Vulkan probe. */
     public static final int[] RGB = new int[256];
+    /** M8c: terrain.png as ARGB pixels, for the Vulkan tracer. */
+    public static int[] ATLAS;
+    public static int ATLAS_W, ATLAS_H;
 
     public int buffer() { return buffer; }
 
@@ -36,6 +39,11 @@ public final class BlockPalette {
         GL11.glPixelStorei(GL11.GL_PACK_ALIGNMENT, 1);
         GL11.glGetTexImage(GL11.GL_TEXTURE_2D, 0, GL11.GL_RGBA, GL11.GL_UNSIGNED_BYTE, px);
         int tile = w / 16;
+        ATLAS_W = w;
+        ATLAS_H = h;
+        ATLAS = new int[w * h];
+        for (int i = 0; i < w * h; i++)
+            ATLAS[i] = (px.get(i * 4 + 3) & 255) << 24 | (px.get(i * 4) & 255) << 16 | (px.get(i * 4 + 1) & 255) << 8 | (px.get(i * 4 + 2) & 255);
         GL11.glBindTexture(GL11.GL_TEXTURE_2D, prev2D);
 
         FloatBuffer colors = BufferUtils.createFloatBuffer(256 * 16 * 4);

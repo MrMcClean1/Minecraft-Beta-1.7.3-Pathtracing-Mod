@@ -56,7 +56,7 @@ public class GameRendererMixin {
     @Inject(method = "renderFrame", at = @At(value = "INVOKE", target = "Lnet/minecraft/client/render/GameRenderer;renderWorld(FI)V", shift = At.Shift.AFTER))
     private void betapt$traceWorld(float tickDelta, long time, CallbackInfo ci) {
         if (!PathTracer.INSTANCE.active()) return;
-        if (PathTracer.INSTANCE.entityShadows && !PathTracer.INSTANCE.legacyFrame) {
+        if (PathTracer.INSTANCE.tracesMobs()) {
             // M6: run Beta's entity pass once "dry" (nothing reaches the screen) to record every mob's
             // boxes for this very frame. Every mob is included, not just ones on screen: an off-screen
             // mob can still cast a shadow into view.
@@ -87,7 +87,7 @@ public class GameRendererMixin {
     private void betapt$entities(WorldRenderer wr, net.minecraft.util.math.Vec3d cameraPos, net.minecraft.client.render.Culler culler, float tickDelta) {
         // The real pass: mob models are skipped (the path tracer drew them); held items, name tags,
         // arrows, dropped items, paintings and anything else not built from model boxes still draw here.
-        boolean traced = PathTracer.INSTANCE.active() && PathTracer.INSTANCE.entityShadows && !PathTracer.INSTANCE.legacyFrame;
+        boolean traced = PathTracer.INSTANCE.active() && PathTracer.INSTANCE.tracesMobs();
         com.mrmcclean.betapt.render.EntityCapture.suppressModels = traced;
         try {
             wr.renderEntities(cameraPos, culler, tickDelta);

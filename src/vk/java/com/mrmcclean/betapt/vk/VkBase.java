@@ -109,7 +109,10 @@ abstract class VkBase {
                     .put(stack.UTF8(KHRDeferredHostOperations.VK_KHR_DEFERRED_HOST_OPERATIONS_EXTENSION_NAME));
             for (String e : extraExtensions) exts.put(stack.UTF8(e));
             exts.flip();
-            VkDeviceCreateInfo dci = VkDeviceCreateInfo.calloc(stack).sType$Default().pNext(v12.address())
+            VkPhysicalDeviceFeatures supported = VkPhysicalDeviceFeatures.calloc(stack);
+            vkGetPhysicalDeviceFeatures(physical, supported);
+            VkPhysicalDeviceFeatures enable = VkPhysicalDeviceFeatures.calloc(stack).shaderInt64(supported.shaderInt64());
+            VkDeviceCreateInfo dci = VkDeviceCreateInfo.calloc(stack).sType$Default().pNext(v12.address()).pEnabledFeatures(enable)
                     .pQueueCreateInfos(qci).ppEnabledExtensionNames(exts);
             check(vkCreateDevice(physical, dci, null, pp), "vkCreateDevice");
             device = new VkDevice(pp.get(0), physical, dci, VK_API_VERSION_1_2);
@@ -149,6 +152,13 @@ abstract class VkBase {
 
     // ---------------------------------------------------------------- memory
 
+    /** First memory type with all of 'preferred', else one with all of 'required'. */
+    protected int memoryType(int bits, int preferred, int required) {
+        for (int i = 0; i < memProps.memoryTypeCount(); i++)
+            if ((bits & (1 << i)) != 0 && (memProps.memoryTypes(i).propertyFlags() & preferred) == preferred) return i;
+        return memoryType(bits, required);
+    }
+
     protected int memoryType(int bits, int flags) {
         for (int i = 0; i < memProps.memoryTypeCount(); i++)
             if ((bits & (1 << i)) != 0 && (memProps.memoryTypes(i).propertyFlags() & flags) == flags) return i;
@@ -156,7 +166,15 @@ abstract class VkBase {
     }
 
     /** {buffer, memory} */
-    protected long[] buffer(long size, int usage, int memFlags) {
+    protected long[] buffer(long size, int usage, int memFlags) { return buffer(size, usage, memFlags, memFlags); }
+
+    /** A buffer the CPU writes and the GPU reads often: in video memory the CPU can reach, if the card has it. */
+    protected long[] fastHostBuffer(long size, int usage) {
+        int host = VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT | VK_MEMORY_PROPERTY_HOST_COHERENT_BIT;
+        return buffer(size, usage, host | VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT, host);
+    }
+
+    protected long[] buffer(long size, int usage, int memFlags, int fallbackFlags) {
         try (MemoryStack stack = MemoryStack.stackPush()) {
             LongBuffer lp = stack.mallocLong(1);
             check(vkCreateBuffer(device, VkBufferCreateInfo.calloc(stack).sType$Default().size(Math.max(16, size)).usage(usage)
@@ -167,7 +185,7 @@ abstract class VkBase {
             VkMemoryAllocateFlagsInfo flags = VkMemoryAllocateFlagsInfo.calloc(stack).sType$Default()
                     .flags((usage & VK_BUFFER_USAGE_SHADER_DEVICE_ADDRESS_BIT) != 0 ? VK_MEMORY_ALLOCATE_DEVICE_ADDRESS_BIT : 0);
             check(vkAllocateMemory(device, VkMemoryAllocateInfo.calloc(stack).sType$Default().pNext(flags.address())
-                    .allocationSize(req.size()).memoryTypeIndex(memoryType(req.memoryTypeBits(), memFlags)), null, lp), "vkAllocateMemory");
+                    .allocationSize(req.size()).memoryTypeIndex(memoryType(req.memoryTypeBits(), memFlags, fallbackFlags)), null, lp), "vkAllocateMemory");
             long mem = lp.get(0);
             check(vkBindBufferMemory(device, buf, mem, 0), "vkBindBufferMemory");
             long[] r = {buf, mem};
@@ -253,13 +271,17 @@ abstract class VkBase {
 
     /** @param exportType 0, or the external handle type so OpenGL can use the same memory */
     protected long image(int w, int h, int exportType) {
+        return image(w, h, VK_FORMAT_R8G8B8A8_UNORM, VK_IMAGE_USAGE_STORAGE_BIT | VK_IMAGE_USAGE_TRANSFER_SRC_BIT, exportType);
+    }
+
+    protected long image(int w, int h, int format, int usage, int exportType) {
         try (MemoryStack stack = MemoryStack.stackPush()) {
             LongBuffer lp = stack.mallocLong(1);
             VkExternalMemoryImageCreateInfo ext = VkExternalMemoryImageCreateInfo.calloc(stack).sType$Default().handleTypes(exportType);
             check(vkCreateImage(device, VkImageCreateInfo.calloc(stack).sType$Default().pNext(exportType != 0 ? ext.address() : 0).imageType(VK_IMAGE_TYPE_2D)
-                    .format(VK_FORMAT_R8G8B8A8_UNORM).extent(e -> e.width(w).height(h).depth(1)).mipLevels(1).arrayLayers(1)
+                    .format(format).extent(e -> e.width(w).height(h).depth(1)).mipLevels(1).arrayLayers(1)
                     .samples(VK_SAMPLE_COUNT_1_BIT).tiling(VK_IMAGE_TILING_OPTIMAL)
-                    .usage(VK_IMAGE_USAGE_STORAGE_BIT | VK_IMAGE_USAGE_TRANSFER_SRC_BIT)
+                    .usage(usage)
                     .sharingMode(VK_SHARING_MODE_EXCLUSIVE).initialLayout(VK_IMAGE_LAYOUT_UNDEFINED), null, lp), "vkCreateImage");
             long img = lp.get(0);
             VkMemoryRequirements req = VkMemoryRequirements.calloc(stack);
@@ -278,11 +300,13 @@ abstract class VkBase {
         }
     }
 
-    protected long imageView(long image) {
+    protected long imageView(long image) { return imageView(image, VK_FORMAT_R8G8B8A8_UNORM); }
+
+    protected long imageView(long image, int format) {
         try (MemoryStack stack = MemoryStack.stackPush()) {
             LongBuffer lp = stack.mallocLong(1);
             check(vkCreateImageView(device, VkImageViewCreateInfo.calloc(stack).sType$Default().image(image)
-                    .viewType(VK_IMAGE_VIEW_TYPE_2D).format(VK_FORMAT_R8G8B8A8_UNORM)
+                    .viewType(VK_IMAGE_VIEW_TYPE_2D).format(format)
                     .subresourceRange(r -> r.aspectMask(VK_IMAGE_ASPECT_COLOR_BIT).levelCount(1).layerCount(1)), null, lp), "vkCreateImageView");
             return lp.get(0);
         }

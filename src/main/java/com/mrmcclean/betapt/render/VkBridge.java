@@ -121,22 +121,28 @@ public final class VkBridge {
     // ------------------------------------------------------------------ M8c live tracer
 
     private static Object live;
-    private static Method mTrace, mSetWorld, mGlTexture, mClose, mInfo;
-    private static int liveW, liveH, originX, originZ;
-    private static boolean hasWorld, liveFailed;
-    /** Why the live tracer stopped (shown on F3), or null. */
+    private static Method mTrace, mSetChunk, mDropChunk, mTextures, mClose, mInfo;
+    private static int liveW, liveH;
+    private static final int[] sentVersion = new int[VoxelWorld.SLOTS * VoxelWorld.SLOTS];
+    private static boolean liveFailed;
+    /** Why the Vulkan tracer stopped (shown on F3), or null. */
     public static String liveError;
-    /** GPU time of the last Vulkan trace, ms. */
+    /** GPU time of the last Vulkan frame (top tree + trace), ms. */
     public static double liveGpuMs;
-    /** Device names and scene size, for F3 and the test report. */
+    /** Device names and scene numbers, for F3 and the test report. */
     public static String liveInfo = "";
+    /** Chunks sent to Vulkan last frame. */
+    public static int chunksSent;
+    private static final int CHUNKS_PER_FRAME = 32;
 
     /**
-     * Draws one frame with the hardware tracer into a texture OpenGL can show. Returns that
-     * texture, or 0 if the live tracer can't run (the reason is in liveError).
+     * Traces one frame with the hardware tracer. Sends Vulkan any chunks that changed since last
+     * time (up to CHUNKS_PER_FRAME), then traces. Returns the six OpenGL textures it wrote (light,
+     * sky/fog, albedo, extra, geometry, depth) or null if it can't run (reason in liveError).
      */
-    public static int liveFrame(Minecraft mc, Camera cam, float tanHalfFov, float[] sunDir, float maxDist, int w, int h, int frame) {
-        if (liveFailed) return 0;
+    public static int[] liveTrace(Minecraft mc, VoxelWorld voxels, int[] blockInfo, int w, int h,
+                                  float[] params, int[] iparams, float[] lights) {
+        if (liveFailed) return null;
         try {
             return withLwjgl3(() -> {
                 if (live == null || w != liveW || h != liveH) {
@@ -144,41 +150,67 @@ public final class VkBridge {
                     Class<?> c = loader().loadClass("com.mrmcclean.betapt.vk.VkLive");
                     Map<String, Object> in = new HashMap<>();
                     in.put("width", w); in.put("height", h);
+                    in.put("atlas", BlockPalette.ATLAS); in.put("atlasW", BlockPalette.ATLAS_W); in.put("atlasH", BlockPalette.ATLAS_H);
+                    in.put("clouds", clouds(mc));
+                    in.put("blockInfo", blockInfo);
                     live = c.getMethod("open", Map.class).invoke(null, in);
-                    mTrace = c.getMethod("trace", float[].class, int.class, int.class);
-                    mSetWorld = c.getMethod("setWorld", Map.class);
-                    mGlTexture = c.getMethod("glTexture");
+                    mTrace = c.getMethod("trace", float[].class, int[].class, float[].class);
+                    mSetChunk = c.getMethod("setChunk", int.class, int.class, int.class, byte[].class, byte[].class, int[].class, int[].class);
+                    mDropChunk = c.getMethod("dropChunk", int.class);
+                    mTextures = c.getMethod("glTextures");
                     mClose = c.getMethod("close");
                     mInfo = c.getMethod("info");
                     liveW = w; liveH = h;
-                    hasWorld = false;
+                    java.util.Arrays.fill(sentVersion, -1);
                 }
-                double dx = cam.x - (originX + GRID_X / 2.0), dz = cam.z - (originZ + GRID_Z / 2.0);
-                if (!hasWorld || dx * dx + dz * dz > 48 * 48) { // moved far from the middle of the traced area: rebuild it there
-                    int[] o = new int[2];
-                    Map<String, Object> in = blocks(mc, cam, o);
-                    originX = o[0]; originZ = o[1];
-                    Object stats = mSetWorld.invoke(live, in);
-                    hasWorld = true;
-                    liveInfo = mInfo.invoke(live) + " " + stats;
-                    BetaPT.LOGGER.info("Vulkan live tracer: {}", liveInfo);
+                // chunks that are new, changed or gone since we last sent them
+                int sent = 0;
+                for (int s = 0; s < sentVersion.length && sent < CHUNKS_PER_FRAME; s++) {
+                    int v = voxels.slotVersion[s];
+                    if (v == sentVersion[s]) continue;
+                    net.minecraft.world.chunk.Chunk ch = voxels.chunkIn(s);
+                    if (ch == null) mDropChunk.invoke(live, s);
+                    else mSetChunk.invoke(live, s, ch.x, ch.z, ch.blocks, ch.meta.bytes, voxels.slotGrass[s], voxels.slotFoliage[s]);
+                    sentVersion[s] = v;
+                    sent++;
                 }
-                liveGpuMs = (Double) mTrace.invoke(live, camera(cam, originX, originZ, tanHalfFov, sunDir, maxDist), 1, frame);
-                return (Integer) mGlTexture.invoke(live);
+                chunksSent = sent;
+                liveGpuMs = (Double) mTrace.invoke(live, params, iparams, lights);
+                liveInfo = String.valueOf(mInfo.invoke(live));
+                return (int[]) mTextures.invoke(live);
             });
         } catch (Throwable t) {
             Throwable cause = t instanceof java.lang.reflect.InvocationTargetException && t.getCause() != null ? t.getCause() : t;
             liveError = cause.toString();
             liveFailed = true;
-            BetaPT.LOGGER.error("Vulkan live tracer stopped", cause);
+            BetaPT.LOGGER.error("Vulkan tracer stopped", cause);
             try { closeLive(); } catch (Throwable ignored) {}
-            return 0;
+            return null;
         }
+    }
+
+    /** Beta's clouds.png as ARGB pixels (256 x 256). */
+    private static int[] clouds(Minecraft mc) {
+        int tex = mc.textureManager.getTextureId("/environment/clouds.png");
+        int prev = org.lwjgl.opengl.GL11.glGetInteger(org.lwjgl.opengl.GL11.GL_TEXTURE_BINDING_2D);
+        org.lwjgl.opengl.GL11.glBindTexture(org.lwjgl.opengl.GL11.GL_TEXTURE_2D, tex);
+        int cw = org.lwjgl.opengl.GL11.glGetTexLevelParameteri(org.lwjgl.opengl.GL11.GL_TEXTURE_2D, 0, org.lwjgl.opengl.GL11.GL_TEXTURE_WIDTH);
+        int chh = org.lwjgl.opengl.GL11.glGetTexLevelParameteri(org.lwjgl.opengl.GL11.GL_TEXTURE_2D, 0, org.lwjgl.opengl.GL11.GL_TEXTURE_HEIGHT);
+        java.nio.ByteBuffer px = org.lwjgl.BufferUtils.createByteBuffer(cw * chh * 4);
+        org.lwjgl.opengl.GL11.glPixelStorei(org.lwjgl.opengl.GL11.GL_PACK_ALIGNMENT, 1);
+        org.lwjgl.opengl.GL11.glGetTexImage(org.lwjgl.opengl.GL11.GL_TEXTURE_2D, 0, org.lwjgl.opengl.GL11.GL_RGBA, org.lwjgl.opengl.GL11.GL_UNSIGNED_BYTE, px);
+        org.lwjgl.opengl.GL11.glBindTexture(org.lwjgl.opengl.GL11.GL_TEXTURE_2D, prev);
+        int[] out = new int[256 * 256];
+        for (int y = 0; y < 256; y++)
+            for (int x = 0; x < 256; x++) {
+                int i = ((y * chh / 256) * cw + (x * cw / 256)) * 4; // same picture if a texture pack made it bigger
+                out[y * 256 + x] = (px.get(i + 3) & 255) << 24 | (px.get(i) & 255) << 16 | (px.get(i + 1) & 255) << 8 | (px.get(i + 2) & 255);
+            }
+        return out;
     }
 
     private static void closeLive() throws Exception {
         if (live != null) mClose.invoke(live);
         live = null;
-        hasWorld = false;
     }
 }
