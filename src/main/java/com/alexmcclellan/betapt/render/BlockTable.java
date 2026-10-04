@@ -137,6 +137,10 @@ public final class BlockTable {
                     if (id == 18) {                                                           // leaves
                         tint = (meta & 1) == 1 ? TINT_SPRUCE : (meta & 2) == 2 ? TINT_BIRCH : TINT_FOLIAGE;
                         tintMask = 63;
+                        // Always the fancy (see-through) leaf texture, whatever the Graphics setting:
+                        // tile 52 for oak and birch, 132 for spruce. Fast graphics' solid leaves would
+                        // block all the dappled light. (Fast is tile 53/133.)
+                        java.util.Arrays.fill(tex, (meta & 3) == 1 ? 132 : 52);
                     }
                     if (id == 31 && meta != 0) { tint = TINT_GRASS; tintMask = 63; }          // tall grass and fern
                 }
