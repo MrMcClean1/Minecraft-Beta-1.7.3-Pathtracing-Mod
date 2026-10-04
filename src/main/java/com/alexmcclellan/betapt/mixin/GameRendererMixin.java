@@ -55,21 +55,45 @@ public class GameRendererMixin {
     /** Camera matrices are set: trace the world now, with exactly Beta's camera (bobbing, F5 view and all). */
     @Inject(method = "renderFrame", at = @At(value = "INVOKE", target = "Lnet/minecraft/client/render/GameRenderer;renderWorld(FI)V", shift = At.Shift.AFTER))
     private void betapt$traceWorld(float tickDelta, long time, CallbackInfo ci) {
-        if (PathTracer.INSTANCE.active()) PathTracer.INSTANCE.renderFrame(this.client, tickDelta);
+        if (!PathTracer.INSTANCE.active()) return;
+        if (PathTracer.INSTANCE.entityShadows && !PathTracer.INSTANCE.legacyFrame) {
+            // M6: run Beta's entity pass once "dry" (nothing reaches the screen) to record every mob's
+            // boxes for this very frame. Every mob is included, not just ones on screen: an off-screen
+            // mob can still cast a shadow into view.
+            com.alexmcclellan.betapt.render.EntityCapture.begin();
+            GL11.glPushAttrib(GL11.GL_ALL_ATTRIB_BITS);
+            GL11.glColorMask(false, false, false, false);
+            GL11.glDepthMask(false);
+            this.client.worldRenderer.renderEntities(this.client.camera.getPosition(tickDelta), betapt$ALL, tickDelta);
+            GL11.glPopAttrib();
+            com.alexmcclellan.betapt.render.EntityCapture.end();
+        }
+        PathTracer.INSTANCE.renderFrame(this.client, tickDelta);
     }
+
+    /** A "culler" that keeps everything: the dry pass wants off-screen mobs too. */
+    @Unique private static final net.minecraft.client.render.Culler betapt$ALL = new net.minecraft.client.render.Culler() {
+        @Override public boolean isVisible(net.minecraft.util.math.Box box) { return true; }
+        @Override public void prepare(double x, double y, double z) {}
+    };
 
     @Redirect(method = "renderFrame", at = @At(value = "INVOKE", target = "Lnet/minecraft/client/render/WorldRenderer;renderSky(F)V"))
     private void betapt$sky(WorldRenderer wr, float tickDelta) {
         if (!PathTracer.INSTANCE.active()) wr.renderSky(tickDelta);
     }
 
-    /** Beta's entity pass: drawn as normal, and while it runs every mob's boxes are recorded (EntityCapture). */
+    /** Beta's entity pass (the real one, after the path tracer). */
     @Redirect(method = "renderFrame", at = @At(value = "INVOKE", target = "Lnet/minecraft/client/render/WorldRenderer;renderEntities(Lnet/minecraft/util/math/Vec3d;Lnet/minecraft/client/render/Culler;F)V"))
     private void betapt$entities(WorldRenderer wr, net.minecraft.util.math.Vec3d cameraPos, net.minecraft.client.render.Culler culler, float tickDelta) {
-        boolean capture = PathTracer.INSTANCE.active() && PathTracer.INSTANCE.entityShadows;
-        if (capture) com.alexmcclellan.betapt.render.EntityCapture.begin();
-        wr.renderEntities(cameraPos, culler, tickDelta);
-        if (capture) com.alexmcclellan.betapt.render.EntityCapture.end();
+        // The real pass: mob models are skipped (the path tracer drew them); held items, name tags,
+        // arrows, dropped items, paintings and anything else not built from model boxes still draw here.
+        boolean traced = PathTracer.INSTANCE.active() && PathTracer.INSTANCE.entityShadows && !PathTracer.INSTANCE.legacyFrame;
+        com.alexmcclellan.betapt.render.EntityCapture.suppressModels = traced;
+        try {
+            wr.renderEntities(cameraPos, culler, tickDelta);
+        } finally {
+            com.alexmcclellan.betapt.render.EntityCapture.suppressModels = false;
+        }
     }
 
     /** Beta's terrain passes (solid, then water): skipped, the path tracer drew the world. */

@@ -100,9 +100,7 @@ public final class AutoTest {
             new Probe("no bounce (and its sun ray)", 4 | 8, false),
             new Probe("no sun ray from the bounce", 8, false),
             new Probe("camera rays only", 15, false),
-            new Probe("no mob shadows", 32, false),
-            // camera rays also hit the traced mob boxes: any box peeking out from behind Beta's own mob drawing is misplaced
-            new Probe("mob boxes shown (alignment check)", 16, false, 1f, "mob-boxes"),
+            new Probe("mobs drawn by Beta (not traced)", 32, false, 1f, "mobs-beta"),
             // M7 render scale: same view traced at fewer pixels and upscaled (screenshots for the quality check)
             new Probe("render scale 85%", 0, false, 0.85f, "scale-85"),
             new Probe("render scale 75%", 0, false, 0.75f, "scale-75"),
