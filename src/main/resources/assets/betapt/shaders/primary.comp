@@ -144,19 +144,42 @@ void main() {
             bool found = false;
             vec2 uv = vec2(0.0);
             int face = 1;
+            int tileOverride = -1;
 
             if (shape == CUBE || shape == BOX || shape == LIQUID) {
-                vec3 bmin = blockBox[entry * 2u].xyz, bmax = blockBox[entry * 2u + 1u].xyz;
-                if (shape == LIQUID && ((voxel(wb + ivec3(0, 1, 0)) & 255u) == id || (id == 8u && (voxel(wb + ivec3(0, 1, 0)) & 255u) == 9u) || (id == 9u && (voxel(wb + ivec3(0, 1, 0)) & 255u) == 8u))) bmax.y = 1.0;
-                if (hitBox(lo, invD, bmin, bmax, t, tExit, tHit, n)) {
+                // M6: a block is up to 12 boxes (stairs = 2, fence = post + bars...). Keep the nearest hit.
+                uint nBoxes = blockInfo[entry * 8u + 7u];
+                float best = 1e30;
+                vec3 bmin = vec3(0.0), bmax = vec3(1.0);
+                float boxTile = 0.0;
+                for (uint k = 0u; k < nBoxes; k++) {
+                    vec4 a = blockBox[(entry * 12u + k) * 2u], c = blockBox[(entry * 12u + k) * 2u + 1u];
+                    uint cond = uint(a.w + 0.5);
+                    if (cond != 0u) {
+                        bool w = (voxel(wb + ivec3(-1, 0, 0)) & 255u) == id, e = (voxel(wb + ivec3(1, 0, 0)) & 255u) == id;
+                        bool ok = cond == 1u ? w : cond == 2u ? e
+                                : cond == 3u ? (voxel(wb + ivec3(0, 0, -1)) & 255u) == id
+                                : cond == 4u ? (voxel(wb + ivec3(0, 0, 1)) & 255u) == id
+                                : cond == 5u ? (w || e) : !(w || e);
+                        if (!ok) continue;
+                    }
+                    vec3 lo3 = a.xyz, hi3 = c.xyz;
+                    if (shape == LIQUID && ((voxel(wb + ivec3(0, 1, 0)) & 255u) == id || (id == 8u && (voxel(wb + ivec3(0, 1, 0)) & 255u) == 9u) || (id == 9u && (voxel(wb + ivec3(0, 1, 0)) & 255u) == 8u))) hi3.y = 1.0;
+                    float th; vec3 nn;
+                    if (hitBox(lo, invD, lo3, hi3, t, tExit, th, nn) && th < best) {
+                        best = th; n = nn; bmin = lo3; bmax = hi3; boxTile = c.w; found = true;
+                    }
+                }
+                if (found) {
+                    tHit = best;
                     face = faceOf(n);
                     vec3 hp = lo + d * tHit;
-                    if ((flags & 2u) != 0u) { // torches: texture follows the stick
-                        vec3 c = (bmin + bmax) * 0.5;
-                        hp = vec3(hp.x - c.x + 0.5, hp.y - bmin.y, hp.z - c.z + 0.5);
+                    if ((flags & 2u) != 0u) { // torches: centre the texture on the stick, bottom of texture at its foot
+                        vec3 cc = (bmin + bmax) * 0.5;
+                        hp = vec3(hp.x - cc.x + 0.5, hp.y - bmin.y, hp.z - cc.z + 0.5);
                     }
                     uv = faceUV(face, hp);
-                    found = true;
+                    if (boxTile > 0.5) tileOverride = int(boxTile + 0.5) - 1;
                 }
             } else if (shape == CROSS) {
                 // two vertical diagonal planes: x = z and x = 1 - z
@@ -178,7 +201,7 @@ void main() {
             }
 
             if (found) {
-                uint tile = blockInfo[entry * 8u + 1u + uint(face)];
+                uint tile = tileOverride >= 0 ? uint(tileOverride) : blockInfo[entry * 8u + 1u + uint(face)];
                 // grass block sides turn snowy when snow sits on top (same rule as GrassBlock)
                 if (id == 2u && face >= 2) {
                     uint above = voxel(wb + ivec3(0, 1, 0)) & 255u;
