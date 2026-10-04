@@ -257,8 +257,9 @@ public final class AutoTest {
                 keepLooking(mc);
                 mc.world.setTime(LOOKS[lookIndex][0]);
                 if (now >= stageEndNanos) {
-                    String name = "look-" + (LOOKS[lookIndex][0] == 6000 ? "noon" : "midnight") + (LOOKS[lookIndex][1] == 0 ? "-beta" : "-realistic");
+                    String name = "look-" + LOOK_TIME_NAMES[lookIndex / LOOK_STEPS.length] + "-" + LOOKS[lookIndex][1];
                     screenshot(mc, name);
+                    addToLookSheet(lookIndex);
                     float[] e = PathTracer.INSTANCE.exposureState();
                     report.append(String.format("  %s: exposure %.3f%n", name, e[0]));
                     if (++lookIndex < LOOKS.length) {
@@ -345,12 +346,45 @@ public final class AutoTest {
     }
 
     private static boolean galleryView;
-    private static final long[][] LOOKS = {{6000, 0}, {6000, 1}, {18000, 0}, {18000, 1}}; // time of day, realism 0/1
+    // Every F10 step (0, 25, 50, 75, 100% realistic) at noon, sunset and midnight; realism in percent.
+    private static final long[] LOOK_TIMES = {6000, 12000, 18000};
+    private static final String[] LOOK_TIME_NAMES = {"noon", "sunset", "midnight"};
+    private static final int[] LOOK_STEPS = {0, 25, 50, 75, 100};
+    private static final long[][] LOOKS = new long[LOOK_TIMES.length * LOOK_STEPS.length][];
+    static {
+        int k = 0;
+        for (long t : LOOK_TIMES) for (int r : LOOK_STEPS) LOOKS[k++] = new long[]{t, r};
+    }
     private static int lookIndex;
+    private static BufferedImage lookSheet;
 
     private static void applyLook(Minecraft mc) {
-        PathTracer.INSTANCE.realism = LOOKS[lookIndex][1];
+        PathTracer.INSTANCE.realism = LOOKS[lookIndex][1] / 100f;
         mc.world.setTime(LOOKS[lookIndex][0]);
+    }
+
+    /** Adds the shot just taken to look-steps.png: one row per time of day, one column per F10 step. */
+    private static void addToLookSheet(int index) {
+        int cw = 512, ch = 288, cols = LOOK_STEPS.length, rows = LOOK_TIMES.length;
+        if (lookSheet == null) lookSheet = new BufferedImage(cw * cols, ch * rows, BufferedImage.TYPE_INT_RGB);
+        java.awt.Graphics2D g = lookSheet.createGraphics();
+        g.setRenderingHint(java.awt.RenderingHints.KEY_INTERPOLATION, java.awt.RenderingHints.VALUE_INTERPOLATION_BILINEAR);
+        int col = index % cols, row = index / cols;
+        g.drawImage(lastShot, col * cw, row * ch, cw, ch, null);
+        g.setColor(java.awt.Color.BLACK);
+        g.fillRect(col * cw, row * ch, 200, 22);
+        g.setColor(java.awt.Color.WHITE);
+        g.drawString(LOOK_TIME_NAMES[row] + ", " + LOOK_STEPS[col] + "% realistic", col * cw + 6, row * ch + 16);
+        g.dispose();
+        if (index == LOOKS.length - 1) {
+            try {
+                ImageIO.write(lookSheet, "png", outDir().resolve("look-steps.png").toFile());
+                report.append("Screenshot: look-steps.png (all look steps side by side)\n");
+            } catch (IOException e) {
+                BetaPT.LOGGER.error("Could not write look-steps.png", e);
+            }
+            lookSheet = null;
+        }
     }
     private static final java.util.ArrayList<double[]> galleryMobs = new java.util.ArrayList<>();
     private static final java.util.ArrayList<net.minecraft.entity.Entity> galleryMobEntities = new java.util.ArrayList<>();
@@ -628,6 +662,8 @@ public final class AutoTest {
         BetaPT.LOGGER.info("Autotest: {}", line.trim());
     }
 
+    private static BufferedImage lastShot;
+
     private static void screenshot(Minecraft mc, String name) {
         int w = mc.displayWidth, h = mc.displayHeight;
         ByteBuffer buf = BufferUtils.createByteBuffer(w * h * 4);
@@ -640,6 +676,7 @@ public final class AutoTest {
                 img.setRGB(x, y, (buf.get(i) & 0xFF) << 16 | (buf.get(i + 1) & 0xFF) << 8 | (buf.get(i + 2) & 0xFF));
             }
         }
+        lastShot = img;
         try {
             Path dir = outDir();
             Path file = dir.resolve(name + ".png");
