@@ -27,6 +27,7 @@ layout(binding = 2) uniform sampler2D uAtlas;
 layout(binding = 3) uniform sampler2D uGrass;
 layout(binding = 4) uniform sampler2D uFoliage;
 layout(binding = 5) uniform usampler3D uBricks; // M7: 1 = something in this 4x4x4 brick, 0 = all air
+layout(binding = 6) uniform sampler2DArray uSkins; // M6: every 64 x 32 mob skin, one layer each
 
 layout(std430, binding = 2) readonly buffer Slots  { ivec2 slotChunk[]; };
 layout(std430, binding = 3) readonly buffer Info   { uint blockInfo[]; };
@@ -172,9 +173,32 @@ bool hitBox(vec3 o, vec3 invD, vec3 bmin, vec3 bmax, float tMin, float tMaxV, ou
     return true;
 }
 
-// M6: nearest mob box along the ray before maxT. Each mob's bounding box is tested first;
-// only rays passing through it look at its parts. A part is a rotated box: the ray is moved
-// into the box's own axes (inverse matrix), where it's a plain box test.
+// M6: mobs. Each is a group of rotated boxes with Beta's skin layout. The nearest box along the
+// ray (before maxT) wins; each mob's bounding box is tested first, so rays only look at the parts
+// of mobs they pass near. A part is a rotated box: the ray is moved into the box's own axes
+// (inverse matrix), where it's a plain box test. The texture is looked up the way Beta lays a
+// box's six faces out on the 64 x 32 skin; see-through pixels let the ray carry on.
+// Per box (6 vec4): centre + half x | inverse axes rows (+ half y, half z) | albedo + skin layer |
+// texture offset u, v, mirror flag, box size in texels packed as x + y*256 + z*65536.
+vec4 skinTexel(vec4 meta, float layer, vec3 f, vec3 ln) {
+    float u0 = meta.x, v0 = meta.y;
+    bool mir = meta.z > 0.5;
+    int packed = int(meta.w + 0.5);
+    float dx = float(packed & 255), dy = float((packed >> 8) & 255), dz = float(packed >> 16);
+    float gx = mir ? 1.0 - f.x : f.x;               // mirrored parts swap left and right
+    vec2 uv;
+    if (ln.x != 0.0) {
+        bool face0 = (ln.x > 0.0) != mir;           // face 0 sits on the "x1" side of the box
+        uv = face0 ? vec2(u0 + dz + dx + f.z * dz, v0 + dz + f.y * dy)
+                   : vec2(u0 + (1.0 - f.z) * dz,  v0 + dz + f.y * dy);
+    } else if (ln.y < 0.0) uv = vec2(u0 + dz + gx * dx,      v0 + (1.0 - f.z) * dz);
+    else if (ln.y > 0.0)   uv = vec2(u0 + dz + dx + gx * dx, v0 + f.z * dz);
+    else if (ln.z < 0.0)   uv = vec2(u0 + dz + gx * dx,      v0 + dz + f.y * dy);
+    else                   uv = vec2(u0 + 2.0 * dz + dx + (1.0 - gx) * dx, v0 + dz + f.y * dy);
+    ivec2 px = clamp(ivec2(floor(uv)), ivec2(0), ivec2(63, 31));
+    return texelFetch(uSkins, ivec3(px, int(layer)), 0);
+}
+
 bool traceEntities(vec3 o, vec3 d, inout float maxT, out vec3 n, out vec3 albedo) {
     bool any = false;
     n = vec3(0, 1, 0); albedo = vec3(0.5);
@@ -187,7 +211,7 @@ bool traceEntities(vec3 o, vec3 d, inout float maxT, out vec3 n, out vec3 albedo
         if (tNear > tFar || tFar < 0.0 || tNear > maxT) continue;
         int first = int(lo.w), count = int(hi.w);
         for (int k = first; k < first + count; k++) {
-            vec4 c = entBox[k * 5], r0 = entBox[k * 5 + 1], r1 = entBox[k * 5 + 2], r2 = entBox[k * 5 + 3];
+            vec4 c = entBox[k * 6], r0 = entBox[k * 6 + 1], r1 = entBox[k * 6 + 2], r2 = entBox[k * 6 + 3];
             vec3 hs = vec3(c.w, r0.w, r1.w); // half size
             vec3 rel = o - c.xyz;
             vec3 lo3 = vec3(dot(r0.xyz, rel), dot(r1.xyz, rel), dot(r2.xyz, rel));
@@ -196,13 +220,22 @@ bool traceEntities(vec3 o, vec3 d, inout float maxT, out vec3 n, out vec3 albedo
             vec3 a0 = (-hs - lo3) * li, a1 = (hs - lo3) * li;
             vec3 an = min(a0, a1), af = max(a0, a1);
             float bn = max(max(an.x, an.y), an.z), bf = min(min(af.x, af.y), af.z);
-            if (bn > bf || bf < 1e-3 || bn > maxT) continue;
+            // "<= maxT + tiny": an overlay drawn later in the same place (sheep wool, armour, spider
+            // eyes) wins over the box under it
+            if (bn > bf || bf < 1e-3 || bn > maxT + 1e-4) continue;
             float th = max(bn, 0.0);
             vec3 ln = vec3(0.0);
             if (bn == an.x) ln.x = -sign(ld.x); else if (bn == an.y) ln.y = -sign(ld.y); else ln.z = -sign(ld.z);
-            // normal back into the world: transpose of the inverse axes
-            n = normalize(r0.xyz * ln.x + r1.xyz * ln.y + r2.xyz * ln.z);
-            albedo = entBox[k * 5 + 4].xyz;
+            vec4 a4 = entBox[k * 6 + 4];
+            vec3 col = a4.xyz;
+            if (a4.w >= 0.0) {
+                vec3 f = clamp((lo3 + ld * th + hs) / (2.0 * hs), 0.0, 1.0); // where on the box, 0..1 per axis
+                vec4 tex = skinTexel(entBox[k * 6 + 5], a4.w, f, ln);
+                if (tex.a < 0.5) continue;  // see-through pixel: look past this box
+                col = srgbToLinear(tex.rgb);
+            }
+            n = normalize(r0.xyz * ln.x + r1.xyz * ln.y + r2.xyz * ln.z); // back into the world: transpose of the inverse axes
+            albedo = col;
             maxT = th;
             any = true;
         }
@@ -404,8 +437,8 @@ Hit trace(vec3 o, vec3 d, float maxT, bool primary) {
         else if (tMax.y < tMax.z) { cell.y += stepDir.y; tMax.y += tDelta.y; }
         else { cell.z += stepDir.z; tMax.z += tDelta.z; }
     }
-    // M6: mobs block shadow and bounce rays (camera rays see Beta's own mob drawing)
-    if ((!primary || (uDebugMask & 16) != 0) && uEntityCount > 0) { // debug 16: camera rays see the boxes too
+    // M6: mobs, for every kind of ray (camera, shadow, bounce)
+    if (uEntityCount > 0) {
         float tm = h.hit ? h.t : maxT;
         vec3 en, ea;
         if (traceEntities(o, d, tm, en, ea)) {
