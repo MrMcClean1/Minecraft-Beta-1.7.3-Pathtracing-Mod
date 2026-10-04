@@ -2,6 +2,7 @@ package com.mrmcclean.betapt.mixin;
 
 import com.mrmcclean.betapt.BetaPT;
 import com.mrmcclean.betapt.gl.GlProbe;
+import com.mrmcclean.betapt.render.PathTracer;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.font.TextRenderer;
 import net.minecraft.client.gui.DrawContext;
@@ -37,6 +38,13 @@ public abstract class InGameHudMixin extends DrawContext {
                 2, y += 10, GlProbe.hasGl43 ? ok : bad);
         this.drawTextWithShadow(text, "Compute test: " + GlProbe.computeResult,
                 2, y += 10, GlProbe.computeOk ? ok : bad);
+        PathTracer pt = PathTracer.INSTANCE;
+        String mode = pt.broken ? "path tracer FAILED, see log" : pt.enabled ? "path tracer" : "vanilla";
+        this.drawTextWithShadow(text, "Renderer: " + mode + " (F7 to switch)", 2, y += 10, pt.broken ? bad : info);
+        if (pt.active()) {
+            this.drawTextWithShadow(text, String.format("Frame %.2f ms, our GPU pass %.3f ms, %dx%d",
+                    pt.frameMs, pt.gpuMs(), this.minecraft.displayWidth, this.minecraft.displayHeight), 2, y += 10, info);
+        }
     }
 
     private static String yesNo(boolean b) {
