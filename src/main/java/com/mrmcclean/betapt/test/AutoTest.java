@@ -28,7 +28,7 @@ import java.util.Arrays;
  * comparison, writes a report to .minecraft/betapt/, and quits.
  */
 public final class AutoTest {
-    private enum Stage { WAIT_TITLE, LOADING, WARMUP, SAMPLE_PT, MARKER_PLACED, MARKER_RESTORED, SWEEP_PT, SWITCH_VANILLA, SAMPLE_VANILLA, SWEEP_VANILLA, DONE }
+    private enum Stage { WAIT_TITLE, LOADING, WARMUP, SAMPLE_PT, RAW_PT, MARKER_PLACED, MARKER_RESTORED, PAN_PT, SWEEP_PT, SWITCH_VANILLA, SAMPLE_VANILLA, SWEEP_VANILLA, DONE }
 
     // Times of day photographed in both renderers: Beta time 6000 is noon, 12000 sunset, 18000 midnight.
     private static final long[] SWEEP_TIMES = {6000, 12000, 12800, 18000, 23300};
@@ -138,6 +138,28 @@ public final class AutoTest {
                     mc.options.debugHud = true; // the HUD (drawn after this) shows our F3 lines; the world was drawn without ID labels
                 }
             }
+            case RAW_PT -> {
+                keepLooking(mc);
+                if (--frameCountdown <= 0) {
+                    screenshot(mc, "pathtracer-raw");
+                    PathTracer.INSTANCE.denoise = true;
+                    placeMarker(mc);
+                    next(Stage.MARKER_PLACED, 3);
+                    frameCountdown = 1; // the very next frame must already show it
+                }
+            }
+            case PAN_PT -> {
+                // Turn steadily, like a player looking around, to see how the denoiser copes with motion.
+                panDegrees = PAN_SPEED * (now - panStartNanos) / 1e9f;
+                keepLooking(mc);
+                samples.add(ms);
+                if (now >= stageEndNanos) {
+                    summarize(String.format("Path tracer while turning %.0f deg/s", PAN_SPEED), true);
+                    screenshot(mc, "pathtracer-turning");
+                    panDegrees = 0;
+                    startSweep(mc, Stage.SWEEP_PT);
+                }
+            }
             case MARKER_PLACED -> {
                 keepLooking(mc);
                 frameCountdown--;
@@ -153,7 +175,8 @@ public final class AutoTest {
                 if (--frameCountdown <= 0) {
                     screenshot(mc, "map-restored");
                     originalTime = mc.world.getTime();
-                    startSweep(mc, Stage.SWEEP_PT);
+                    next(Stage.PAN_PT, 2.0);
+                    panStartNanos = System.nanoTime();
                 }
             }
             case SWEEP_PT, SWEEP_VANILLA -> {
@@ -195,9 +218,10 @@ public final class AutoTest {
         mc.options.debugHud = false;
         if (stage == Stage.SAMPLE_PT) {
             screenshot(mc, "pathtracer-hud");
-            placeMarker(mc);
-            next(Stage.MARKER_PLACED, 3);
-            frameCountdown = 1; // the very next frame must already show it
+            // one frame with the denoiser off, to compare with the raw 1-sample image
+            PathTracer.INSTANCE.denoise = false;
+            next(Stage.RAW_PT, 0);
+            frameCountdown = 1;
         } else if (stage == Stage.SAMPLE_VANILLA) {
             screenshot(mc, "vanilla-hud");
             originalTime = mc.world.getTime();
@@ -281,6 +305,9 @@ public final class AutoTest {
     }
 
     private static float camYaw, camPitch;
+    private static float panDegrees;
+    private static long panStartNanos;
+    private static final float PAN_SPEED = 60f; // degrees per second, a relaxed look-around
     private static double camLift, camOpen;
     private static String viewNote = "";
 
@@ -328,7 +355,7 @@ public final class AutoTest {
     }
 
     private static void keepLooking(Minecraft mc) {
-        mc.player.yaw = mc.player.prevYaw = camYaw;
+        mc.player.yaw = mc.player.prevYaw = camYaw + panDegrees;
         mc.player.pitch = mc.player.prevPitch = camPitch;
         // Hold the player in place so walking during the test can't change the scene.
         mc.player.setPosition(lockX, lockY, lockZ);
