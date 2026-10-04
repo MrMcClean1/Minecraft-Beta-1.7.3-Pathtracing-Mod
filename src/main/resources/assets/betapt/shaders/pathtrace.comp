@@ -166,6 +166,10 @@ Hit trace(vec3 o, vec3 d, float maxT, bool primary) {
     vec3 tMax = (vec3(cell) + vec3(max(stepDir, ivec3(0))) - o) * invD;
     float t = 0.0;
     uint insideTranslucent = 0u;
+    // Water swallows red light quickly and blue slowly, so the deeper the water, the bluer
+    // and darker what's under it (Beta gets a similar look by dropping light levels in water).
+    const vec3 WATER_ABSORB = vec3(0.55, 0.32, 0.10); // per block travelled
+    float waterEnter = -1.0;
 
     for (int i = 0; i < 768; i++) {
         float tExit = min(min(tMax.x, tMax.y), tMax.z);
@@ -174,7 +178,10 @@ Hit trace(vec3 o, vec3 d, float maxT, bool primary) {
 
         uint v = voxel(cell);
         uint id = v & 255u;
-        if (id == 0u) insideTranslucent = 0u;
+        if (id == 0u) {
+            insideTranslucent = 0u;
+            if (waterEnter >= 0.0) { h.transmit *= exp(-WATER_ABSORB * max(t - waterEnter, 0.0)); waterEnter = -1.0; }
+        }
         if (id != 0u) {
             uint entry = id * 16u + (v >> 8);
             uint info = blockInfo[entry * 8u];
@@ -236,6 +243,7 @@ Hit trace(vec3 o, vec3 d, float maxT, bool primary) {
                     if (translucent) {
                         if (insideTranslucent != id) {
                             float a = clamp(tex.a, 0.35, 0.9);
+                            if ((id == 8u || id == 9u) && waterEnter < 0.0) waterEnter = tHit;
                             if (primary && !h.water) {
                                 h.water = true; h.waterColor = albedo; h.waterAlpha = a; h.waterT = tHit;
                             }
@@ -243,6 +251,7 @@ Hit trace(vec3 o, vec3 d, float maxT, bool primary) {
                         }
                         insideTranslucent = id;
                     } else {
+                        if (waterEnter >= 0.0) h.transmit *= exp(-WATER_ABSORB * max(tHit - waterEnter, 0.0));
                         h.hit = true; h.t = tHit; h.n = (shape == CROSS) ? vec3(0, 1, 0) : n;
                         h.albedo = albedo; h.id = id; h.cell = cell;
                         bool flame = id == 50u || id == 51u || id == 76u;
