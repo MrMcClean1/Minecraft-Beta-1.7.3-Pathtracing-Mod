@@ -89,8 +89,9 @@ public final class AutoTest {
      * part costs. "Old frame order" draws the path tracer the pre-M6 way (Beta's own drawing
      * cancelled), to see whether sharing the frame with Beta slows the tracer down.
      */
-    private record Probe(String name, int mask, boolean legacy, float scale, String shot) {
-        Probe(String name, int mask, boolean legacy) { this(name, mask, legacy, 1f, null); }
+    private record Probe(String name, int mask, boolean legacy, float scale, String shot, int viewDistance) {
+        Probe(String name, int mask, boolean legacy) { this(name, mask, legacy, 1f, null, -1); }
+        Probe(String name, int mask, boolean legacy, float scale, String shot) { this(name, mask, legacy, scale, shot, -1); }
     }
     private static final Probe[] PROBES = {
             new Probe("everything", 0, false, 1f, "scale-100"),
@@ -104,13 +105,23 @@ public final class AutoTest {
             new Probe("render scale 75%", 0, false, 0.75f, "scale-75"),
             new Probe("render scale 67%", 0, false, 0.67f, "scale-67"),
             new Probe("render scale 50%", 0, false, 0.5f, "scale-50"),
+            // Far render distance (Beta's option 0: 256 blocks, vs Normal's 128): rays travel twice as far
+            new Probe("Far distance, 100%", 0, false, 1f, "far-100", 0),
+            new Probe("Far distance, 75%", 0, false, 0.75f, null, 0),
+            new Probe("Far distance, 67%", 0, false, 0.67f, null, 0),
     };
+    private static int probeSavedViewDistance = -1;
     private static int probeIndex;
     private static long probeMeasureNanos;
     private static boolean probeMeasuring;
 
-    private static void startProbe() {
-        if (probeIndex == 0) report.append("Cost probe (GPU ms per frame, averaged over 1 s each):\n");
+    private static void startProbe(Minecraft mc) {
+        if (probeIndex == 0) {
+            report.append("Cost probe (GPU ms per frame, averaged over 1 s each; Normal render distance unless noted):\n");
+            probeSavedViewDistance = mc.options.viewDistance;
+        }
+        int vd = PROBES[probeIndex].viewDistance;
+        mc.options.viewDistance = vd >= 0 ? vd : probeSavedViewDistance;
         PathTracer.INSTANCE.debugMask = PROBES[probeIndex].mask;
         PathTracer.INSTANCE.legacyFrame = PROBES[probeIndex].legacy;
         PathTracer.INSTANCE.renderScale = PROBES[probeIndex].scale;
@@ -248,11 +259,12 @@ public final class AutoTest {
                     report.append(String.format("  %-34s %s%n", PROBES[probeIndex].name + ":", PathTracer.INSTANCE.stageWindowSummary()));
                     if (PROBES[probeIndex].shot != null) screenshot(mc, PROBES[probeIndex].shot);
                     if (++probeIndex < PROBES.length) {
-                        startProbe();
+                        startProbe(mc);
                     } else {
                         PathTracer.INSTANCE.debugMask = 0;
                         PathTracer.INSTANCE.legacyFrame = false;
                         PathTracer.INSTANCE.renderScale = 1f;
+                        mc.options.viewDistance = probeSavedViewDistance;
                         // one frame with the denoiser off, to compare with the raw 1-sample image
                         PathTracer.INSTANCE.denoise = false;
                         next(Stage.RAW_PT, 0);
@@ -395,7 +407,7 @@ public final class AutoTest {
             screenshot(mc, "pathtracer-hud");
             // M7: what each part of the frame costs (see PROBES)
             probeIndex = 0;
-            startProbe();
+            startProbe(mc);
         } else if (stage == Stage.SAMPLE_VANILLA) {
             screenshot(mc, "vanilla-hud");
             originalTime = mc.world.getTime();
@@ -848,6 +860,7 @@ public final class AutoTest {
         PathTracer.INSTANCE.snapExposure = false;
         PathTracer.INSTANCE.debugMask = 0;
         PathTracer.INSTANCE.legacyFrame = false;
+        if (probeSavedViewDistance >= 0 && stage == Stage.DONE && mc.options.viewDistance != probeSavedViewDistance) mc.options.viewDistance = probeSavedViewDistance;
         if (savedLook != null) {
             PathTracer.INSTANCE.realism = savedLook[0];
             PathTracer.INSTANCE.brightness = savedLook[1];
