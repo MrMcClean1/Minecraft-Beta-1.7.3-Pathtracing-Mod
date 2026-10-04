@@ -1,0 +1,26 @@
+package com.mrmcclean.betapt.mixin;
+
+import com.mrmcclean.betapt.gl.GlProbe;
+import net.minecraft.client.Minecraft;
+import org.spongepowered.asm.mixin.Mixin;
+import org.spongepowered.asm.mixin.injection.At;
+import org.spongepowered.asm.mixin.injection.Inject;
+import org.spongepowered.asm.mixin.injection.callback.CallbackInfo;
+
+/**
+ * Hooks Minecraft.init() right after Display.create() has made the OpenGL context.
+ *
+ * We target the first line after window creation (the getRunDirectory() call)
+ * rather than Display.create() itself, because init() calls Display.create() twice
+ * (once normally, once in a retry path) and we only want to run once.
+ */
+@Mixin(Minecraft.class)
+public class MinecraftMixin {
+    @Inject(
+            method = "init",
+            at = @At(value = "INVOKE", target = "Lnet/minecraft/client/Minecraft;getRunDirectory()Ljava/io/File;")
+    )
+    private void betapt$afterDisplayCreate(CallbackInfo ci) {
+        GlProbe.probe();
+    }
+}

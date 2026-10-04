@@ -1,0 +1,29 @@
+{
+  "schemaVersion": 1,
+  "id": "betapt",
+  "version": "${version}",
+
+  "name": "Beta Path Tracer",
+  "description": "Path-traced rendering for Minecraft Beta 1.7.3.",
+  "authors": [
+    "MrMcClean"
+  ],
+
+  "license": "MIT",
+  "icon": "assets/betapt/icon.png",
+
+  "environment": "client",
+  "entrypoints": {
+    "client": [
+      "com.mrmcclean.betapt.BetaPT"
+    ]
+  },
+  "mixins": [
+    "betapt.mixins.json"
+  ],
+
+  "depends": {
+    "minecraft": "1.0.0-beta.7.3",
+    "java": ">=17"
+  }
+}

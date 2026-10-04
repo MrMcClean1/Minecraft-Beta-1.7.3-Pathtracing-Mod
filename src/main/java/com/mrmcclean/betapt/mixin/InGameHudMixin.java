@@ -1,0 +1,45 @@
+package com.mrmcclean.betapt.mixin;
+
+import com.mrmcclean.betapt.BetaPT;
+import com.mrmcclean.betapt.gl.GlProbe;
+import net.minecraft.client.Minecraft;
+import net.minecraft.client.font.TextRenderer;
+import net.minecraft.client.gui.DrawContext;
+import net.minecraft.client.gui.hud.InGameHud;
+import org.spongepowered.asm.mixin.Mixin;
+import org.spongepowered.asm.mixin.Shadow;
+import org.spongepowered.asm.mixin.injection.At;
+import org.spongepowered.asm.mixin.injection.Inject;
+import org.spongepowered.asm.mixin.injection.callback.CallbackInfo;
+
+/**
+ * Adds our status lines to the F3 debug screen.
+ *
+ * Runtime.getRuntime() is first called inside the "if (debugHud)" block of
+ * InGameHud.render(), so injecting there means our text only draws while F3 is open.
+ */
+@Mixin(InGameHud.class)
+public abstract class InGameHudMixin extends DrawContext {
+    @Shadow private Minecraft minecraft;
+
+    @Inject(
+            method = "render",
+            at = @At(value = "INVOKE", target = "Ljava/lang/Runtime;getRuntime()Ljava/lang/Runtime;", ordinal = 0)
+    )
+    private void betapt$drawDebugLines(float tickDelta, boolean screenOpen, int mouseX, int mouseY, CallbackInfo ci) {
+        TextRenderer text = this.minecraft.textRenderer;
+        int ok = 0x55FF55, bad = 0xFF5555, info = 0xE0E0E0;
+        int y = 100;
+        this.drawTextWithShadow(text, "Beta Path Tracer " + BetaPT.version, 2, y, info);
+        this.drawTextWithShadow(text, "GL " + GlProbe.glVersion, 2, y += 10, info);
+        this.drawTextWithShadow(text, GlProbe.renderer, 2, y += 10, info);
+        this.drawTextWithShadow(text, "GL 4.3: " + yesNo(GlProbe.hasGl43) + "  GL 4.5: " + yesNo(GlProbe.hasGl45),
+                2, y += 10, GlProbe.hasGl43 ? ok : bad);
+        this.drawTextWithShadow(text, "Compute test: " + GlProbe.computeResult,
+                2, y += 10, GlProbe.computeOk ? ok : bad);
+    }
+
+    private static String yesNo(boolean b) {
+        return b ? "yes" : "NO";
+    }
+}
