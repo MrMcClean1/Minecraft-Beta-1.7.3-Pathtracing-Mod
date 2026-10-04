@@ -78,6 +78,13 @@ public final class AutoTest {
     /** Called after the world has been drawn each frame (by either renderer), before the HUD. */
     public static void afterWorld(Minecraft mc) {
         if (!BetaPTConfig.autotest || stage == Stage.DONE) return;
+        if (mc.world != null && mc.world.isRemote && stage != Stage.WAIT_TITLE) {
+            // Joined a server mid-test: the test only makes sense in its own singleplayer world.
+            BetaPT.LOGGER.warn("Autotest stopped: switched to multiplayer");
+            report.append("Stopped: switched to multiplayer before the test finished\n");
+            finish(mc);
+            return;
+        }
         long now = System.nanoTime();
         double ms = lastNanos == 0 ? 0 : (now - lastNanos) / 1.0e6;
         lastNanos = now;
