@@ -277,13 +277,15 @@ vec3 skyView(vec3 d) {
     float ds = dot(d, s);
     if (ds > 0.0) {
         vec2 q = vec2(dot(d, a), dot(d, b)) / ds;
-        float core = 1.0 - smoothstep(0.10, 0.13, max(abs(q.x), abs(q.y)));
-        float halo = 1.0 - smoothstep(0.0, 0.30, max(abs(q.x), abs(q.y)));
-        col += (core * vec3(1.0, 0.95, 0.75) * 20.0 + halo * halo * vec3(1.0, 0.8, 0.5) * 0.6) * sunUp() * (1.0 - uRain);
+        // sized and coloured to match Beta's sun texture on screen (visible core ~0.08 of the distance)
+        float core = 1.0 - smoothstep(0.075, 0.085, max(abs(q.x), abs(q.y)));
+        float halo = 1.0 - smoothstep(0.0, 0.25, max(abs(q.x), abs(q.y)));
+        float vis = smoothstep(-0.15, 0.0, s.y) * (1.0 - uRain); // drawn whenever it's above the horizon, like Beta
+        col += (core * vec3(1.0, 0.92, 0.6) * 1.2 + halo * halo * vec3(1.0, 0.8, 0.5) * 0.35) * vis;
     } else if (ds < 0.0) {
         vec2 q = vec2(dot(d, a), dot(d, b)) / -ds;
-        float moon = 1.0 - smoothstep(0.08, 0.1, max(abs(q.x), abs(q.y)));
-        col += moon * vec3(0.8, 0.85, 1.0) * 1.5 * moonUp() * (1.0 - uRain);
+        float moon = 1.0 - smoothstep(0.045, 0.055, max(abs(q.x), abs(q.y)));
+        col += moon * vec3(0.85, 0.9, 1.0) * 1.2 * smoothstep(-0.15, 0.0, -s.y) * (1.0 - uRain);
     }
     // stars, fading in as the daylight goes
     if (d.y > 0.0) {
