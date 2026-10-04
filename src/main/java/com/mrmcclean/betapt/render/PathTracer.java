@@ -36,6 +36,8 @@ public final class PathTracer {
     private int traceProgram; // primary rays only, flat lighting (M3)
     private int pathProgram, exposureProgram, tonemapProgram; // M4
     private int hdr;          // linear light, 16-bit float per channel
+    private int depthTex;     // M6: exact ray distance per pixel, turned into the depth buffer by present.frag
+    private int presentProgram, presentVao;
     private int skyFog;       // sky colour as Beta shows it (unaffected by exposure), alpha = how much of the pixel it covers
     private int exposureBuffer;
 
@@ -75,10 +77,12 @@ public final class PathTracer {
         pathProgram = ShaderUtil.loadCompute("pathtrace.comp");
         exposureProgram = ShaderUtil.loadCompute("exposure.comp");
         tonemapProgram = ShaderUtil.loadCompute("tonemap.comp");
+        presentProgram = ShaderUtil.loadGraphics("present.vert", "present.frag");
+        presentVao = GL30.glGenVertexArrays();
         temporalProgram = ShaderUtil.loadCompute("temporal.comp");
         atrousProgram = ShaderUtil.loadCompute("atrous.comp");
         if (program == 0 || traceProgram == 0 || pathProgram == 0 || exposureProgram == 0 || tonemapProgram == 0
-                || temporalProgram == 0 || atrousProgram == 0) {
+                || temporalProgram == 0 || atrousProgram == 0 || presentProgram == 0) {
             broken = true;
             BetaPT.LOGGER.error("Path tracer disabled: shader did not load");
             return;
@@ -98,6 +102,7 @@ public final class PathTracer {
             GL11.glDeleteTextures(image);
             GL11.glDeleteTextures(hdr);
             GL11.glDeleteTextures(skyFog);
+            GL11.glDeleteTextures(depthTex);
             for (int t : new int[]{light, albedoTex, extraTex, geom[0], geom[1], accum[0], accum[1], moments[0], moments[1], filt[0], filt[1]})
                 GL11.glDeleteTextures(t);
             GL30.glDeleteFramebuffers(fbo);
@@ -117,6 +122,10 @@ public final class PathTracer {
         GL42.glTexStorage2D(GL11.GL_TEXTURE_2D, 1, GL30.GL_RGBA16F, w, h);
         GL11.glBindTexture(GL11.GL_TEXTURE_2D, 0);
         light = newImage(w, h); albedoTex = newImage(w, h); extraTex = newImage(w, h);
+        depthTex = GL11.glGenTextures();
+        GL11.glBindTexture(GL11.GL_TEXTURE_2D, depthTex);
+        GL42.glTexStorage2D(GL11.GL_TEXTURE_2D, 1, GL30.GL_R32F, w, h);
+        GL11.glBindTexture(GL11.GL_TEXTURE_2D, 0);
         for (int i = 0; i < 2; i++) {
             geom[i] = newImage(w, h); accum[i] = newImage(w, h); moments[i] = newImage(w, h); filt[i] = newImage(w, h);
         }
@@ -230,8 +239,7 @@ public final class PathTracer {
         if (lastFrameNanos != 0) frameMs = frameMs * 0.95 + (now - lastFrameNanos) / 1.0e6 * 0.05;
         lastFrameNanos = now;
 
-        Camera cam = com.mrmcclean.betapt.test.AutoTest.lockedCamera();
-        if (cam == null) cam = Camera.from(mc.camera, tickDelta);
+        Camera cam = Camera.fromGl(mc.camera, tickDelta); // Beta has just set its camera up: use exactly that
         voxels.update(mc.world, cam.x, cam.z);
 
         timer.begin();
@@ -253,6 +261,7 @@ public final class PathTracer {
             bindImage(2, albedoTex, GL15.GL_WRITE_ONLY);
             bindImage(3, extraTex, GL15.GL_WRITE_ONLY);
             bindImage(4, geom[cur], GL15.GL_WRITE_ONLY);
+            GL42.glBindImageTexture(5, depthTex, 0, false, 0, GL15.GL_WRITE_ONLY, GL30.GL_R32F);
             GL43.glDispatchCompute(groupsX, groupsY, 1);
             GL42.glMemoryBarrier(GL42.GL_TEXTURE_FETCH_BARRIER_BIT | GL42.GL_SHADER_IMAGE_ACCESS_BARRIER_BIT | GL43.GL_SHADER_STORAGE_BARRIER_BIT);
 
@@ -299,15 +308,52 @@ public final class PathTracer {
         GL13.glActiveTexture(GL13.GL_TEXTURE0); // Beta assumes texture unit 0 is active
         GL20.glUseProgram(0);
 
-        // Copy the traced image onto the screen.
-        GL30.glBindFramebuffer(GL30.GL_READ_FRAMEBUFFER, fbo);
-        GL30.glBindFramebuffer(GL30.GL_DRAW_FRAMEBUFFER, 0);
-        GL30.glBlitFramebuffer(0, 0, width, height, 0, 0, width, height, GL11.GL_COLOR_BUFFER_BIT, GL11.GL_NEAREST);
-        GL30.glBindFramebuffer(GL30.GL_FRAMEBUFFER, 0);
+        if (view == View.PATH) {
+            present();
+        } else {
+            // Debug views: copy the image and clear depth, so Beta's entities draw on top of everything.
+            GL30.glBindFramebuffer(GL30.GL_READ_FRAMEBUFFER, fbo);
+            GL30.glBindFramebuffer(GL30.GL_DRAW_FRAMEBUFFER, 0);
+            GL30.glBlitFramebuffer(0, 0, width, height, 0, 0, width, height, GL11.GL_COLOR_BUFFER_BIT, GL11.GL_NEAREST);
+            GL30.glBindFramebuffer(GL30.GL_FRAMEBUFFER, 0);
+            GL11.glClear(GL11.GL_DEPTH_BUFFER_BIT);
+        }
         timer.end();
+    }
 
-        // Beta's HUD expects a clean depth buffer.
-        GL11.glClear(GL11.GL_DEPTH_BUFFER_BIT);
+    /**
+     * Draw the finished image to the screen and fill the depth buffer from the ray distances
+     * (present.frag). Every bit of OpenGL state we touch is saved and put back, because Beta
+     * carries on drawing entities, particles and the hand straight after this.
+     */
+    private void present() {
+        int prevTex = GL11.glGetInteger(GL11.GL_TEXTURE_BINDING_2D);
+        GL11.glPushAttrib(GL11.GL_ALL_ATTRIB_BITS);
+        GL11.glDisable(GL11.GL_BLEND);
+        GL11.glDisable(GL11.GL_ALPHA_TEST);
+        GL11.glDisable(GL11.GL_CULL_FACE);
+        GL11.glDisable(GL11.GL_FOG);
+        GL11.glEnable(GL11.GL_DEPTH_TEST);
+        GL11.glDepthFunc(GL11.GL_ALWAYS);
+        GL11.glDepthMask(true);
+        GL11.glColorMask(true, true, true, true);
+        GL11.glViewport(0, 0, width, height);
+
+        GL20.glUseProgram(presentProgram);
+        GL20.glUniform2i(loc(presentProgram, "uResolution"), width, height);
+        float aspect = (float) width / height;
+        GL20.glUniform2f(loc(presentProgram, "uTan"), tanHalfFov * aspect, tanHalfFov);
+        GL20.glUniform4f(loc(presentProgram, "uProjZ"), Camera.projZ[0], Camera.projZ[1], Camera.projZ[2], Camera.projZ[3]);
+        GL13.glActiveTexture(GL13.GL_TEXTURE0);
+        GL11.glBindTexture(GL11.GL_TEXTURE_2D, image);
+        GL42.glBindImageTexture(0, depthTex, 0, false, 0, GL15.GL_READ_ONLY, GL30.GL_R32F);
+        GL30.glBindVertexArray(presentVao);
+        GL11.glDrawArrays(GL11.GL_TRIANGLES, 0, 3);
+        GL30.glBindVertexArray(0);
+        GL42.glBindImageTexture(0, 0, 0, false, 0, GL15.GL_READ_ONLY, GL11.GL_RGBA8);
+        GL20.glUseProgram(0);
+        GL11.glBindTexture(GL11.GL_TEXTURE_2D, prevTex);
+        GL11.glPopAttrib();
     }
 
     private void setupMap(Camera cam) {
@@ -333,7 +379,7 @@ public final class PathTracer {
         GL20.glUniform3f(loc(p, "uCamRight"), cam.rx, cam.ry, cam.rz);
         GL20.glUniform3f(loc(p, "uCamUp"), cam.ux, cam.uy, cam.uz);
         float fov = mc.camera.isInFluid(net.minecraft.block.material.Material.WATER) ? 60f : 70f;
-        tanHalfFov = (float) Math.tan(Math.toRadians(fov) / 2.0);
+        tanHalfFov = Float.isNaN(cam.tanHalfFov) ? (float) Math.tan(Math.toRadians(fov) / 2.0) : cam.tanHalfFov;
         GL20.glUniform1f(loc(p, "uTanHalfFov"), tanHalfFov);
 
         net.minecraft.util.math.Vec3d skyC = mc.world.getSkyColor(mc.camera, tickDelta);

@@ -56,15 +56,23 @@ public final class AutoTest {
     }
 
     /**
-     * While the test drives the path tracer, it hands it the exact locked camera instead of
-     * the player's. The player still runs physics each tick, and after a slow frame (saving a
-     * screenshot takes ~0.3 s) several ticks run at once and nudge the view for a frame,
-     * which made some shots come out from a slightly different spot.
+     * End of every game tick: put the player back on the locked spot. Physics (gravity,
+     * pushing out of blocks) runs during the tick and, after a slow frame such as saving a
+     * screenshot, several ticks run at once and could nudge the view. Resetting here means
+     * every frame, path traced or vanilla, is drawn from exactly the same place.
      */
-    public static com.mrmcclean.betapt.render.Camera lockedCamera() {
-        if (!running() || stage == Stage.LOADING) return null;
-        if (stage.ordinal() > Stage.SWEEP_PT.ordinal() && stage != Stage.GALLERY_PT) return null;
-        return com.mrmcclean.betapt.render.Camera.at(lockX, lockY, lockZ, camYaw + panDegrees, pitchNow());
+    public static void afterTick(Minecraft mc) {
+        if (!running() || stage.ordinal() <= Stage.LOADING.ordinal() || mc.player == null) return;
+        keepLooking(mc);
+        for (int i = 0; i < galleryMobEntities.size(); i++) { // gallery animals: stay put, face the camera
+            net.minecraft.entity.Entity e = galleryMobEntities.get(i);
+            double[] p = galleryMobs.get(i);
+            e.setPositionAndAngles(p[0], p[1], p[2], camYaw + 180f, 0f);
+            e.prevX = e.lastTickX = p[0]; e.prevY = e.lastTickY = p[1]; e.prevZ = e.lastTickZ = p[2];
+            e.prevYaw = e.yaw;
+            e.velocityX = e.velocityY = e.velocityZ = 0;
+            if (e instanceof net.minecraft.entity.LivingEntity le) { le.bodyYaw = le.lastBodyYaw = e.yaw; }
+        }
     }
 
     /** Short status for the on-screen banner. */
@@ -308,6 +316,8 @@ public final class AutoTest {
     }
 
     private static boolean galleryView;
+    private static final java.util.ArrayList<double[]> galleryMobs = new java.util.ArrayList<>();
+    private static final java.util.ArrayList<net.minecraft.entity.Entity> galleryMobEntities = new java.util.ArrayList<>();
     private static float pitchNow() { return galleryView ? 30f : camPitch; }
 
     /**
@@ -366,12 +376,31 @@ public final class AutoTest {
             for (int[] p : place.values())
                 if ((p[3] == 0 || p[3] == 1) == (pass == 0)) mc.world.setBlockWithoutNotifyingNeighbors(p[0], p[1], p[2], p[3], p[4]);
         dirtyAround(mc);
+
+        // M6: a few animals in front of the blocks (peaceful mode removes monsters straight away).
+        // afterTick holds them in place, facing the camera, so both shots show the same pose.
+        galleryMobs.clear();
+        net.minecraft.entity.Entity[] mobs = {
+                new net.minecraft.entity.passive.PigEntity(mc.world), new net.minecraft.entity.passive.SheepEntity(mc.world),
+                new net.minecraft.entity.passive.CowEntity(mc.world), new net.minecraft.entity.passive.ChickenEntity(mc.world),
+                new net.minecraft.entity.passive.WolfEntity(mc.world)};
+        int[] cols = {-4, -2, 0, 2, 4};
+        for (int i = 0; i < mobs.length; i++) {
+            double x = X.applyAsInt(3, cols[i]) + 0.5, z = Z.applyAsInt(3, cols[i]) + 0.5;
+            mobs[i].setPositionAndAngles(x, y1, z, camYaw + 180f, 0f);
+            mc.world.spawnEntity(mobs[i]);
+            galleryMobs.add(new double[]{x, y1, z});
+            galleryMobEntities.add(mobs[i]);
+        }
         galleryView = true;
         report.append("Shape gallery: ").append(place.size()).append(" blocks placed\n");
     }
 
     /** Put the recorded blocks back without triggering block updates, then delete the journal. */
     private static void restoreQuietly(Minecraft mc) {
+        for (net.minecraft.entity.Entity e : galleryMobEntities) e.markDead();
+        galleryMobEntities.clear();
+        galleryMobs.clear();
         for (int[] b : markerUndo) mc.world.setBlockWithoutNotifyingNeighbors(b[0], b[1], b[2], b[3], b[4]);
         dirtyAround(mc);
         markerUndo.clear();
