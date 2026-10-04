@@ -28,7 +28,7 @@ import java.util.Arrays;
  * comparison, writes a report to .minecraft/betapt/, and quits.
  */
 public final class AutoTest {
-    private enum Stage { WAIT_TITLE, LOADING, WARMUP, SAMPLE_PT, AB_WARMUP, SAMPLE_AB, RAW_PT, MARKER_PLACED, MARKER_RESTORED, PAN_PT, SWEEP_PT, SWITCH_VANILLA, SAMPLE_VANILLA, SWEEP_VANILLA, GALLERY_VANILLA, GALLERY_PT, DONE }
+    private enum Stage { WAIT_TITLE, LOADING, WARMUP, SAMPLE_PT, RAW_PT, MARKER_PLACED, MARKER_RESTORED, PAN_PT, SWEEP_PT, SWITCH_VANILLA, SAMPLE_VANILLA, SWEEP_VANILLA, GALLERY_VANILLA, GALLERY_PT, DONE }
 
     // Times of day photographed in both renderers: Beta time 6000 is noon, 12000 sunset, 18000 midnight.
     private static final long[] SWEEP_TIMES = {6000, 12000, 12800, 18000, 23300};
@@ -150,22 +150,6 @@ public final class AutoTest {
                     mc.options.debugHud = true; // the HUD (drawn after this) shows our F3 lines; the world was drawn without ID labels
                 }
             }
-            case AB_WARMUP -> {
-                keepLooking(mc);
-                if (now >= stageEndNanos) next(Stage.SAMPLE_AB, BetaPTConfig.autotestSampleSeconds);
-            }
-            case SAMPLE_AB -> {
-                keepLooking(mc);
-                samples.add(ms);
-                if (now >= stageEndNanos) {
-                    summarize("A/B: M5 trace code", true);
-                    PathTracer.INSTANCE.abTrace = false;
-                    // one frame with the denoiser off, to compare with the raw 1-sample image
-                    PathTracer.INSTANCE.denoise = false;
-                    next(Stage.RAW_PT, 0);
-                    frameCountdown = 2;
-                }
-            }
             case RAW_PT -> {
                 keepLooking(mc);
                 if (--frameCountdown <= 0) {
@@ -266,9 +250,10 @@ public final class AutoTest {
         mc.options.debugHud = false;
         if (stage == Stage.SAMPLE_PT) {
             screenshot(mc, "pathtracer-hud");
-            // TEMPORARY A/B: same scene, M5 trace code, to find where M6's extra millisecond comes from
-            PathTracer.INSTANCE.abTrace = true;
-            next(Stage.AB_WARMUP, 2);
+            // one frame with the denoiser off, to compare with the raw 1-sample image
+            PathTracer.INSTANCE.denoise = false;
+            next(Stage.RAW_PT, 0);
+            frameCountdown = 2;
         } else if (stage == Stage.SAMPLE_VANILLA) {
             screenshot(mc, "vanilla-hud");
             originalTime = mc.world.getTime();
