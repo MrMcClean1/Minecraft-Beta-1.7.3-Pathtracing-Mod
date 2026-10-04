@@ -104,6 +104,41 @@ public final class PathTracer {
     /** M8: shadows of Beta's clouds on the ground (menu: Cloud shadows). */
     public float cloudShadows = DEFAULT_CLOUD_SHADOWS; // 0 = off .. 1 = clouds block all direct sunlight
     public static final float DEFAULT_CLOUD_SHADOWS = 0.55f;
+
+    /**
+     * Menu presets: one click sets the look-related options together. Speed options (render scale,
+     * upscaler, sharpening, trace distance) are left alone.
+     *   Beta      - as close to Beta as the path tracer gets: Beta's light levels, no cloud shadows,
+     *               mobs drawn by Beta with its round shadow blobs
+     *   Faithful  - the default: Beta's feel with soft real shadows, cloud shadows, traced mobs
+     *   Realistic - real light: dark nights and caves, strong eye adjustment, strong cloud shadows
+     */
+    public enum Preset {
+        BETA("Beta", 0f, 1f, 0f, false), FAITHFUL("Faithful", DEFAULT_REALISM, 1f, DEFAULT_CLOUD_SHADOWS, true),
+        REALISTIC("Realistic", 1f, 1f, 0.85f, true);
+        public final String label;
+        final float realism, brightness, clouds;
+        final boolean tracedMobs;
+        Preset(String label, float realism, float brightness, float clouds, boolean tracedMobs) {
+            this.label = label; this.realism = realism; this.brightness = brightness; this.clouds = clouds; this.tracedMobs = tracedMobs;
+        }
+    }
+
+    public void apply(Preset p) {
+        realism = p.realism;
+        brightness = p.brightness;
+        cloudShadows = p.clouds;
+        entityShadows = p.tracedMobs;
+        denoise = true;
+    }
+
+    /** The preset the current settings match, or null ("Custom"). */
+    public Preset preset() {
+        for (Preset p : Preset.values())
+            if (Math.abs(realism - p.realism) < 0.01f && Math.abs(brightness - p.brightness) < 0.01f
+                    && Math.abs(cloudShadows - p.clouds) < 0.01f && entityShadows == p.tracedMobs && denoise) return p;
+        return null;
+    }
     /**
      * How far rays look, in blocks; 0 = Auto (Beta's render distance: Far 256, Normal 128, Short 64,
      * Tiny 32). Fog ends there. Shorter is faster; past 248 the world copy on the GPU runs out, and
