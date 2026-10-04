@@ -49,7 +49,10 @@ public class PathTracerOptionsScreen extends Screen {
 
     private String enabledText() { return "Path tracer: " + (PathTracer.INSTANCE.enabled ? "ON" : "OFF"); }
     private String mobText() { return "Path-traced mobs: " + (PathTracer.INSTANCE.entityShadows ? "ON" : "OFF"); }
-    private String upscalerText() { return "Upscaler: " + (PathTracer.INSTANCE.upscaler == PathTracer.UPSCALER_FSR ? "AMD FSR 3.1" : "Basic"); }
+    private String upscalerText() {
+        int u = PathTracer.INSTANCE.upscaler;
+        return "Upscaler: " + (u == PathTracer.UPSCALER_FSR ? "AMD FSR 3.1" : u == PathTracer.UPSCALER_BASIC ? "Basic" : "OFF (native)");
+    }
     private String denoiseText() { return "Denoiser: " + (PathTracer.INSTANCE.denoise ? "ON" : "OFF"); }
 
     @Override
@@ -59,7 +62,7 @@ public class PathTracerOptionsScreen extends Screen {
             case 1 -> { pt.enabled = !pt.enabled; b.text = enabledText(); }
             case 2 -> { pt.denoise = !pt.denoise; b.text = denoiseText(); }
             case 8 -> { pt.entityShadows = !pt.entityShadows; b.text = mobText(); }
-            case 9 -> { pt.upscaler = pt.upscaler == PathTracer.UPSCALER_FSR ? PathTracer.UPSCALER_BASIC : PathTracer.UPSCALER_FSR; b.text = upscalerText(); }
+            case 9 -> { pt.upscaler = (pt.upscaler + 1) % 3; b.text = upscalerText(); } // FSR -> Basic -> OFF
             case 5 -> {
                 pt.realism = PathTracer.DEFAULT_REALISM;
                 pt.brightness = 1f;
