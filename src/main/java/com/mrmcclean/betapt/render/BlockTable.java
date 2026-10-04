@@ -30,6 +30,7 @@ public final class BlockTable {
     public static final int TINT_NONE = 0, TINT_GRASS = 1, TINT_FOLIAGE = 2, TINT_SPRUCE = 3, TINT_BIRCH = 4;
     // flags
     public static final int FLAG_TRANSLUCENT = 1; // blend and keep going (water, ice)
+    public static final int FLAG_BOX_UV = 2;      // texture follows the box, not the block (torches)
 
     private static final int ENTRIES = 256 * 16;
     private static final int INTS = 8; // info, 6 face textures, spare
@@ -85,6 +86,7 @@ public final class BlockTable {
                         if (id == 8 || id == 9) flags |= FLAG_TRANSLUCENT;
                     }
                     if (id == 79) flags |= FLAG_TRANSLUCENT; // ice
+                    if (render == 2) flags |= FLAG_BOX_UV;   // torches: texture centred on the stick
 
                     if (id == 2) { tint = TINT_GRASS; tintMask = 1 << 1; }                      // grass block, top only
                     if (id == 18) {                                                           // leaves
@@ -115,7 +117,16 @@ public final class BlockTable {
             default: break;
         }
         switch (render) {
-            case 2: return new float[]{7 / 16f, 0, 7 / 16f, 9 / 16f, 10 / 16f, 9 / 16f};   // torch (standing; wall torches until M6)
+            case 2: {                                                                        // torch: stick against the wall it hangs on
+                float w = 1 / 16f, h = 10 / 16f;
+                return switch (meta & 7) {
+                    case 1 -> new float[]{0.15f - w, 0.2f, 0.5f - w, 0.15f + w, 0.2f + h, 0.5f + w};
+                    case 2 -> new float[]{0.85f - w, 0.2f, 0.5f - w, 0.85f + w, 0.2f + h, 0.5f + w};
+                    case 3 -> new float[]{0.5f - w, 0.2f, 0.15f - w, 0.5f + w, 0.2f + h, 0.15f + w};
+                    case 4 -> new float[]{0.5f - w, 0.2f, 0.85f - w, 0.5f + w, 0.2f + h, 0.85f + w};
+                    default -> new float[]{0.5f - w, 0, 0.5f - w, 0.5f + w, h, 0.5f + w};
+                };
+            }
             case 5: case 9: return new float[]{0, 0, 0, 1, 1 / 16f, 1};                     // redstone wire, rails
             case 11: return new float[]{6 / 16f, 0, 6 / 16f, 10 / 16f, 1, 10 / 16f};        // fence post (no connections yet)
             case 13: return new float[]{1 / 16f, 0, 1 / 16f, 15 / 16f, 1, 15 / 16f};        // cactus

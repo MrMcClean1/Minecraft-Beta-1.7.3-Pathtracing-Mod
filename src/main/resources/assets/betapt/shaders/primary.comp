@@ -150,7 +150,12 @@ void main() {
                 if (shape == LIQUID && ((voxel(wb + ivec3(0, 1, 0)) & 255u) == id || (id == 8u && (voxel(wb + ivec3(0, 1, 0)) & 255u) == 9u) || (id == 9u && (voxel(wb + ivec3(0, 1, 0)) & 255u) == 8u))) bmax.y = 1.0;
                 if (hitBox(lo, invD, bmin, bmax, t, tExit, tHit, n)) {
                     face = faceOf(n);
-                    uv = faceUV(face, lo + d * tHit);
+                    vec3 hp = lo + d * tHit;
+                    if ((flags & 2u) != 0u) { // torches: texture follows the stick
+                        vec3 c = (bmin + bmax) * 0.5;
+                        hp = vec3(hp.x - c.x + 0.5, hp.y - bmin.y, hp.z - c.z + 0.5);
+                    }
+                    uv = faceUV(face, hp);
                     found = true;
                 }
             } else if (shape == CROSS) {

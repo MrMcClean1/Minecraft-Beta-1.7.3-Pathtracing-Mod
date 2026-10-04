@@ -39,6 +39,7 @@ uniform float uRain;
 const int SIZE = 512, SLOTS = 32;
 const uint CUBE = 1u, CROSS = 2u, BOX = 3u, LIQUID = 4u;
 const uint FLAG_TRANSLUCENT = 1u;
+const uint FLAG_BOX_UV = 2u;
 const float PI = 3.14159265;
 
 // ---------------------------------------------------------------- random numbers
@@ -90,7 +91,7 @@ vec3 tintFor(uint tintType, ivec3 b) {
 
 // Light given off by a block, in the same units as sunlight (sun = 3).
 vec3 emission(uint id) {
-    if (id == 50u) return vec3(1.0, 0.72, 0.42) * 6.0;   // torch
+    if (id == 50u) return vec3(1.0, 0.76, 0.50) * 6.0;   // torch
     if (id == 51u) return vec3(1.0, 0.62, 0.30) * 6.0;   // fire
     if (id == 10u || id == 11u) return vec3(1.0, 0.45, 0.12) * 5.0; // lava
     if (id == 89u) return vec3(1.0, 0.86, 0.62) * 5.0;   // glowstone
@@ -109,6 +110,7 @@ struct Hit {
     float t;
     vec3  n;
     vec3  albedo;   // linear
+    float glow;     // how much of this texel gives off light (flame yes, torch stick no)
     uint  id;
     ivec3 cell;
     vec3  transmit; // colour that got through water/ice on the way
@@ -135,7 +137,7 @@ bool hitBox(vec3 o, vec3 invD, vec3 bmin, vec3 bmax, float tMin, float tMaxV, ou
 // o: ray origin relative to uCamBlock. Walks up to maxT blocks.
 Hit trace(vec3 o, vec3 d, float maxT, bool primary) {
     Hit h;
-    h.hit = false; h.t = maxT; h.n = vec3(0, 1, 0); h.albedo = vec3(0); h.id = 0u; h.cell = ivec3(0);
+    h.hit = false; h.t = maxT; h.n = vec3(0, 1, 0); h.albedo = vec3(0); h.glow = 0.0; h.id = 0u; h.cell = ivec3(0);
     h.transmit = vec3(1.0); h.water = false; h.waterColor = vec3(0); h.waterAlpha = 0.0; h.waterT = 0.0;
 
     d += vec3(equal(d, vec3(0.0))) * 1e-7;
@@ -175,7 +177,12 @@ Hit trace(vec3 o, vec3 d, float maxT, bool primary) {
                 }
                 if (hitBox(lo, invD, bmin, bmax, t, tExit, tHit, n)) {
                     face = faceOf(n);
-                    uv = faceUV(face, lo + d * tHit);
+                    vec3 hp = lo + d * tHit;
+                    if ((flags & FLAG_BOX_UV) != 0u) { // torches: centre the texture on the stick, bottom of texture at its foot
+                        vec3 c = (bmin + bmax) * 0.5;
+                        hp = vec3(hp.x - c.x + 0.5, hp.y - bmin.y, hp.z - c.z + 0.5);
+                    }
+                    uv = faceUV(face, hp);
                     found = true;
                 }
             } else if (shape == CROSS) {
@@ -220,6 +227,8 @@ Hit trace(vec3 o, vec3 d, float maxT, bool primary) {
                     } else {
                         h.hit = true; h.t = tHit; h.n = (shape == CROSS) ? vec3(0, 1, 0) : n;
                         h.albedo = albedo; h.id = id; h.cell = cell;
+                        bool flame = id == 50u || id == 51u || id == 76u;
+                        h.glow = flame ? smoothstep(0.55, 0.85, max(tex.r, max(tex.g, tex.b))) : 1.0;
                         return h;
                     }
                 }
@@ -375,7 +384,7 @@ void main() {
         vec3 p = uCamFrac + d * h.t;
         vec3 n = h.n;
         if (dot(n, d) > 0.0) n = -n; // plants: face the camera
-        vec3 emit = emission(h.id) * h.albedo * 1.5; // glow follows the texture: a torch's flame shines, its stick doesn't
+        vec3 emit = emission(h.id) * h.albedo * 1.5 * h.glow; // glow follows the texture: a torch's flame shines, its stick doesn't
         vec3 direct = sunAndMoon(p, n, 256.0) + blockLights(p, n);
 
         // one bounce: sky light, or light reflected off whatever the bounce ray hits
@@ -388,7 +397,7 @@ void main() {
             vec3 bp = p + n * 1e-3 + bdir * b.t;
             vec3 bn = b.n;
             if (dot(bn, bdir) > 0.0) bn = -bn;
-            indirect = (emission(b.id) * b.albedo * 1.5 + b.albedo * sunAndMoon(bp, bn, 128.0)) * b.transmit;
+            indirect = (emission(b.id) * b.albedo * 1.5 * b.glow + b.albedo * sunAndMoon(bp, bn, 128.0)) * b.transmit;
         }
 
         // Beta-faithful floor: a little light everywhere so caves and nights stay playable
