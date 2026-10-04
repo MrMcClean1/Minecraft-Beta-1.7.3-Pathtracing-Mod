@@ -72,6 +72,12 @@ public final class AutoTest {
             e.prevYaw = e.yaw;
             e.velocityX = e.velocityY = e.velocityZ = 0;
             if (e instanceof net.minecraft.entity.LivingEntity le) { le.bodyYaw = le.lastBodyYaw = e.yaw; }
+            e.fireTicks = 0; // undead catch fire in daylight; keep the shots comparable
+        }
+        if (galleryView) {
+            mc.player.health = 20; // in case a mob gets a hit in
+            for (Object o : new java.util.ArrayList<>(mc.world.entities))
+                if (o instanceof net.minecraft.entity.projectile.ArrowEntity arrow) arrow.markDead();
         }
     }
 
@@ -384,17 +390,27 @@ public final class AutoTest {
         for (net.minecraft.entity.Entity e : galleryMobEntities) e.markDead(); // the herd would stand inside the gallery
         galleryMobEntities.clear();
         galleryMobs.clear();
-        net.minecraft.entity.Entity[] mobs = {
-                new net.minecraft.entity.passive.PigEntity(mc.world), new net.minecraft.entity.passive.SheepEntity(mc.world),
-                new net.minecraft.entity.passive.CowEntity(mc.world), new net.minecraft.entity.passive.ChickenEntity(mc.world),
-                new net.minecraft.entity.passive.WolfEntity(mc.world)};
-        int[] cols = {-4, -2, 0, 2, 4};
-        for (int i = 0; i < mobs.length; i++) {
-            double x = X.applyAsInt(3, cols[i]) + 0.5, z = Z.applyAsInt(3, cols[i]) + 0.5;
-            mobs[i].setPositionAndAngles(x, y1, z, camYaw + 180f, 0f);
-            mc.world.spawnEntity(mobs[i]);
+        // Hostile mobs need the difficulty above Peaceful (Peaceful deletes them on their first tick),
+        // so the gallery runs on Easy. afterTick keeps your health full, holds every mob still, puts
+        // out zombies and skeletons burning in the noon sun, and removes skeleton arrows. The creeper
+        // stands 4 blocks away, out of its 3-block fuse range. Back to Peaceful when the gallery is gone.
+        mc.options.difficulty = 1;
+        mc.world.difficulty = 1;
+        net.minecraft.world.World w = mc.world;
+        Object[][] mobs = {
+                // entity, distance ahead, column
+                {new net.minecraft.entity.passive.PigEntity(w), 3, -5}, {new net.minecraft.entity.passive.SheepEntity(w), 3, -3},
+                {new net.minecraft.entity.mob.ZombieEntity(w), 3, -1}, {new net.minecraft.entity.mob.SkeletonEntity(w), 3, 1},
+                {new net.minecraft.entity.mob.SpiderEntity(w), 3, 4}, {new net.minecraft.entity.passive.ChickenEntity(w), 2, 2},
+                {new net.minecraft.entity.mob.CreeperEntity(w), 4, 0}};
+        for (Object[] m : mobs) {
+            net.minecraft.entity.Entity e = (net.minecraft.entity.Entity) m[0];
+            int dist = (Integer) m[1], col = (Integer) m[2];
+            double x = X.applyAsInt(dist, col) + 0.5, z = Z.applyAsInt(dist, col) + 0.5;
+            e.setPositionAndAngles(x, y1, z, camYaw + 180f, 0f);
+            mc.world.spawnEntity(e);
             galleryMobs.add(new double[]{x, y1, z, camYaw + 180f});
-            galleryMobEntities.add(mobs[i]);
+            galleryMobEntities.add(e);
         }
         galleryView = true;
         report.append("Shape gallery: ").append(place.size()).append(" blocks placed\n");
@@ -445,6 +461,8 @@ public final class AutoTest {
 
     /** Put the recorded blocks back without triggering block updates, then delete the journal. */
     private static void restoreQuietly(Minecraft mc) {
+        mc.options.difficulty = 0; // back to Peaceful for the rest of the test (finish() restores your own setting)
+        mc.world.difficulty = 0;
         for (net.minecraft.entity.Entity e : galleryMobEntities) e.markDead();
         galleryMobEntities.clear();
         galleryMobs.clear();
