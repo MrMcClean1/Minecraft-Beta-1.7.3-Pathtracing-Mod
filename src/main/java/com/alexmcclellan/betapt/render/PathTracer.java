@@ -77,6 +77,16 @@ public final class PathTracer {
     private StageTimer stages;
     /** GPU time per stage, e.g. "trace 6.12, temporal 0.21, ..." (path traced view only). */
     public String stageSummary() { return stages == null ? "" : stages.summary(); }
+    public void resetStageWindow() { if (stages != null) stages.resetWindow(); }
+    public String stageWindowSummary() { return stages == null ? "" : stages.windowSummary(); }
+
+    // ---- autotest switches ----
+    /** Exposure jumps to its target at once instead of adapting over ~1 s (lets the test move faster). */
+    public boolean snapExposure;
+    /** Cost probe: skip rays (1 sun shadow, 2 torch light, 4 bounce, 8 sun ray from the bounce). */
+    public int debugMask;
+    /** Cost probe: draw the pre-M6 way, cancelling Beta's frame (see GameRendererMixin). */
+    public boolean legacyFrame;
     private long lastFrameNanos;
     public double frameMs;
 
@@ -254,7 +264,8 @@ public final class PathTracer {
         if (lastFrameNanos != 0) frameMs = frameMs * 0.95 + (now - lastFrameNanos) / 1.0e6 * 0.05;
         lastFrameNanos = now;
 
-        Camera cam = Camera.fromGl(mc.camera, tickDelta); // Beta has just set its camera up: use exactly that
+        // Beta has just set its camera up: use exactly that (the legacy order runs before Beta's camera exists)
+        Camera cam = legacyFrame ? Camera.from(mc.camera, tickDelta) : Camera.fromGl(mc.camera, tickDelta);
         voxels.update(mc.world, cam.x, cam.z);
 
         timer.begin();
@@ -266,6 +277,7 @@ public final class PathTracer {
             voxels.gatherLights((int) Math.floor(cam.x), (int) Math.floor(cam.y), (int) Math.floor(cam.z));
             GL20.glUniform1i(loc(pathProgram, "uLightCount"), voxels.lightCount);
             GL20.glUniform1i(loc(pathProgram, "uFrame"), frameIndex++);
+            GL20.glUniform1i(loc(pathProgram, "uDebugMask"), debugMask);
             // Beta end calibrated to vanilla's measured midnight (sand ~27/255); realistic end: no light floor at all
             GL20.glUniform1f(loc(pathProgram, "uAmbient"), look(0.005f, 0.008f, 0.0005f)); // light floor in caves / at night
             GL20.glUniform1f(loc(pathProgram, "uMoon"), look(0.013f, 0.02f, 0.006f));      // moonlight
@@ -294,7 +306,7 @@ public final class PathTracer {
             GL20.glUseProgram(exposureProgram);
             bindTexture(1, GL11.GL_TEXTURE_2D, hdr);
             GL30.glBindBufferBase(GL43.GL_SHADER_STORAGE_BUFFER, 6, exposureBuffer);
-            GL20.glUniform1f(loc(exposureProgram, "uDeltaTime"), (float) Math.min(0.1, frameMs / 1000.0));
+            GL20.glUniform1f(loc(exposureProgram, "uDeltaTime"), snapExposure ? 100f : (float) Math.min(0.1, frameMs / 1000.0));
             GL20.glUniform1f(loc(exposureProgram, "uKey"), 0.5f);
             GL20.glUniform1f(loc(exposureProgram, "uAdapt"), look(0.2f, 0.45f, 0.8f));     // eye adjustment: fixed .. strong
             GL20.glUniform1f(loc(exposureProgram, "uMinExposure"), 0.1f);
@@ -330,7 +342,7 @@ public final class PathTracer {
         GL13.glActiveTexture(GL13.GL_TEXTURE0); // Beta assumes texture unit 0 is active
         GL20.glUseProgram(0);
 
-        if (view == View.PATH) {
+        if (view == View.PATH && !legacyFrame) {
             present();
         } else {
             // Debug views: copy the image and clear depth, so Beta's entities draw on top of everything.

@@ -34,6 +34,18 @@ public class GameRendererMixin {
     @Unique private static boolean betapt$denoiseHeld;
     @Unique private static boolean betapt$lookHeld;
 
+    /**
+     * Autotest cost probe only ("old frame order"): draw the way M4/M5 did, cancelling Beta's
+     * frame at its first glViewport, so the probe can compare the two arrangements.
+     */
+    @Inject(method = "renderFrame", at = @At(value = "INVOKE", target = "Lorg/lwjgl/opengl/GL11;glViewport(IIII)V", ordinal = 0), cancellable = true)
+    private void betapt$legacyFrame(float tickDelta, long time, CallbackInfo ci) {
+        if (PathTracer.INSTANCE.active() && PathTracer.INSTANCE.legacyFrame) {
+            PathTracer.INSTANCE.renderFrame(this.client, tickDelta);
+            ci.cancel();
+        }
+    }
+
     /** The first glClear wipes colour and depth before Beta draws: the path tracer fills both itself. */
     @Redirect(method = "renderFrame", at = @At(value = "INVOKE", target = "Lorg/lwjgl/opengl/GL11;glClear(I)V", ordinal = 0))
     private void betapt$clear(int mask) {

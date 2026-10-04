@@ -46,6 +46,7 @@ uniform int   uTileSize;
 uniform int   uFrame;
 uniform int   uLightCount;
 uniform float uRain;
+uniform int   uDebugMask;    // autotest cost probe: 1 = no sun shadow ray, 2 = no torch ray, 4 = no bounce, 8 = no sun ray from the bounce
 // "Look" slider (Beta-faithful <-> realistic), worked out on the CPU, see PathTracer.Look
 uniform float uAmbient;      // light floor everywhere (caves, nights)
 uniform float uMoon;         // moonlight strength
@@ -494,13 +495,18 @@ void main() {
         vec3 n = h.n;
         if (dot(n, d) > 0.0) n = -n; // plants: face the camera
         vec3 emit = emission(h.id) * h.albedo * 1.5 * h.glow; // glow follows the texture: a torch's flame shines, its stick doesn't
-        vec3 direct = sunAndMoon(p, n, 256.0) + blockLights(p, n);
+        vec3 direct = ((uDebugMask & 1) == 0 ? sunAndMoon(p, n, 256.0) : vec3(0.0))
+                    + ((uDebugMask & 2) == 0 ? blockLights(p, n) : vec3(0.0));
 
         // one bounce: sky light, or light reflected off whatever the bounce ray hits
         vec3 bdir = cosineSample(n);
-        Hit b = trace(p + n * 1e-3, bdir, 96.0, false);
+        Hit b;
+        b.hit = false; b.transmit = vec3(1.0);
+        if ((uDebugMask & 4) == 0) b = trace(p + n * 1e-3, bdir, 96.0, false);
         vec3 indirect;
-        if (!b.hit) {
+        if ((uDebugMask & 4) != 0) {
+            indirect = vec3(0.0);
+        } else if (!b.hit) {
             // Beta's sky blue is very saturated; as light on the ground it reads too blue
             // (grey-blue sand at sunset), so the light it casts is partly desaturated.
             vec3 sky = skyRadiance(bdir);
@@ -510,7 +516,7 @@ void main() {
             vec3 bp = p + n * 1e-3 + bdir * b.t;
             vec3 bn = b.n;
             if (dot(bn, bdir) > 0.0) bn = -bn;
-            indirect = (emission(b.id) * b.albedo * 1.5 * b.glow + b.albedo * sunAndMoon(bp, bn, 128.0)) * b.transmit;
+            indirect = (emission(b.id) * b.albedo * 1.5 * b.glow + b.albedo * ((uDebugMask & 8) == 0 ? sunAndMoon(bp, bn, 128.0) : vec3(0.0))) * b.transmit;
         }
 
         // Beta-faithful floor: a little light everywhere so caves and nights stay playable

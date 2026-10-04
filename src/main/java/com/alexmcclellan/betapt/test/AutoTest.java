@@ -28,7 +28,7 @@ import java.util.Arrays;
  * comparison, writes a report to .minecraft/betapt/, and quits.
  */
 public final class AutoTest {
-    private enum Stage { WAIT_TITLE, LOADING, WARMUP, SAMPLE_PT, RAW_PT, MARKER_PLACED, MARKER_RESTORED, PAN_PT, SWEEP_PT, LOOK_PT, SWITCH_VANILLA, SAMPLE_VANILLA, SWEEP_VANILLA, GALLERY_VANILLA, GALLERY_PT, MENU, DONE }
+    private enum Stage { WAIT_TITLE, LOADING, WARMUP, SAMPLE_PT, PROBE_PT, RAW_PT, MARKER_PLACED, MARKER_RESTORED, PAN_PT, SWEEP_PT, LOOK_PT, SWITCH_VANILLA, SAMPLE_VANILLA, SWEEP_VANILLA, GALLERY_VANILLA, GALLERY_PT, MENU, DONE }
 
     // Times of day photographed in both renderers: Beta time 6000 is noon, 12000 sunset, 18000 midnight.
     private static final long[] SWEEP_TIMES = {6000, 12000, 12800, 18000, 23300};
@@ -84,6 +84,35 @@ public final class AutoTest {
     private static long spotWaitStart;
 
     /**
+     * Cost probe: the same view, measured with parts of the work switched off one at a time,
+     * GPU time averaged over one second each. The difference from "everything" is what that
+     * part costs. "Old frame order" draws the path tracer the pre-M6 way (Beta's own drawing
+     * cancelled), to see whether sharing the frame with Beta slows the tracer down.
+     */
+    private record Probe(String name, int mask, boolean legacy) {}
+    private static final Probe[] PROBES = {
+            new Probe("everything", 0, false),
+            new Probe("old frame order (pre-M6)", 0, true),
+            new Probe("no sun shadow ray", 1, false),
+            new Probe("no torch/lava light ray", 2, false),
+            new Probe("no bounce (and its sun ray)", 4 | 8, false),
+            new Probe("no sun ray from the bounce", 8, false),
+            new Probe("camera rays only", 15, false),
+    };
+    private static int probeIndex;
+    private static long probeMeasureNanos;
+    private static boolean probeMeasuring;
+
+    private static void startProbe() {
+        if (probeIndex == 0) report.append("Cost probe (GPU ms per frame, averaged over 1 s each):\n");
+        PathTracer.INSTANCE.debugMask = PROBES[probeIndex].mask;
+        PathTracer.INSTANCE.legacyFrame = PROBES[probeIndex].legacy;
+        next(Stage.PROBE_PT, 1.5);
+        probeMeasureNanos = System.nanoTime() + 500_000_000L; // half a second to settle, then one second measured
+        probeMeasuring = false;
+    }
+
+    /**
      * Beta only keeps the chunks around the player in memory. Asked about anywhere else, it
      * answers with an empty chunk: height 0, so the player got put at y=1.6, inside the ground.
      * So first move the player high above the test spot (held there, no falling), wait until
@@ -128,6 +157,7 @@ public final class AutoTest {
     /** Called after the world has been drawn each frame (by either renderer), before the HUD. */
     public static void afterWorld(Minecraft mc) {
         if (!BetaPTConfig.autotest || stage == Stage.DONE) return;
+        PathTracer.INSTANCE.snapExposure = stage == Stage.SWEEP_PT || stage == Stage.LOOK_PT || stage == Stage.GALLERY_PT;
         if (mc.world != null && mc.world.isRemote && stage != Stage.WAIT_TITLE) {
             // Joined a server mid-test: the test only makes sense in its own singleplayer world.
             BetaPT.LOGGER.warn("Autotest stopped: switched to multiplayer");
@@ -198,13 +228,33 @@ public final class AutoTest {
                     mc.options.debugHud = true; // the HUD (drawn after this) shows our F3 lines; the world was drawn without ID labels
                 }
             }
+            case PROBE_PT -> {
+                keepLooking(mc);
+                if (now >= probeMeasureNanos && !probeMeasuring) {   // settled: start averaging
+                    PathTracer.INSTANCE.resetStageWindow();
+                    probeMeasuring = true;
+                }
+                if (now >= stageEndNanos) {
+                    report.append(String.format("  %-34s %s%n", PROBES[probeIndex].name + ":", PathTracer.INSTANCE.stageWindowSummary()));
+                    if (++probeIndex < PROBES.length) {
+                        startProbe();
+                    } else {
+                        PathTracer.INSTANCE.debugMask = 0;
+                        PathTracer.INSTANCE.legacyFrame = false;
+                        // one frame with the denoiser off, to compare with the raw 1-sample image
+                        PathTracer.INSTANCE.denoise = false;
+                        next(Stage.RAW_PT, 0);
+                        frameCountdown = 2;
+                    }
+                }
+            }
             case RAW_PT -> {
                 keepLooking(mc);
                 if (--frameCountdown <= 0) {
                     screenshot(mc, "pathtracer-raw");
                     PathTracer.INSTANCE.denoise = true;
                     placeMarker(mc);
-                    next(Stage.MARKER_PLACED, 3);
+                    next(Stage.MARKER_PLACED, 1);
                     frameCountdown = 1; // the very next frame must already show it
                 }
             }
@@ -251,19 +301,19 @@ public final class AutoTest {
                     }
                     sweepIndex++;
                     if (sweepIndex < SWEEP_TIMES.length) {
-                        stageEndNanos = now + 2_500_000_000L;
+                        stageEndNanos = now + shotNanos(stage);
                     } else {
                         mc.world.setTime(originalTime);
                         if (pt) {
                             // the look slider at both ends, noon and midnight
                             lookIndex = 0;
                             applyLook(mc);
-                            next(Stage.LOOK_PT, 2.5);
+                            next(Stage.LOOK_PT, 0.6);
                         } else {
                             // M6: build a small gallery of shaped blocks and photograph it in both renderers
                             buildGallery(mc);
                             mc.world.setTime(6000);
-                            next(Stage.GALLERY_VANILLA, 3);
+                            next(Stage.GALLERY_VANILLA, 1.5); // vanilla needs a moment to build the new blocks
                         }
                     }
                 }
@@ -275,7 +325,7 @@ public final class AutoTest {
                     if (stage == Stage.GALLERY_VANILLA) {
                         screenshot(mc, "shapes-vanilla");
                         PathTracer.INSTANCE.enabled = true;
-                        next(Stage.GALLERY_PT, 3); // let the denoiser settle
+                        next(Stage.GALLERY_PT, 1.0); // let the denoiser settle
                     } else {
                         screenshot(mc, "shapes-pt");
                         restoreQuietly(mc);
@@ -294,17 +344,19 @@ public final class AutoTest {
                 if (now >= stageEndNanos) {
                     String name = "look-" + LOOK_TIME_NAMES[lookIndex / LOOK_STEPS.length] + "-" + LOOKS[lookIndex][1];
                     screenshot(mc, name);
-                    addToLookSheet(lookIndex);
+                    final int li = lookIndex;
+                    WRITER.submit(() -> addToLookSheet(li)); // runs after that shot is decoded, on the writer thread
+                    if (li == LOOKS.length - 1) report.append("Screenshot: look-steps.png (all look steps side by side)\n");
                     float[] e = PathTracer.INSTANCE.exposureState();
                     report.append(String.format("  %s: exposure %.3f%n", name, e[0]));
                     if (++lookIndex < LOOKS.length) {
                         applyLook(mc);
-                        stageEndNanos = now + 2_500_000_000L;
+                        stageEndNanos = now + 600_000_000L;
                     } else {
                         PathTracer.INSTANCE.realism = PathTracer.DEFAULT_REALISM;
                         mc.world.setTime(originalTime);
                         PathTracer.INSTANCE.enabled = false;
-                        next(Stage.SWITCH_VANILLA, 3); // give vanilla time to rebuild its chunk meshes
+                        next(Stage.SWITCH_VANILLA, 2); // give vanilla time to rebuild its chunk meshes
                     }
                 }
             }
@@ -329,10 +381,9 @@ public final class AutoTest {
         mc.options.debugHud = false;
         if (stage == Stage.SAMPLE_PT) {
             screenshot(mc, "pathtracer-hud");
-            // one frame with the denoiser off, to compare with the raw 1-sample image
-            PathTracer.INSTANCE.denoise = false;
-            next(Stage.RAW_PT, 0);
-            frameCountdown = 2;
+            // M7: what each part of the frame costs (see PROBES)
+            probeIndex = 0;
+            startProbe();
         } else if (stage == Stage.SAMPLE_VANILLA) {
             screenshot(mc, "vanilla-hud");
             originalTime = mc.world.getTime();
@@ -420,7 +471,6 @@ public final class AutoTest {
         if (index == LOOKS.length - 1) {
             try {
                 ImageIO.write(lookSheet, "png", outDir().resolve("look-steps.png").toFile());
-                report.append("Screenshot: look-steps.png (all look steps side by side)\n");
             } catch (IOException e) {
                 BetaPT.LOGGER.error("Could not write look-steps.png", e);
             }
@@ -675,8 +725,17 @@ public final class AutoTest {
         return 96;
     }
 
+    /**
+     * How long each time-of-day shot waits. Path traced: exposure jumps straight to its target
+     * during the test (PathTracer.snapExposure), so it only needs the denoiser's ~24 frames.
+     * Vanilla: Beta rebuilds its chunk meshes when the sky brightness changes.
+     */
+    private static long shotNanos(Stage s) {
+        return s == Stage.SWEEP_VANILLA ? 1_200_000_000L : 600_000_000L;
+    }
+
     private static void startSweep(Minecraft mc, Stage s) {
-        next(s, 2.5); // 2.5 s per time of day: lets auto exposure settle
+        next(s, shotNanos(s) / 1e9);
         sweepIndex = 0;
         mc.world.setTime(SWEEP_TIMES[0]);
     }
@@ -717,27 +776,54 @@ public final class AutoTest {
 
     private static BufferedImage lastShot;
 
+    /**
+     * Screenshots: the pixels are copied off the GPU right away (fast), but turning them into
+     * a PNG and saving it (~0.3 s for a 1440p image) happens on a background thread, so the
+     * game doesn't freeze for every shot. One thread, so files are written in order.
+     */
+    private static final java.util.concurrent.ExecutorService WRITER = java.util.concurrent.Executors.newSingleThreadExecutor(r -> {
+        Thread t = new Thread(r, "betapt-screenshots");
+        t.setDaemon(true);
+        return t;
+    });
+
     private static void screenshot(Minecraft mc, String name) {
         int w = mc.displayWidth, h = mc.displayHeight;
         ByteBuffer buf = BufferUtils.createByteBuffer(w * h * 4);
         GL11.glPixelStorei(GL11.GL_PACK_ALIGNMENT, 1);
         GL11.glReadPixels(0, 0, w, h, GL11.GL_RGBA, GL11.GL_UNSIGNED_BYTE, buf);
-        BufferedImage img = new BufferedImage(w, h, BufferedImage.TYPE_INT_RGB);
-        for (int y = 0; y < h; y++) {
-            for (int x = 0; x < w; x++) {
-                int i = ((h - 1 - y) * w + x) * 4; // GL rows run bottom to top
-                img.setRGB(x, y, (buf.get(i) & 0xFF) << 16 | (buf.get(i + 1) & 0xFF) << 8 | (buf.get(i + 2) & 0xFF));
-            }
-        }
-        lastShot = img;
+        Path file;
         try {
-            Path dir = outDir();
-            Path file = dir.resolve(name + ".png");
-            ImageIO.write(img, "png", file.toFile());
-            report.append("Screenshot: ").append(file.getFileName()).append('\n');
-            BetaPT.LOGGER.info("Autotest screenshot: {}", file);
+            file = outDir().resolve(name + ".png");
         } catch (IOException e) {
-            BetaPT.LOGGER.error("Autotest screenshot failed", e);
+            BetaPT.LOGGER.error("Autotest screenshot folder unavailable", e);
+            return;
+        }
+        report.append("Screenshot: ").append(file.getFileName()).append('\n');
+        WRITER.submit(() -> {
+            BufferedImage img = new BufferedImage(w, h, BufferedImage.TYPE_INT_RGB);
+            for (int y = 0; y < h; y++) {
+                for (int x = 0; x < w; x++) {
+                    int i = ((h - 1 - y) * w + x) * 4; // GL rows run bottom to top
+                    img.setRGB(x, y, (buf.get(i) & 0xFF) << 16 | (buf.get(i + 1) & 0xFF) << 8 | (buf.get(i + 2) & 0xFF));
+                }
+            }
+            lastShot = img;
+            try {
+                ImageIO.write(img, "png", file.toFile());
+                BetaPT.LOGGER.info("Autotest screenshot: {}", file);
+            } catch (IOException e) {
+                BetaPT.LOGGER.error("Autotest screenshot failed", e);
+            }
+        });
+    }
+
+    /** Wait (up to 20 s) for the background thread to finish writing every screenshot. */
+    private static void waitForScreenshots() {
+        try {
+            WRITER.submit(() -> {}).get(20, java.util.concurrent.TimeUnit.SECONDS);
+        } catch (Exception e) {
+            BetaPT.LOGGER.error("Screenshots still saving after 20 s", e);
         }
     }
 
@@ -747,6 +833,9 @@ public final class AutoTest {
 
     private static void finish(Minecraft mc) {
         stage = Stage.DONE;
+        PathTracer.INSTANCE.snapExposure = false;
+        PathTracer.INSTANCE.debugMask = 0;
+        PathTracer.INSTANCE.legacyFrame = false;
         if (savedLook != null) {
             PathTracer.INSTANCE.realism = savedLook[0];
             PathTracer.INSTANCE.brightness = savedLook[1];
@@ -770,6 +859,7 @@ public final class AutoTest {
         }
         mc.options.debugHud = savedDebugHud;
         PathTracer.INSTANCE.enabled = BetaPTConfig.startEnabled;
+        waitForScreenshots();
         try {
             Files.writeString(outDir().resolve("autotest-report.txt"), report.toString());
         } catch (IOException e) {
