@@ -1,0 +1,56 @@
+package com.mrmcclean.betapt.config;
+
+import com.mrmcclean.betapt.BetaPT;
+import com.mrmcclean.betapt.render.PathTracer;
+
+import java.io.Reader;
+import java.io.Writer;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.util.Properties;
+
+/**
+ * In-game settings (look, brightness, denoiser), kept separate from betapt.properties so
+ * saving them never rewrites the hand-edited test and startup options there.
+ * File: .minecraft/config/betapt-settings.properties
+ */
+public final class PtSettings {
+    private PtSettings() {}
+
+    private static Path file() {
+        return BetaPTConfig.gameDir().resolve("config").resolve("betapt-settings.properties");
+    }
+
+    public static void load() {
+        Path f = file();
+        if (!Files.exists(f)) return;
+        Properties p = new Properties();
+        try (Reader r = Files.newBufferedReader(f)) {
+            p.load(r);
+            PathTracer pt = PathTracer.INSTANCE;
+            pt.realism = clamp(Float.parseFloat(p.getProperty("look.realism", Float.toString(pt.realism))), 0f, 1f);
+            pt.brightness = clamp(Float.parseFloat(p.getProperty("brightness", Float.toString(pt.brightness))), 0.5f, 2f);
+            pt.denoise = Boolean.parseBoolean(p.getProperty("denoise", Boolean.toString(pt.denoise)));
+        } catch (Exception e) {
+            BetaPT.LOGGER.error("Could not read {}", f, e);
+        }
+    }
+
+    public static void save() {
+        PathTracer pt = PathTracer.INSTANCE;
+        Properties p = new Properties();
+        p.setProperty("look.realism", Float.toString(pt.realism));
+        p.setProperty("brightness", Float.toString(pt.brightness));
+        p.setProperty("denoise", Boolean.toString(pt.denoise));
+        try {
+            Files.createDirectories(file().getParent());
+            try (Writer w = Files.newBufferedWriter(file())) {
+                p.store(w, "Beta Path Tracer in-game settings (Options > Video Settings > Path Tracer...)");
+            }
+        } catch (Exception e) {
+            BetaPT.LOGGER.error("Could not save {}", file(), e);
+        }
+    }
+
+    private static float clamp(float v, float lo, float hi) { return Math.max(lo, Math.min(hi, v)); }
+}

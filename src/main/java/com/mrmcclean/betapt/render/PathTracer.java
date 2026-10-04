@@ -35,6 +35,8 @@ public final class PathTracer {
      * (0.25), and realistic (1). In between, values slide in a straight line. F10 steps it.
      */
     public float realism = 0.25f;
+    /** Brightness slider: multiplies the auto exposure (0.5 = half as bright, 2 = twice). */
+    public float brightness = 1f;
     public static final float DEFAULT_REALISM = 0.25f;
 
     private float look(float beta, float tuned, float real) {
@@ -303,6 +305,7 @@ public final class PathTracer {
             // 3. tone map into the 8-bit image that gets shown
             GL20.glUseProgram(tonemapProgram);
             GL20.glUniform2i(loc(tonemapProgram, "uResolution"), width, height);
+            GL20.glUniform1f(loc(tonemapProgram, "uBrightness"), brightness);
             GL42.glBindImageTexture(0, image, 0, false, 0, GL15.GL_WRITE_ONLY, GL11.GL_RGBA8);
             GL42.glBindImageTexture(1, skyFog, 0, false, 0, GL15.GL_READ_ONLY, GL30.GL_RGBA16F);
             GL43.glDispatchCompute(groupsX, groupsY, 1);
