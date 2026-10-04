@@ -12,9 +12,9 @@ import org.spongepowered.asm.mixin.injection.callback.CallbackInfoReturnable;
  * Every block change in singleplayer goes through one of these three Chunk methods.
  * We flag the chunk so VoxelWorld re-uploads it on the next frame.
  *
- * Known gap: in multiplayer, whole chunks arrive from the server by writing straight
- * into the block arrays. Those are caught when the chunk object first appears, but
- * a later full-chunk resend would be missed. To be handled before multiplayer testing.
+ * In multiplayer, whole chunks (and big regions after explosions) arrive from the
+ * server through loadFromPacket, which writes straight into the block arrays without
+ * going through setBlock, so that is hooked as well.
  */
 @Mixin(Chunk.class)
 public class ChunkMixin {
@@ -30,6 +30,12 @@ public class ChunkMixin {
 
     @Inject(method = "setBlockMeta", at = @At("HEAD"))
     private void betapt$setMeta(int x, int y, int z, int meta, CallbackInfo ci) {
+        VoxelWorld.markDirty((Chunk) (Object) this);
+    }
+
+    @Inject(method = "loadFromPacket", at = @At("RETURN"))
+    private void betapt$fromServer(byte[] bytes, int minX, int minY, int minZ, int maxX, int maxY, int maxZ, int offset,
+                                   CallbackInfoReturnable<Integer> cir) {
         VoxelWorld.markDirty((Chunk) (Object) this);
     }
 }
