@@ -48,7 +48,7 @@ public final class VoxelWorld {
     /** Light-emitting blocks in each slot's chunk, packed as x | z << 4 | y << 8 | id << 16. */
     private final int[][] slotLights = new int[SLOTS * SLOTS][];
     private final int[] lightScratch = new int[16 * 16 * HEIGHT];
-    public static final int MAX_LIGHTS = 1024;
+    public static final int MAX_LIGHTS = 256;
     private int lightBuffer;
     public int lightCount;
     private final java.nio.FloatBuffer lightUpload = BufferUtils.createFloatBuffer(MAX_LIGHTS * 4);
@@ -214,7 +214,9 @@ public final class VoxelWorld {
                     int m = (i & 1) == 0 ? meta[i >> 1] & 15 : meta[i >> 1] >> 4 & 15;
                     int id = ids[i] & 255;
                     chunkData.put((short) (id | m << 8));
-                    if (net.minecraft.block.Block.BLOCKS_LIGHT_LUMINANCE[id] > 0) lightScratch[lights++] = x | z << 4 | y << 8 | id << 16;
+                    if (net.minecraft.block.Block.BLOCKS_LIGHT_LUMINANCE[id] > 0 && exposed(ids, x, y, z, id)) {
+                        lightScratch[lights++] = x | z << 4 | y << 8 | id << 16;
+                    }
                 }
             }
         }
@@ -224,6 +226,25 @@ public final class VoxelWorld {
         uploadBiomeTint(chunk, sx, sz);
         totalUploads++;
         return java.util.Arrays.copyOf(lightScratch, lights);
+    }
+
+    /**
+     * A light block only matters if light can get out of it: at least one neighbour is
+     * see-through and not the same kind of block. This drops the inside of lava lakes
+     * and buried lava, which otherwise flood the light list with thousands of entries.
+     * Neighbours in other chunks count as exposed.
+     */
+    private static boolean exposed(byte[] ids, int x, int y, int z, int id) {
+        int[][] dirs = {{1, 0, 0}, {-1, 0, 0}, {0, 1, 0}, {0, -1, 0}, {0, 0, 1}, {0, 0, -1}};
+        for (int[] d : dirs) {
+            int nx = x + d[0], ny = y + d[1], nz = z + d[2];
+            if (nx < 0 || nx > 15 || nz < 0 || nz > 15) return true;
+            if (ny < 0 || ny >= HEIGHT) continue;
+            int n = ids[nx << 11 | nz << 7 | ny] & 255;
+            boolean sameLiquid = (id == 10 || id == 11) && (n == 10 || n == 11);
+            if (n != id && !sameLiquid && !net.minecraft.block.Block.BLOCKS_OPAQUE[n]) return true;
+        }
+        return false;
     }
 
     /**
@@ -249,7 +270,7 @@ public final class VoxelWorld {
                 }
             }
         }
-        if (found.size() > MAX_LIGHTS) found.sort((a, b) -> Float.compare(a[4], b[4]));
+        found.sort((a, b) -> Float.compare(a[4], b[4])); // nearest first: the shader favours the start of the list
         lightCount = Math.min(found.size(), MAX_LIGHTS);
         lightUpload.clear();
         for (int i = 0; i < lightCount; i++) {
