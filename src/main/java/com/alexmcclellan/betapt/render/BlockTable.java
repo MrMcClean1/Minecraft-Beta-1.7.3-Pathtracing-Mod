@@ -44,11 +44,40 @@ public final class BlockTable {
     public static final int IF_ALWAYS = 0, IF_SAME_WEST = 1, IF_SAME_EAST = 2, IF_SAME_NORTH = 3, IF_SAME_SOUTH = 4,
             IF_SAME_EAST_OR_WEST = 5, IF_NOT_SAME_EAST_OR_WEST = 6;
 
-    /** One box: corners in block space (0..1), when it applies, and an optional texture tile. */
-    private record Part(float x0, float y0, float z0, float x1, float y1, float z1, int cond, int tile) {
+    /**
+     * One box: corners, when it applies, an optional texture tile, and optionally a tilt.
+     *
+     * A tilted box (wall torch, lever handle) is stored as a plain box in its own little
+     * coordinate system plus the 3x3 matrix M and pivot that take a block-space point
+     * there: local = M * (point - pivot). The shader moves the ray into that system, hits
+     * the plain box, and turns the surface normal back. boxUv: the texture follows the
+     * box (centred on a stick) instead of the block.
+     */
+    private record Part(float x0, float y0, float z0, float x1, float y1, float z1, int cond, int tile, float[] m, boolean boxUv) {
+        Part(float x0, float y0, float z0, float x1, float y1, float z1, int cond, int tile) { this(x0, y0, z0, x1, y1, z1, cond, tile, null, false); }
         Part(float x0, float y0, float z0, float x1, float y1, float z1) { this(x0, y0, z0, x1, y1, z1, IF_ALWAYS, -1); }
         Part(float[] b) { this(b[0], b[1], b[2], b[3], b[4], b[5]); }
-        boolean full() { return x0 == 0 && y0 == 0 && z0 == 0 && x1 == 1 && y1 == 1 && z1 == 1 && cond == IF_ALWAYS; }
+        boolean full() { return x0 == 0 && y0 == 0 && z0 == 0 && x1 == 1 && y1 == 1 && z1 == 1 && cond == IF_ALWAYS && m == null; }
+    }
+
+    /** A stick of half-width w and the given length along its own y axis, starting at 'start' below its pivot. */
+    private static Part stick(float w, float start, float length, float[] m, int tile) {
+        return new Part(-w, start, -w, w, start + length, w, IF_ALWAYS, tile, m, true);
+    }
+
+    /** Shear: x and z drift by sx, sz per block of height above the pivot (Beta's slanted wall torch). */
+    private static float[] shear(float sx, float sz, float px, float py, float pz) {
+        return new float[]{1, -sx, 0, px, 0, 1, 0, py, 0, -sz, 1, pz};
+    }
+
+    /** Rotation that points the box's y axis along direction h (lever handle). Rows of M are the local axes. */
+    private static float[] pointAlong(double hx, double hy, double hz, float px, float py, float pz) {
+        double l = Math.sqrt(hx * hx + hy * hy + hz * hz); hx /= l; hy /= l; hz /= l;
+        double rx = Math.abs(hz) < 0.9 ? 0 : 1, rz = Math.abs(hz) < 0.9 ? 1 : 0; // reference axis not parallel to h
+        double ax = hy * rz, ay = hz * rx - hx * rz, az = -hy * rx;               // a = h x ref
+        double al = Math.sqrt(ax * ax + ay * ay + az * az); ax /= al; ay /= al; az /= al;
+        double bx = ay * hz - az * hy, by = az * hx - ax * hz, bz = ax * hy - ay * hx; // b = a x h
+        return new float[]{(float) ax, (float) ay, (float) az, px, (float) hx, (float) hy, (float) hz, py, (float) bx, (float) by, (float) bz, pz};
     }
 
     private int infoBuffer, boxBuffer;
@@ -59,7 +88,7 @@ public final class BlockTable {
     public void build() {
         SingleBlockView view = new SingleBlockView();
         IntBuffer info = BufferUtils.createIntBuffer(ENTRIES * INTS);
-        FloatBuffer boxes = BufferUtils.createFloatBuffer(ENTRIES * MAX_BOXES * 8);
+        FloatBuffer boxes = BufferUtils.createFloatBuffer(ENTRIES * MAX_BOXES * 20);
         int counted = 0, multi = 0;
         for (int id = 0; id < 256; id++) {
             Block b = Block.BLOCKS[id];
@@ -117,10 +146,12 @@ public final class BlockTable {
                 for (int k = 0; k < MAX_BOXES; k++) {
                     if (k < parts.size()) {
                         Part p = parts.get(k);
-                        // min.w = condition, max.w = texture tile + 1 (0 = the block's own faces)
-                        boxes.put(new float[]{p.x0, p.y0, p.z0, p.cond, p.x1, p.y1, p.z1, p.tile + 1});
+                        // min.w = condition (+16 if the texture follows the box), max.w = texture tile + 1 (0 = the
+                        // block's own faces), then the tilt matrix rows with the pivot in .w (all zero = no tilt)
+                        boxes.put(new float[]{p.x0, p.y0, p.z0, p.cond + (p.boxUv ? 16 : 0), p.x1, p.y1, p.z1, p.tile + 1});
+                        boxes.put(p.m != null ? p.m : new float[12]);
                     } else {
-                        boxes.put(new float[8]);
+                        boxes.put(new float[20]);
                     }
                 }
             }
@@ -137,6 +168,17 @@ public final class BlockTable {
         java.util.List<Part> p = new java.util.ArrayList<>();
         final float H = 0.5f;
         switch (render) {
+            case 2 -> { // torch: on a wall Beta slants it, foot against the wall, leaning out 0.4 blocks per block of height
+                float w = 1 / 16f, len = 10 / 16f, s = 0.4f;
+                switch (meta & 7) {
+                    case 1 -> p.add(stick(w, 0, len, shear(s, 0, 0, 0.2f, 0.5f), -1));
+                    case 2 -> p.add(stick(w, 0, len, shear(-s, 0, 1, 0.2f, 0.5f), -1));
+                    case 3 -> p.add(stick(w, 0, len, shear(0, s, 0.5f, 0.2f, 0), -1));
+                    case 4 -> p.add(stick(w, 0, len, shear(0, -s, 0.5f, 0.2f, 1), -1));
+                    default -> p.add(stick(w, 0, len, shear(0, 0, 0.5f, 0, 0.5f), -1));
+                }
+                return p;
+            }
             case 10 -> { // stairs: a half-height slab plus a full-height back half (StairsBlock, Beta has no upside-down stairs)
                 switch (meta & 3) {
                     case 0 -> { p.add(new Part(0, 0, 0, H, H, 1)); p.add(new Part(H, 0, 0, 1, 1, 1)); }
@@ -158,15 +200,21 @@ public final class BlockTable {
                 }
                 return p;
             }
-            case 12 -> { // lever: cobblestone base plate plus the handle (shown straight rather than tilted)
+            case 12 -> { // lever: cobblestone base plate plus a handle tilted 40 degrees; flipping it swings the handle over
                 int m = meta & 7;
-                float w = 2 / 16f, h = 3 / 16f;            // handle half-width, base thickness
+                boolean on = (meta & 8) != 0;
+                float h = 3 / 16f;                                   // base thickness
+                double sin = Math.sin(Math.toRadians(40)), cos = Math.cos(Math.toRadians(40));
+                double up = on ? -cos : cos;                          // wall levers: handle up when off, down when on
+                double lean = on ? sin : -sin;                        // floor levers: lean one way or the other
+                float w = 1 / 16f, len = 0.55f;
                 switch (m) {
-                    case 1 -> { p.add(new Part(0, 0.25f, 0.3125f, h, 0.75f, 0.6875f, IF_ALWAYS, 16)); p.add(new Part(h, 0.5f - w / 2, 0.5f - w / 2, h + 0.5f, 0.5f + w / 2, 0.5f + w / 2)); }
-                    case 2 -> { p.add(new Part(1 - h, 0.25f, 0.3125f, 1, 0.75f, 0.6875f, IF_ALWAYS, 16)); p.add(new Part(0.5f - h, 0.5f - w / 2, 0.5f - w / 2, 1 - h, 0.5f + w / 2, 0.5f + w / 2)); }
-                    case 3 -> { p.add(new Part(0.3125f, 0.25f, 0, 0.6875f, 0.75f, h, IF_ALWAYS, 16)); p.add(new Part(0.5f - w / 2, 0.5f - w / 2, h, 0.5f + w / 2, 0.5f + w / 2, h + 0.5f)); }
-                    case 4 -> { p.add(new Part(0.3125f, 0.25f, 1 - h, 0.6875f, 0.75f, 1, IF_ALWAYS, 16)); p.add(new Part(0.5f - w / 2, 0.5f - w / 2, 0.5f - h, 0.5f + w / 2, 0.5f + w / 2, 1 - h)); }
-                    default -> { p.add(new Part(0.25f, 0, 0.3125f, 0.75f, h, 0.6875f, IF_ALWAYS, 16)); p.add(new Part(0.5f - w / 2, h, 0.5f - w / 2, 0.5f + w / 2, h + 0.5f, 0.5f + w / 2)); }
+                    case 1 -> { p.add(new Part(0, 0.3125f, 0.25f, h, 0.6875f, 0.75f, IF_ALWAYS, 16)); p.add(stick(w, -0.06f, len, pointAlong(sin, up, 0, h, 0.5f, 0.5f), -1)); }
+                    case 2 -> { p.add(new Part(1 - h, 0.3125f, 0.25f, 1, 0.6875f, 0.75f, IF_ALWAYS, 16)); p.add(stick(w, -0.06f, len, pointAlong(-sin, up, 0, 1 - h, 0.5f, 0.5f), -1)); }
+                    case 3 -> { p.add(new Part(0.25f, 0.3125f, 0, 0.75f, 0.6875f, h, IF_ALWAYS, 16)); p.add(stick(w, -0.06f, len, pointAlong(0, up, sin, 0.5f, 0.5f, h), -1)); }
+                    case 4 -> { p.add(new Part(0.25f, 0.3125f, 1 - h, 0.75f, 0.6875f, 1, IF_ALWAYS, 16)); p.add(stick(w, -0.06f, len, pointAlong(0, up, -sin, 0.5f, 0.5f, 1 - h), -1)); }
+                    case 6 -> { p.add(new Part(0.3125f, 0, 0.25f, 0.6875f, h, 0.75f, IF_ALWAYS, 16)); p.add(stick(w, -0.06f, len, pointAlong(lean, cos, 0, 0.5f, h, 0.5f), -1)); }
+                    default -> { p.add(new Part(0.25f, 0, 0.3125f, 0.75f, h, 0.6875f, IF_ALWAYS, 16)); p.add(stick(w, -0.06f, len, pointAlong(0, cos, lean, 0.5f, h, 0.5f), -1)); }
                 }
                 return p;
             }
@@ -223,16 +271,6 @@ public final class BlockTable {
             default: break;
         }
         switch (render) {
-            case 2: {                                                                        // torch: stick against the wall it hangs on
-                float w = 1 / 16f, h = 10 / 16f;
-                return switch (meta & 7) {
-                    case 1 -> new float[]{0.15f - w, 0.2f, 0.5f - w, 0.15f + w, 0.2f + h, 0.5f + w};
-                    case 2 -> new float[]{0.85f - w, 0.2f, 0.5f - w, 0.85f + w, 0.2f + h, 0.5f + w};
-                    case 3 -> new float[]{0.5f - w, 0.2f, 0.15f - w, 0.5f + w, 0.2f + h, 0.15f + w};
-                    case 4 -> new float[]{0.5f - w, 0.2f, 0.85f - w, 0.5f + w, 0.2f + h, 0.85f + w};
-                    default -> new float[]{0.5f - w, 0, 0.5f - w, 0.5f + w, h, 0.5f + w};
-                };
-            }
             case 5: case 9: return new float[]{0, 0, 0, 1, 1 / 16f, 1};                     // redstone wire, rails
             case 13: return new float[]{1 / 16f, 0, 1 / 16f, 15 / 16f, 1, 15 / 16f};        // cactus
             case 14: return new float[]{0, 0, 0, 1, 9 / 16f, 1};                            // bed

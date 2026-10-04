@@ -348,6 +348,8 @@ public final class AutoTest {
                 {8, -1, 1, 0}, {8, 1, 1, 0}, {8, 3, 1, 0},                        // three stone posts for wall items
                 {7, -1, 77, wallMeta}, {7, 1, 50, wallMeta}, {7, 3, 65, ladderMeta}, // button, torch, ladder
                 {8, -4, 33, 1 | 8},                                                 // piston, extended upward
+                {6, 1, 69, 5 | 8},                                                  // floor lever, switched on
+                {8, 5, 1, 0}, {7, 5, 69, wallMeta},                                 // lever on a wall
         };
         for (int[] it : items) put.accept(new int[]{X.applyAsInt(it[0], it[1]), y1, Z.applyAsInt(it[0], it[1])}, new int[]{it[2], it[3]});
         put.accept(new int[]{X.applyAsInt(8, -4), y1 + 1, Z.applyAsInt(8, -4)}, new int[]{34, 1});   // its head
