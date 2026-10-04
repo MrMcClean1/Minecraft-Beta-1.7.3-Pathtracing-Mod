@@ -260,7 +260,7 @@ vec3 skyRadiance(vec3 d) {
     vec3 col = mix(uFogColor, uSkyColor, pow(up, 0.5));
     // Beta's sunrise/sunset glow: strongest on the horizon toward the sun
     float towardSun = max(dot(normalize(vec3(d.x, 0.0, d.z) + 1e-6), normalize(vec3(uSunDir.x, 0.0, uSunDir.z) + 1e-6)), 0.0);
-    float glow = uSunrise.a * pow(towardSun, 3.0) * (1.0 - smoothstep(0.0, 0.6, abs(d.y)));
+    float glow = uSunrise.a * pow(towardSun, 3.0) * (1.0 - smoothstep(0.0, 0.6, abs(d.y))) * 0.8;
     col = mix(col, uSunrise.rgb, glow);
     return srgbToLinear(col);
 }
@@ -392,7 +392,7 @@ void main() {
         Hit b = trace(p + n * 1e-3, bdir, 96.0, false);
         vec3 indirect;
         if (!b.hit) {
-            indirect = skyRadiance(bdir) * 1.2 * (0.25 + 0.75 * uDaylight) * b.transmit;
+            indirect = skyRadiance(bdir) * 1.0 * (0.25 + 0.75 * uDaylight) * b.transmit;
         } else {
             vec3 bp = p + n * 1e-3 + bdir * b.t;
             vec3 bn = b.n;
