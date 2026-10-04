@@ -39,9 +39,23 @@ public class PathTracerOptionsScreen extends Screen {
         // cloud shadow darkness 0..100% in 5% steps; all the way left is off
         this.buttons.add(new PtSlider(10, left, top + 96, pt.cloudShadows, 20,
                 v -> "Cloud shadows: " + (v < 0.001f ? "OFF" : Math.round(v * 100) + "%"), v -> pt.cloudShadows = v));
-        this.buttons.add(new ButtonWidget(5, right, top + 96, 150, 20, "Reset to defaults"));
-        this.buttons.add(new ButtonWidget(200, this.width / 2 - 100, top + 176, 200, 20, "Done"));
+        // trace distance: Auto (Beta's render distance), then 32 .. 240 blocks in 16s, then 248 (the most the GPU copy holds)
+        this.buttons.add(new PtSlider(11, right, top + 96, distanceToSlider(pt.traceDistance), 15,
+                v -> "Trace distance: " + distanceName(sliderToDistance(v)), v -> pt.traceDistance = sliderToDistance(v)));
+        this.buttons.add(new ButtonWidget(5, left, top + 120, 150, 20, "Reset to defaults"));
+        this.buttons.add(new ButtonWidget(200, this.width / 2 - 100, top + 200, 200, 20, "Done"));
     }
+
+    static int sliderToDistance(float v) {
+        int i = Math.round(v * 15);
+        return i == 0 ? 0 : i == 15 ? 248 : 32 + (i - 1) * 16;
+    }
+    static float distanceToSlider(int d) {
+        if (d <= 0) return 0f;
+        if (d >= 248) return 1f;
+        return (1 + Math.round((d - 32) / 16f)) / 15f;
+    }
+    static String distanceName(int d) { return d == 0 ? "Auto" : d + " blocks"; }
 
     static String lookName(float v) {
         int p = Math.round(v * 100);
@@ -75,6 +89,7 @@ public class PathTracerOptionsScreen extends Screen {
                 pt.entityShadows = true;
                 pt.upscaler = PathTracer.UPSCALER_FSR;
                 pt.cloudShadows = PathTracer.DEFAULT_CLOUD_SHADOWS;
+                pt.traceDistance = 0;
                 this.init(); // rebuild the widgets so they show the new values
             }
             case 200 -> {
@@ -89,7 +104,7 @@ public class PathTracerOptionsScreen extends Screen {
     public void render(int mouseX, int mouseY, float delta) {
         this.renderBackground();
         this.drawCenteredTextWithShadow(this.textRenderer, "Path Tracer Settings", this.width / 2, 20, 0xFFFFFF);
-        int y = this.height / 6 + 124;
+        int y = this.height / 6 + 148;
         this.drawCenteredTextWithShadow(this.textRenderer, "Look: Beta keeps Beta's brightness, nights and soft shadows.", this.width / 2, y, 0xA0A0A0);
         this.drawCenteredTextWithShadow(this.textRenderer, "Realistic: real moonlight, pitch-black caves, strong eye adjustment.", this.width / 2, y + 11, 0xA0A0A0);
         this.drawCenteredTextWithShadow(this.textRenderer, "Render scale: below 100% traces fewer pixels (faster); FSR 3.1 rebuilds the detail.", this.width / 2, y + 22, 0xA0A0A0);

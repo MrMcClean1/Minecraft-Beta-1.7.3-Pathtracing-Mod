@@ -104,6 +104,12 @@ public final class PathTracer {
     /** M8: shadows of Beta's clouds on the ground (menu: Cloud shadows). */
     public float cloudShadows = DEFAULT_CLOUD_SHADOWS; // 0 = off .. 1 = clouds block all direct sunlight
     public static final float DEFAULT_CLOUD_SHADOWS = 0.55f;
+    /**
+     * How far rays look, in blocks; 0 = Auto (Beta's render distance: Far 256, Normal 128, Short 64,
+     * Tiny 32). Fog ends there. Shorter is faster; past 248 the world copy on the GPU runs out, and
+     * past Beta's own render distance chunks may not be loaded yet (they show as empty).
+     */
+    public int traceDistance = 0;
     /** Cloud shadow strength used last frame (0 = off), and the cloud sheet (height, drift, texels per block, v offset). */
     public float cloudStrength;
     public final float[] cloud = new float[4];
@@ -621,7 +627,9 @@ public final class PathTracer {
         float daylight = Math.max(0f, Math.min(1f, (float) Math.cos(angle) * 2f + 0.5f));
         GL20.glUniform1f(loc(p, "uDaylight"), daylight);
         // Same distances as GameRenderer: fog from a quarter of the view distance to all of it.
-        float viewDist = 256 >> Math.max(0, Math.min(3, mc.options.viewDistance));
+        float betaDist = 256 >> Math.max(0, Math.min(3, mc.options.viewDistance));
+        // the menu's trace distance, or Beta's render distance on Auto
+        float viewDist = traceDistance > 0 ? Math.min(traceDistance, 248) : betaDist;
         GL20.glUniform1f(loc(p, "uMaxDist"), Math.min(viewDist, 248f));
         maxDist = Math.min(viewDist, 248f);
         GL20.glUniform1f(loc(p, "uFogStart"), viewDist * 0.25f);
