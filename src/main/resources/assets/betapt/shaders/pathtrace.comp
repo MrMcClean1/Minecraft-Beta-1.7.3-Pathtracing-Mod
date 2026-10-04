@@ -201,7 +201,19 @@ Hit trace(vec3 o, vec3 d, float maxT, bool primary) {
                     uv = faceUV(face, lo + d * tHit);
                     found = true;
                 }
-            } else if (shape == BOX || shape == LIQUID) {
+            } else if (shape == LIQUID) {
+                // Water and lava: one box with a lowered surface. Kept separate from the multi-box
+                // code below: a ray crossing a lake visits dozens of water cells, so each must be cheap.
+                vec3 bmin = blockBox[entry * 60u].xyz, bmax = blockBox[entry * 60u + 1u].xyz;
+                uint above = voxel(cell + ivec3(0, 1, 0)) & 255u;
+                bool sameLiquid = (id <= 9u) ? (above == 8u || above == 9u) : (above == 10u || above == 11u);
+                if (sameLiquid) bmax.y = 1.0;
+                if (hitBox(lo, invD, bmin, bmax, t, tExit, tHit, n)) {
+                    face = faceOf(n);
+                    uv = faceUV(face, lo + d * tHit);
+                    found = true;
+                }
+            } else if (shape == BOX) {
                 // M6: a block is up to 12 boxes (stairs = 2, fence = post + bars...). Pass 1 finds which
                 // box the ray hits first, keeping as little as possible per box; pass 2 works out the
                 // normal and texture position for that one box only. (Keeping this loop lean matters:
@@ -225,11 +237,6 @@ Hit trace(vec3 o, vec3 d, float maxT, bool primary) {
                         if (!ok) continue;
                     }
                     vec3 lo3 = a.xyz, hi3 = blockBox[base + 1u].xyz;
-                    if (shape == LIQUID) {
-                        uint above = voxel(cell + ivec3(0, 1, 0)) & 255u;
-                        bool sameLiquid = (id <= 9u) ? (above == 8u || above == 9u) : (above == 10u || above == 11u);
-                        if (sameLiquid) hi3.y = 1.0;
-                    }
                     vec3 ro = lo, rinv = invD;
                     vec4 m0 = blockBox[base + 2u];
                     if (m0.x != 0.0 || m0.y != 0.0 || m0.z != 0.0) {
@@ -247,11 +254,6 @@ Hit trace(vec3 o, vec3 d, float maxT, bool primary) {
                     uint base = (entry * 12u + bestK) * 5u;
                     vec4 a = blockBox[base], c = blockBox[base + 1u], m0 = blockBox[base + 2u];
                     vec3 lo3 = a.xyz, hi3 = c.xyz;
-                    if (shape == LIQUID) {
-                        uint above = voxel(cell + ivec3(0, 1, 0)) & 255u;
-                        bool sameLiquid = (id <= 9u) ? (above == 8u || above == 9u) : (above == 10u || above == 11u);
-                        if (sameLiquid) hi3.y = 1.0;
-                    }
                     vec3 ro = lo, rd = d, rinv = invD;
                     mat3 Mt = mat3(1.0);
                     bool tilted = m0.x != 0.0 || m0.y != 0.0 || m0.z != 0.0;
