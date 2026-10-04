@@ -28,7 +28,7 @@ import java.util.Arrays;
  * comparison, writes a report to .minecraft/betapt/, and quits.
  */
 public final class AutoTest {
-    private enum Stage { WAIT_TITLE, LOADING, WARMUP, SAMPLE_PT, PROBE_PT, RAW_PT, MARKER_PLACED, MARKER_RESTORED, PAN_PT, SWEEP_PT, LOOK_PT, SWITCH_VANILLA, SAMPLE_VANILLA, SWEEP_VANILLA, GALLERY_VANILLA, GALLERY_PT, MENU, DONE }
+    private enum Stage { WAIT_TITLE, LOADING, WARMUP, SAMPLE_PT, PROBE_PT, RAW_PT, MARKER_PLACED, MARKER_RESTORED, PAN_PT, SWEEP_PT, LOOK_PT, SWITCH_VANILLA, SAMPLE_VANILLA, SWEEP_VANILLA, GALLERY_VANILLA, GALLERY_PT, FLASH_PT, FLASH_VANILLA, MENU, DONE }
 
     // Times of day photographed in both renderers: Beta time 6000 is noon, 12000 sunset, 18000 midnight.
     private static final long[] SWEEP_TIMES = {6000, 12000, 12800, 18000, 23300};
@@ -73,6 +73,18 @@ public final class AutoTest {
             e.velocityX = e.velocityY = e.velocityZ = 0;
             if (e instanceof net.minecraft.entity.LivingEntity le) { le.bodyYaw = le.lastBodyYaw = e.yaw; }
             e.fireTicks = 0; // undead catch fire in daylight; keep the shots comparable
+            if (flashMobs) {
+                if (e instanceof net.minecraft.entity.mob.CreeperEntity c) {
+                    // fuse 20 of 30: an odd tenth of the swell, so it's in a white-flash phase
+                    ((com.alexmcclellan.betapt.mixin.CreeperAccessor) c).betapt$setFuseTime(20);
+                    ((com.alexmcclellan.betapt.mixin.CreeperAccessor) c).betapt$setLastFuseTime(20);
+                } else if (e instanceof net.minecraft.entity.passive.SheepEntity sh) {
+                    sh.setColor(11); // blue wool
+                } else if (e instanceof net.minecraft.entity.passive.PigEntity || e instanceof net.minecraft.entity.mob.ZombieEntity
+                        || e instanceof net.minecraft.entity.mob.SpiderEntity) {
+                    ((net.minecraft.entity.LivingEntity) e).hurtTime = 5; // red hurt flash, held on
+                }
+            }
         }
         if (galleryView) {
             mc.player.health = 20; // in case a mob gets a hit in
@@ -177,7 +189,7 @@ public final class AutoTest {
     /** Called after the world has been drawn each frame (by either renderer), before the HUD. */
     public static void afterWorld(Minecraft mc) {
         if (!BetaPTConfig.autotest || stage == Stage.DONE) return;
-        PathTracer.INSTANCE.snapExposure = stage == Stage.SWEEP_PT || stage == Stage.LOOK_PT || stage == Stage.GALLERY_PT;
+        PathTracer.INSTANCE.snapExposure = stage == Stage.SWEEP_PT || stage == Stage.LOOK_PT || stage == Stage.GALLERY_PT || stage == Stage.FLASH_PT;
         if (mc.world != null && mc.world.isRemote && stage != Stage.WAIT_TITLE) {
             // Joined a server mid-test: the test only makes sense in its own singleplayer world.
             BetaPT.LOGGER.warn("Autotest stopped: switched to multiplayer");
@@ -357,6 +369,25 @@ public final class AutoTest {
                         next(Stage.GALLERY_PT, 1.0); // let the denoiser settle
                     } else {
                         screenshot(mc, "shapes-pt");
+                        // Same gallery with the mobs' colour effects on: red hurt flash (pig, zombie,
+                        // spider), creeper part-way through its fuse (white flash), and a dyed sheep.
+                        flashMobs = true;
+                        next(Stage.FLASH_PT, 1.0);
+                    }
+                }
+            }
+            case FLASH_PT, FLASH_VANILLA -> {
+                keepLooking(mc);
+                mc.world.setTime(6000);
+                if (now >= stageEndNanos) {
+                    if (stage == Stage.FLASH_PT) {
+                        screenshot(mc, "mobs-flash-pt");
+                        PathTracer.INSTANCE.enabled = false;
+                        next(Stage.FLASH_VANILLA, 1.0);
+                    } else {
+                        screenshot(mc, "mobs-flash-vanilla");
+                        PathTracer.INSTANCE.enabled = true;
+                        flashMobs = false;
                         restoreQuietly(mc);
                         galleryView = false;
                         if (groundLockY != 0) { lockY = groundLockY; groundLockY = 0; keepLooking(mc); } // back down to the test spot
@@ -466,7 +497,7 @@ public final class AutoTest {
         return BetaPTConfig.gameDir().resolve("betapt").resolve("marker-undo.txt");
     }
 
-    private static boolean galleryView;
+    private static boolean galleryView, flashMobs;
     // Every F10 step (0, 25, 50, 75, 100% realistic) at noon, sunset and midnight; realism in percent.
     private static final long[] LOOK_TIMES = {6000, 12000, 18000};
     private static final String[] LOOK_TIME_NAMES = {"noon", "sunset", "midnight"};
@@ -863,6 +894,7 @@ public final class AutoTest {
 
     private static void finish(Minecraft mc) {
         stage = Stage.DONE;
+        flashMobs = false;
         PathTracer.INSTANCE.snapExposure = false;
         PathTracer.INSTANCE.debugMask = 0;
         PathTracer.INSTANCE.legacyFrame = false;
