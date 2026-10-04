@@ -125,6 +125,7 @@ public final class AutoTest {
                     chooseView(mc, sx + 0.5, top + 1.62, sz + 0.5);
                     mc.player.setPositionAndAngles(sx + 0.5, top + 1.62 + camLift, sz + 0.5, camYaw, camPitch);
                     lockX = mc.player.x; lockY = mc.player.y; lockZ = mc.player.z;
+                    clearStrayItems(mc);
                     spawnHerd(mc);
                     if (BetaPTConfig.autotestFullscreen && !org.lwjgl.opengl.Display.isFullscreen()) mc.toggleFullscreen();
                     testStartNanos = now;
@@ -404,6 +405,15 @@ public final class AutoTest {
      * vanilla, each time of day) has some to compare. Held in place each tick like the
      * player, so they don't wander between shots, and removed when the test ends.
      */
+    private static void clearStrayItems(Minecraft mc) {
+        int n = 0;
+        for (Object o : new java.util.ArrayList<>(mc.world.entities)) {
+            if (o instanceof net.minecraft.entity.ItemEntity item
+                    && Math.abs(item.x - lockX) < 48 && Math.abs(item.z - lockZ) < 48) { item.markDead(); n++; }
+        }
+        if (n > 0) report.append("Removed ").append(n).append(" dropped items left by earlier runs\n");
+    }
+
     private static void spawnHerd(Minecraft mc) {
         double fx = -Math.sin(Math.toRadians(camYaw)), fz = Math.cos(Math.toRadians(camYaw));
         double rx = -fz, rz = fx; // screen right
@@ -600,6 +610,12 @@ public final class AutoTest {
 
     private static void finish(Minecraft mc) {
         stage = Stage.DONE;
+        // Hand the player back one block above the test spot, so they never end up stuck in the ground.
+        if (mc.player != null && lockY != 0) {
+            mc.player.setPositionAndAngles(lockX, lockY + 1.0, lockZ, mc.player.yaw, mc.player.pitch);
+            mc.player.velocityX = mc.player.velocityY = mc.player.velocityZ = 0;
+            ((com.alexmcclellan.betapt.mixin.EntityAccessor) mc.player).betapt$setFallDistance(0f);
+        }
         for (net.minecraft.entity.Entity e : galleryMobEntities) e.markDead(); // in case the gallery never ran
         galleryMobEntities.clear();
         galleryMobs.clear();
