@@ -92,6 +92,7 @@ public final class AutoTest {
         switch (stage) {
             case LOADING -> {
                 if (mc.world != null && mc.player != null && mc.currentScreen == null) {
+                    applyLeftoverUndo(mc);
                     // Always test from the same spot: standing on the ground at the world spawn,
                     // wherever the player was left last time.
                     int sx = mc.world.getProperties().getSpawnX(), sz = mc.world.getProperties().getSpawnZ();
@@ -209,9 +210,13 @@ public final class AutoTest {
                 int x = cx + dx, z = cz + dz;
                 int y = Math.min(127, mc.world.getTopY(x, z));
                 markerUndo.add(new int[]{x, y, z, mc.world.getBlockId(x, y, z), mc.world.getBlockMeta(x, y, z)});
-                if (centre) mc.world.setBlock(x, y, z, 89);           // glowstone
-                else mc.world.setBlock(x, y, z, 35, 14);               // red wool
             }
+        }
+        writeUndo(); // before touching the world
+        for (int[] b : markerUndo) {
+            boolean centre = b[0] == cx && b[2] == cz;
+            if (centre) mc.world.setBlock(b[0], b[1], b[2], 89);       // glowstone
+            else mc.world.setBlock(b[0], b[1], b[2], 35, 14);          // red wool
         }
         report.append("Marker: ").append(markerUndo.size()).append(" blocks placed around x=").append(cx).append(" z=").append(cz).append('\n');
     }
@@ -219,6 +224,46 @@ public final class AutoTest {
     private static void restoreMarker(Minecraft mc) {
         for (int[] b : markerUndo) mc.world.setBlock(b[0], b[1], b[2], b[3], b[4]);
         markerUndo.clear();
+        try {
+            Files.deleteIfExists(undoFile());
+        } catch (IOException e) {
+            BetaPT.LOGGER.error("Could not delete marker undo file", e);
+        }
+    }
+
+    // The marker's original blocks are written to disk before it is built, so if the game is
+    // closed mid-test the next run puts the world back before doing anything else.
+    private static Path undoFile() {
+        return BetaPTConfig.gameDir().resolve("betapt").resolve("marker-undo.txt");
+    }
+
+    private static void writeUndo() {
+        StringBuilder sb = new StringBuilder();
+        for (int[] b : markerUndo) sb.append(b[0]).append(' ').append(b[1]).append(' ').append(b[2]).append(' ').append(b[3]).append(' ').append(b[4]).append('\n');
+        try {
+            Files.createDirectories(undoFile().getParent());
+            Files.writeString(undoFile(), sb.toString());
+        } catch (IOException e) {
+            BetaPT.LOGGER.error("Could not write marker undo file", e);
+        }
+    }
+
+    private static void applyLeftoverUndo(Minecraft mc) {
+        if (!Files.exists(undoFile())) return;
+        try {
+            int n = 0;
+            for (String line : Files.readAllLines(undoFile())) {
+                String[] f = line.trim().split(" ");
+                if (f.length != 5) continue;
+                mc.world.setBlock(Integer.parseInt(f[0]), Integer.parseInt(f[1]), Integer.parseInt(f[2]), Integer.parseInt(f[3]), Integer.parseInt(f[4]));
+                n++;
+            }
+            Files.delete(undoFile());
+            BetaPT.LOGGER.info("Autotest: removed {} marker blocks left over from an interrupted run", n);
+            report.append("Cleaned up ").append(n).append(" marker blocks from an interrupted run\n");
+        } catch (Exception e) {
+            BetaPT.LOGGER.error("Could not apply marker undo file", e);
+        }
     }
 
     private static void startSweep(Minecraft mc, Stage s) {
@@ -277,6 +322,7 @@ public final class AutoTest {
             Path file = dir.resolve(name + ".png");
             ImageIO.write(img, "png", file.toFile());
             report.append("Screenshot: ").append(file.getFileName()).append('\n');
+            BetaPT.LOGGER.info("Autotest screenshot: {}", file);
         } catch (IOException e) {
             BetaPT.LOGGER.error("Autotest screenshot failed", e);
         }
@@ -294,9 +340,15 @@ public final class AutoTest {
         if (BetaPTConfig.autotestQuit) mc.scheduleStop();
     }
 
+    private static Path runDir;
+
+    /** Each run gets its own folder, betapt/runs/<date>_<time>, so earlier results are kept for comparison. */
     private static Path outDir() throws IOException {
-        Path dir = BetaPTConfig.gameDir().resolve("betapt");
-        Files.createDirectories(dir);
-        return dir;
+        if (runDir == null) {
+            String stamp = java.time.LocalDateTime.now().format(java.time.format.DateTimeFormatter.ofPattern("yyyy-MM-dd_HH-mm-ss"));
+            runDir = BetaPTConfig.gameDir().resolve("betapt").resolve("runs").resolve(stamp);
+        }
+        Files.createDirectories(runDir);
+        return runDir;
     }
 }
