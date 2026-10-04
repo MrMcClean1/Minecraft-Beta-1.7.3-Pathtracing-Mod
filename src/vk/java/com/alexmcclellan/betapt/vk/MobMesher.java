@@ -37,13 +37,13 @@ final class MobMesher {
             int o = i * 24;
             firstQuad[i] = -1;
             float layer = b[o + 19];
-            if (layer < -1.5f) { // flash overlay: colour the matching box's triangles
+            if (layer < -1.5f) { // flash overlay: colour every matching box's triangles
+                // (a spider is drawn twice, body then glowing eyes, so the same box can appear more than once)
+                int over = srgb8(b[o + 16], b[o + 17], b[o + 18]) | Math.round(clamp(b[o + 15]) * 255) << 24;
                 for (int j = i - 1; j >= Math.max(0, i - 64); j--) {
                     if (firstQuad[j] < 0 || !sameBox(b, o, j * 24)) continue;
-                    int over = srgb8(b[o + 16], b[o + 17], b[o + 18]) | Math.round(clamp(b[o + 15]) * 255) << 24;
                     for (int q = firstQuad[j]; q < firstQuad[j] + 6; q++)
                         for (int t = 0; t < 2; t++) g.tri[(q * 2 + t) * ChunkMesher.INTS_PER_TRI + 3] = over;
-                    break;
                 }
                 continue;
             }
