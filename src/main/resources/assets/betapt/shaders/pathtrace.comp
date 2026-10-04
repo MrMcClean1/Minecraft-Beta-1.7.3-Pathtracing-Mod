@@ -5,13 +5,21 @@
 //   3. one light-emitting block (torch, lava, glowstone...) is picked from a list
 //      and a shadow ray decides whether its light reaches this spot,
 //   4. one random bounce ray gathers sky light, or light reflected off whatever it hits.
-// One sample per pixel per frame, so soft lighting is grainy until the M5 denoiser.
-// Output is linear HDR light; exposure and tone mapping happen in later passes.
+// One sample per pixel per frame, so the lighting is grainy; the M5 denoiser cleans it.
+//
+// M5: the result is split so only the noisy part gets smoothed:
+//   final colour = surface colour x light + extra
+// "light" (noisy) goes to the denoiser; "surface colour" (the texture, sharp) and
+// "extra" (glowing blocks, water surface) are multiplied/added back afterwards, so
+// textures stay crisp while the light underneath them is averaged.
 
 layout(local_size_x = 8, local_size_y = 8) in;
-layout(rgba16f, binding = 0) uniform writeonly image2D outHdr;
+layout(rgba16f, binding = 0) uniform writeonly image2D outLight;   // incoming light (noisy)
 // Sky and fog are shown the way Beta shows them, so they skip exposure: rgb = colour, a = coverage
 layout(rgba16f, binding = 1) uniform writeonly image2D outSkyFog;
+layout(rgba16f, binding = 2) uniform writeonly image2D outAlbedo;  // surface colour (times what water/ice let through)
+layout(rgba16f, binding = 3) uniform writeonly image2D outExtra;   // glow and water surface, added on top
+layout(rgba16f, binding = 4) uniform writeonly image2D outGeom;    // xy = surface normal (packed), z = distance, w = 1 if a surface
 
 layout(binding = 1) uniform usampler3D uVoxels;
 layout(binding = 2) uniform sampler2D uAtlas;
@@ -43,6 +51,14 @@ const uint CUBE = 1u, CROSS = 2u, BOX = 3u, LIQUID = 4u;
 const uint FLAG_TRANSLUCENT = 1u;
 const uint FLAG_BOX_UV = 2u;
 const float PI = 3.14159265;
+
+// Normal packed into 2 numbers ("octahedral" encoding): fold the unit sphere onto a square.
+vec2 octEncode(vec3 n) {
+    n /= abs(n.x) + abs(n.y) + abs(n.z);
+    vec2 e = n.xy;
+    if (n.z < 0.0) e = (1.0 - abs(n.yx)) * vec2(n.x >= 0.0 ? 1.0 : -1.0, n.y >= 0.0 ? 1.0 : -1.0);
+    return e;
+}
 
 // ---------------------------------------------------------------- random numbers
 uint rngState;
@@ -255,7 +271,7 @@ vec3 sunLight() {
     vec3 tint = mix(vec3(1.0, 0.45, 0.20), vec3(1.0, 0.92, 0.80), smoothstep(0.0, 0.25, uSunDir.y));
     return tint * 3.0 * sunUp() * (1.0 - 0.8 * uRain);
 }
-vec3 moonLight() { return vec3(0.55, 0.65, 1.0) * 0.035 * moonUp() * (1.0 - 0.8 * uRain); }
+vec3 moonLight() { return vec3(0.55, 0.65, 1.0) * 0.02 * moonUp() * (1.0 - 0.8 * uRain); }
 
 vec3 skyRadiance(vec3 d) {
     float up = clamp(d.y, 0.0, 1.0);
@@ -381,11 +397,12 @@ void main() {
     vec3 d = normalize(uCamForward + ndc.x * uTanHalfFov * aspect * uCamRight + ndc.y * uTanHalfFov * uCamUp);
 
     Hit h = trace(uCamFrac, d, uMaxDist, true);
-    vec3 col;
+    vec3 light = vec3(0.0), albedo = vec3(0.0), extra = vec3(0.0);
+    vec4 geom = vec4(0.0, 0.0, 0.0, 0.0);
     vec4 skyFog = vec4(0.0);
     if (!h.hit) {
-        col = skyView(d) * h.transmit;
-        skyFog = vec4(col, 1.0);
+        extra = skyView(d) * h.transmit; // kept here too so auto exposure still sees the sky
+        skyFog = vec4(extra, 1.0);
     } else {
         vec3 p = uCamFrac + d * h.t;
         vec3 n = h.n;
@@ -407,9 +424,15 @@ void main() {
         }
 
         // Beta-faithful floor: a little light everywhere so caves and nights stay playable
-        vec3 ambient = vec3(0.012);
-        col = emit + h.albedo * (direct + indirect + ambient);
-        col *= h.transmit;
+        vec3 ambient = vec3(0.008);
+        light = direct + indirect + ambient;
+        // Rare, extremely bright samples ("fireflies", e.g. a bounce ray that happens to hit
+        // lava) would take the denoiser many frames to average away. Cap them.
+        float lum = dot(light, vec3(0.2126, 0.7152, 0.0722));
+        if (lum > 12.0) light *= 12.0 / lum;
+        albedo = h.albedo * h.transmit;
+        extra = emit * h.transmit;
+        geom = vec4(octEncode(n), h.t, 1.0);
 
         float fog = clamp((h.t - uFogStart) / (uFogEnd - uFogStart), 0.0, 1.0);
         skyFog = vec4(skyRadiance(d), fog);
@@ -417,11 +440,16 @@ void main() {
 
     // water surface: its own colour lit by sky and sun, laid over what's beneath
     if (h.water) {
-        vec3 surf = h.waterColor * (skyRadiance(vec3(0, 1, 0)) * 1.2 * (0.25 + 0.75 * uDaylight) + sunLight() * max(uSunDir.y, 0.0));
-        col = mix(col, surf, h.waterAlpha * 0.6);
-        if (!h.hit) skyFog.rgb = mix(skyFog.rgb, surf, h.waterAlpha * 0.6);
+        float a = h.waterAlpha * 0.7;
+        vec3 surf = h.waterColor * (skyRadiance(vec3(0, 1, 0)) * (0.25 + 0.75 * uDaylight) + sunLight() * max(uSunDir.y, 0.0)) * 0.45;
+        albedo *= 1.0 - a;
+        extra = mix(extra, surf, a);
+        if (!h.hit) skyFog.rgb = mix(skyFog.rgb, surf, a);
     }
 
-    imageStore(outHdr, px, vec4(max(col, vec3(0.0)), 1.0));
+    imageStore(outLight, px, vec4(max(light, vec3(0.0)), 1.0));
+    imageStore(outAlbedo, px, vec4(albedo, 1.0));
+    imageStore(outExtra, px, vec4(max(extra, vec3(0.0)), 1.0));
+    imageStore(outGeom, px, geom);
     imageStore(outSkyFog, px, max(skyFog, vec4(0.0)));
 }
