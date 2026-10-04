@@ -28,7 +28,7 @@ import java.util.Arrays;
  * comparison, writes a report to .minecraft/betapt/, and quits.
  */
 public final class AutoTest {
-    private enum Stage { WAIT_TITLE, LOADING, WARMUP, SAMPLE_PT, PROBE_PT, VK_PROBE, RAW_PT, MARKER_PLACED, MARKER_RESTORED, PAN_PT, SWEEP_PT, LOOK_PT, SWITCH_VANILLA, SAMPLE_VANILLA, SWEEP_VANILLA, GALLERY_VANILLA, GALLERY_PT, FLASH_PT, FLASH_VANILLA, MENU, DONE }
+    private enum Stage { WAIT_TITLE, LOADING, WARMUP, SAMPLE_PT, PROBE_PT, VK_PROBE, VK_LIVE, RAW_PT, MARKER_PLACED, MARKER_RESTORED, PAN_PT, SWEEP_PT, LOOK_PT, SWITCH_VANILLA, SAMPLE_VANILLA, SWEEP_VANILLA, GALLERY_VANILLA, GALLERY_PT, FLASH_PT, FLASH_VANILLA, MENU, DONE }
 
     // Times of day photographed in both renderers: Beta time 6000 is noon, 12000 sunset, 18000 midnight.
     private static final long[] SWEEP_TIMES = {6000, 12000, 12800, 18000, 23300};
@@ -129,6 +129,7 @@ public final class AutoTest {
     };
     private static int probeSavedViewDistance = -1;
     private static int probeIndex;
+    private static final java.util.ArrayList<double[]> vkLiveSamples = new java.util.ArrayList<>();
     private static long probeMeasureNanos;
     private static boolean probeMeasuring;
 
@@ -294,8 +295,32 @@ public final class AutoTest {
                             report.append("Screenshot: vk-probe.png\n");
                         }
                     }
+                    // M8c: the same view drawn live by the hardware tracer through Vulkan, shown by OpenGL
+                    PathTracer.INSTANCE.view = PathTracer.View.VULKAN;
+                    vkLiveSamples.clear();
+                    next(Stage.VK_LIVE, 2.5); // the first frame builds the search tree (~1 s)
+                }
+            }
+            case VK_LIVE -> {
+                keepLooking(mc);
+                PathTracer pt = PathTracer.INSTANCE;
+                if (pt.view == PathTracer.View.VULKAN && stageEndNanos - now < 1_000_000_000L)
+                    vkLiveSamples.add(new double[]{pt.frameMs, com.mrmcclean.betapt.render.VkBridge.liveGpuMs});
+                if (now >= stageEndNanos) {
+                    report.append("Vulkan live view (hardware RT every frame, shown through OpenGL):\n");
+                    if (pt.view != PathTracer.View.VULKAN) {
+                        report.append("  failed: ").append(com.mrmcclean.betapt.render.VkBridge.liveError).append('\n');
+                    } else {
+                        double f = 0, g = 0;
+                        for (double[] v : vkLiveSamples) { f += v[0]; g += v[1]; }
+                        int n = Math.max(1, vkLiveSamples.size());
+                        report.append("  ").append(com.mrmcclean.betapt.render.VkBridge.liveInfo).append('\n');
+                        report.append(String.format("  frame %.2f ms (whole game frame), Vulkan trace %.2f ms GPU, over %d frames%n", f / n, g / n, vkLiveSamples.size()));
+                        screenshot(mc, "vk-live");
+                    }
+                    pt.view = PathTracer.View.PATH;
                     // one frame with the denoiser off, to compare with the raw 1-sample image
-                    PathTracer.INSTANCE.denoise = false;
+                    pt.denoise = false;
                     next(Stage.RAW_PT, 0);
                     frameCountdown = 2;
                 }
