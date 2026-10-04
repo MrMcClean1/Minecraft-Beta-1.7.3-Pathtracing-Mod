@@ -28,16 +28,31 @@ import java.util.Arrays;
  * comparison, writes a report to .minecraft/betapt/, and quits.
  */
 public final class AutoTest {
-    private enum Stage { WAIT_TITLE, LOADING, WARMUP, SAMPLE_PT, SWITCH_VANILLA, SAMPLE_VANILLA, DONE }
+    private enum Stage { WAIT_TITLE, LOADING, WARMUP, SAMPLE_PT, MARKER_PLACED, MARKER_RESTORED, SWITCH_VANILLA, SAMPLE_VANILLA, DONE }
 
     private static Stage stage = Stage.WAIT_TITLE;
     private static long stageEndNanos;
     private static final java.util.ArrayList<Double> samples = new java.util.ArrayList<>();
     private static boolean captureHudNext;
+    private static final java.util.ArrayList<int[]> markerUndo = new java.util.ArrayList<>(); // x, y, z, id, meta
+    private static int frameCountdown;
     private static long lastNanos;
     private static final StringBuilder report = new StringBuilder();
 
+    private static double lockX, lockY, lockZ;
+    private static long testStartNanos;
+
     private AutoTest() {}
+
+    /** True while the test is driving the game. F7/F8 are ignored and the player is held still. */
+    public static boolean running() {
+        return BetaPTConfig.autotest && stage != Stage.WAIT_TITLE && stage != Stage.DONE;
+    }
+
+    /** Short status for the on-screen banner. */
+    public static String status() {
+        return "Automatic test running (" + stage.name().toLowerCase().replace('_', ' ') + "), hands off for a few seconds";
+    }
 
     /** Called at the start of every game tick. */
     public static void onTick(Minecraft mc) {
@@ -66,6 +81,8 @@ public final class AutoTest {
                 if (mc.world != null && mc.player != null && mc.currentScreen == null) {
                     mc.player.setPositionAndAngles(mc.player.x, mc.player.y, mc.player.z,
                             BetaPTConfig.autotestYaw, BetaPTConfig.autotestPitch);
+                    lockX = mc.player.x; lockY = mc.player.y; lockZ = mc.player.z;
+                    testStartNanos = now;
                     PathTracer.INSTANCE.enabled = true;
                     mc.options.debugHud = true; // so the HUD screenshot shows our F3 lines
                     report.append("Beta Path Tracer ").append(BetaPT.version).append(" autotest, ").append(LocalDateTime.now()).append('\n')
@@ -90,6 +107,24 @@ public final class AutoTest {
                     captureHudNext = true; // afterHud() grabs the same frame with the HUD drawn, then moves on
                 }
             }
+            case MARKER_PLACED -> {
+                keepLooking(mc);
+                frameCountdown--;
+                if (frameCountdown == 0) screenshot(mc, "map-marker"); // first frame after placing
+                if (frameCountdown <= 0 && now >= stageEndNanos) { // then leave it up 3 s so a person can see it
+                    restoreMarker(mc);
+                    next(Stage.MARKER_RESTORED, 0);
+                    frameCountdown = 1;
+                }
+            }
+            case MARKER_RESTORED -> {
+                keepLooking(mc);
+                if (--frameCountdown <= 0) {
+                    screenshot(mc, "map-restored");
+                    PathTracer.INSTANCE.enabled = false;
+                    next(Stage.SWITCH_VANILLA, 3); // give vanilla time to rebuild its chunk meshes
+                }
+            }
             case SWITCH_VANILLA -> {
                 keepLooking(mc);
                 if (now >= stageEndNanos) next(Stage.SAMPLE_VANILLA, BetaPTConfig.autotestSampleSeconds);
@@ -104,17 +139,52 @@ public final class AutoTest {
         captureHudNext = false;
         if (stage == Stage.SAMPLE_PT) {
             screenshot(mc, "pathtracer-hud");
-            PathTracer.INSTANCE.enabled = false;
-            next(Stage.SWITCH_VANILLA, 3); // give vanilla time to rebuild its chunk meshes
+            placeMarker(mc);
+            next(Stage.MARKER_PLACED, 3);
+            frameCountdown = 1; // the very next frame must already show it
         } else if (stage == Stage.SAMPLE_VANILLA) {
             screenshot(mc, "vanilla-hud");
             finish(mc);
         }
     }
 
+    /**
+     * Block-update test: build a 15 x 15 red wool ring with a glowstone centre, 24 blocks
+     * north of the player, sitting on the ground. The map screenshot on the very next
+     * frame must show it, and the one after restoring must not.
+     */
+    private static void placeMarker(Minecraft mc) {
+        int cx = (int) Math.floor(mc.player.x), cz = (int) Math.floor(mc.player.z) - 24;
+        markerUndo.clear();
+        for (int dz = -7; dz <= 7; dz++) {
+            for (int dx = -7; dx <= 7; dx++) {
+                boolean ring = Math.abs(dx) == 7 || Math.abs(dz) == 7;
+                boolean centre = dx == 0 && dz == 0;
+                if (!ring && !centre) continue;
+                int x = cx + dx, z = cz + dz;
+                int y = Math.min(127, mc.world.getTopY(x, z));
+                markerUndo.add(new int[]{x, y, z, mc.world.getBlockId(x, y, z), mc.world.getBlockMeta(x, y, z)});
+                if (centre) mc.world.setBlock(x, y, z, 89);           // glowstone
+                else mc.world.setBlock(x, y, z, 35, 14);               // red wool
+            }
+        }
+        report.append("Marker: ").append(markerUndo.size()).append(" blocks placed around x=").append(cx).append(" z=").append(cz).append('\n');
+    }
+
+    private static void restoreMarker(Minecraft mc) {
+        for (int[] b : markerUndo) mc.world.setBlock(b[0], b[1], b[2], b[3], b[4]);
+        markerUndo.clear();
+    }
+
     private static void keepLooking(Minecraft mc) {
         mc.player.yaw = mc.player.prevYaw = BetaPTConfig.autotestYaw;
         mc.player.pitch = mc.player.prevPitch = BetaPTConfig.autotestPitch;
+        // Hold the player in place so walking during the test can't change the scene.
+        mc.player.setPosition(lockX, lockY, lockZ);
+        mc.player.prevX = mc.player.lastTickX = lockX;
+        mc.player.prevY = mc.player.lastTickY = lockY;
+        mc.player.prevZ = mc.player.lastTickZ = lockZ;
+        mc.player.velocityX = mc.player.velocityY = mc.player.velocityZ = 0;
     }
 
     private static void next(Stage s, double seconds) {

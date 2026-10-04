@@ -8,7 +8,8 @@
   "client": [
     "MinecraftMixin",
     "InGameHudMixin",
-    "GameRendererMixin"
+    "GameRendererMixin",
+    "ChunkMixin"
   ],
   "injectors": {
     "defaultRequire": 1

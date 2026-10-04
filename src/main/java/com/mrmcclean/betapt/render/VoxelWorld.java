@@ -1,0 +1,159 @@
+package com.mrmcclean.betapt.render;
+
+import com.mrmcclean.betapt.BetaPT;
+import net.minecraft.world.World;
+import net.minecraft.world.chunk.Chunk;
+import net.minecraft.world.chunk.ChunkSource;
+import org.lwjgl.BufferUtils;
+import org.lwjgl.opengl.GL11;
+import org.lwjgl.opengl.GL12;
+import org.lwjgl.opengl.GL15;
+import org.lwjgl.opengl.GL30;
+import org.lwjgl.opengl.GL42;
+import org.lwjgl.opengl.GL43;
+
+import java.nio.IntBuffer;
+import java.nio.ShortBuffer;
+import java.util.Collections;
+import java.util.IdentityHashMap;
+import java.util.Set;
+
+/**
+ * The GPU's copy of the world: every loaded block within 256 blocks of the player.
+ *
+ * Storage is one 3D texture, 512 x 128 x 512 blocks (32 x 32 chunks), 16 bits per
+ * block: the block ID in the low 8 bits and its metadata (wool colour, log type,
+ * water level...) in the next 4. That's 64 MB on a 20 GB card.
+ *
+ * The texture wraps around ("toroidal" addressing): world block (x, y, z) always
+ * lives at texel (x mod 512, y, z mod 512). When the player walks, nothing shifts,
+ * the chunks that come into range simply overwrite the slots of the ones that left.
+ * A small table records which chunk each of the 32 x 32 slots currently holds, so the
+ * shader can tell real data from a stale or empty slot.
+ */
+public final class VoxelWorld {
+    public static final int SLOTS = 32;              // chunks per side
+    public static final int SIZE = SLOTS * 16;       // blocks per side
+    public static final int HEIGHT = 128;
+    private static final int RADIUS = SLOTS / 2;     // chunks each way from the player
+    private static final int UPLOADS_PER_FRAME = 96; // spreads a full reload over a few frames
+    private static final int EMPTY = Integer.MIN_VALUE;
+
+    private static final Set<Chunk> DIRTY = Collections.synchronizedSet(Collections.newSetFromMap(new IdentityHashMap<>()));
+
+    private int texture;
+    private int slotBuffer;
+    private final Chunk[] slotChunk = new Chunk[SLOTS * SLOTS];
+    private final int[] slotCoords = new int[SLOTS * SLOTS * 2]; // chunk x, chunk z per slot
+    private final IntBuffer slotUpload = BufferUtils.createIntBuffer(SLOTS * SLOTS * 2);
+    private final ShortBuffer chunkData = BufferUtils.createShortBuffer(16 * HEIGHT * 16);
+    private World lastWorld;
+
+    public int uploadsLastFrame;
+    public long totalUploads;
+    public int loadedSlots;
+
+    /** Called from ChunkMixin whenever a block or its metadata changes. */
+    public static void markDirty(Chunk chunk) {
+        DIRTY.add(chunk);
+    }
+
+    public int texture() { return texture; }
+    public int slotBuffer() { return slotBuffer; }
+
+    private void init() {
+        texture = GL11.glGenTextures();
+        GL11.glBindTexture(GL12.GL_TEXTURE_3D, texture);
+        GL42.glTexStorage3D(GL12.GL_TEXTURE_3D, 1, GL30.GL_R16UI, SIZE, HEIGHT, SIZE);
+        GL11.glTexParameteri(GL12.GL_TEXTURE_3D, GL11.GL_TEXTURE_MIN_FILTER, GL11.GL_NEAREST);
+        GL11.glTexParameteri(GL12.GL_TEXTURE_3D, GL11.GL_TEXTURE_MAG_FILTER, GL11.GL_NEAREST);
+        GL11.glBindTexture(GL12.GL_TEXTURE_3D, 0);
+
+        slotBuffer = GL15.glGenBuffers();
+        clearSlots();
+        BetaPT.LOGGER.info("Voxel world allocated: {}x{}x{} blocks, {} MB", SIZE, HEIGHT, SIZE, SIZE * HEIGHT * SIZE * 2 / (1024 * 1024));
+    }
+
+    private void clearSlots() {
+        java.util.Arrays.fill(slotChunk, null);
+        java.util.Arrays.fill(slotCoords, EMPTY);
+    }
+
+    /** Bring the GPU copy up to date around the given block position. Call once per frame. */
+    public void update(World world, double camX, double camZ) {
+        if (texture == 0) init();
+        if (world != lastWorld) {
+            clearSlots();
+            DIRTY.clear();
+            lastWorld = world;
+        }
+        ChunkSource source = world.getChunkSource();
+        int pcx = (int) Math.floor(camX) >> 4;
+        int pcz = (int) Math.floor(camZ) >> 4;
+        int budget = UPLOADS_PER_FRAME;
+        uploadsLastFrame = 0;
+        loadedSlots = 0;
+
+        GL11.glBindTexture(GL12.GL_TEXTURE_3D, texture);
+        GL11.glPixelStorei(GL11.GL_UNPACK_ALIGNMENT, 1);
+
+        // Walk outward from the player so nearby chunks always upload first.
+        for (int ring = 0; ring <= RADIUS; ring++) {
+            for (int dz = -ring; dz <= ring; dz++) {
+                for (int dx = -ring; dx <= ring; dx++) {
+                    if (Math.max(Math.abs(dx), Math.abs(dz)) != ring) continue;
+                    if (dx >= RADIUS || dz >= RADIUS) continue; // window is [-16, 15]
+                    int cx = pcx + dx, cz = pcz + dz;
+                    int slot = (cx & (SLOTS - 1)) + (cz & (SLOTS - 1)) * SLOTS;
+
+                    // isChunkLoaded first: getChunk() on an unloaded chunk would load or generate it.
+                    Chunk chunk = source.isChunkLoaded(cx, cz) ? source.getChunk(cx, cz) : null;
+                    if (chunk == null || chunk.x != cx || chunk.z != cz || chunk.blocks == null) {
+                        slotChunk[slot] = null;
+                        slotCoords[slot * 2] = EMPTY;
+                        slotCoords[slot * 2 + 1] = EMPTY;
+                        continue;
+                    }
+                    boolean stale = slotChunk[slot] != chunk || DIRTY.contains(chunk);
+                    if (stale && budget > 0) {
+                        DIRTY.remove(chunk);
+                        upload(chunk, cx & (SLOTS - 1), cz & (SLOTS - 1));
+                        slotChunk[slot] = chunk;
+                        slotCoords[slot * 2] = cx;
+                        slotCoords[slot * 2 + 1] = cz;
+                        budget--;
+                        uploadsLastFrame++;
+                    }
+                    if (slotChunk[slot] == chunk) loadedSlots++;
+                }
+            }
+        }
+        GL11.glBindTexture(GL12.GL_TEXTURE_3D, 0);
+
+        slotUpload.clear();
+        slotUpload.put(slotCoords).flip();
+        GL15.glBindBuffer(GL43.GL_SHADER_STORAGE_BUFFER, slotBuffer);
+        GL15.glBufferData(GL43.GL_SHADER_STORAGE_BUFFER, slotUpload, GL15.GL_DYNAMIC_DRAW);
+        GL15.glBindBuffer(GL43.GL_SHADER_STORAGE_BUFFER, 0);
+    }
+
+    /** Copy one 16 x 128 x 16 chunk into its slot. Beta stores blocks as [x][z][y]; the texture wants x fastest, then y, then z. */
+    private void upload(Chunk chunk, int sx, int sz) {
+        byte[] ids = chunk.blocks;
+        byte[] meta = chunk.meta.bytes;
+        chunkData.clear();
+        for (int z = 0; z < 16; z++) {
+            for (int y = 0; y < HEIGHT; y++) {
+                for (int x = 0; x < 16; x++) {
+                    int i = x << 11 | z << 7 | y;
+                    int m = (i & 1) == 0 ? meta[i >> 1] & 15 : meta[i >> 1] >> 4 & 15;
+                    chunkData.put((short) ((ids[i] & 255) | m << 8));
+                }
+            }
+        }
+        chunkData.flip();
+        GL12.glTexSubImage3D(GL12.GL_TEXTURE_3D, 0, sx * 16, 0, sz * 16, 16, HEIGHT, 16,
+                GL30.GL_RED_INTEGER, GL11.GL_UNSIGNED_SHORT, chunkData);
+        totalUploads++;
+    }
+}
