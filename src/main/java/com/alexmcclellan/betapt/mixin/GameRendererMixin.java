@@ -63,6 +63,15 @@ public class GameRendererMixin {
         if (!PathTracer.INSTANCE.active()) wr.renderSky(tickDelta);
     }
 
+    /** Beta's entity pass: drawn as normal, and while it runs every mob's boxes are recorded (EntityCapture). */
+    @Redirect(method = "renderFrame", at = @At(value = "INVOKE", target = "Lnet/minecraft/client/render/WorldRenderer;renderEntities(Lnet/minecraft/util/math/Vec3d;Lnet/minecraft/client/render/Culler;F)V"))
+    private void betapt$entities(WorldRenderer wr, net.minecraft.util.math.Vec3d cameraPos, net.minecraft.client.render.Culler culler, float tickDelta) {
+        boolean capture = PathTracer.INSTANCE.active() && PathTracer.INSTANCE.entityShadows;
+        if (capture) com.alexmcclellan.betapt.render.EntityCapture.begin();
+        wr.renderEntities(cameraPos, culler, tickDelta);
+        if (capture) com.alexmcclellan.betapt.render.EntityCapture.end();
+    }
+
     /** Beta's terrain passes (solid, then water): skipped, the path tracer drew the world. */
     @Redirect(method = "renderFrame", at = @At(value = "INVOKE", target = "Lnet/minecraft/client/render/WorldRenderer;render(Lnet/minecraft/entity/LivingEntity;ID)I"))
     private int betapt$terrain(WorldRenderer wr, LivingEntity camera, int pass, double tickDelta) {

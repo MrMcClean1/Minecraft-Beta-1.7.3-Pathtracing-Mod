@@ -32,6 +32,7 @@ public final class PtSettings {
             pt.brightness = clamp(Float.parseFloat(p.getProperty("brightness", Float.toString(pt.brightness))), 0.5f, 2f);
             pt.denoise = Boolean.parseBoolean(p.getProperty("denoise", Boolean.toString(pt.denoise)));
             pt.renderScale = clamp(Float.parseFloat(p.getProperty("renderScale", Float.toString(pt.renderScale))), 0.5f, 1f);
+            pt.entityShadows = Boolean.parseBoolean(p.getProperty("mobShadows", Boolean.toString(pt.entityShadows)));
             pt.sharpen = clamp(Float.parseFloat(p.getProperty("sharpen", Float.toString(pt.sharpen))), 0f, 1f);
         } catch (Exception e) {
             BetaPT.LOGGER.error("Could not read {}", f, e);
@@ -46,6 +47,7 @@ public final class PtSettings {
         p.setProperty("denoise", Boolean.toString(pt.denoise));
         p.setProperty("renderScale", Float.toString(pt.renderScale));
         p.setProperty("sharpen", Float.toString(pt.sharpen));
+        p.setProperty("mobShadows", Boolean.toString(pt.entityShadows));
         try {
             Files.createDirectories(file().getParent());
             try (Writer w = Files.newBufferedWriter(file())) {

@@ -78,6 +78,9 @@ public final class PathTracer {
     public float renderScale = 1f;
     /** M7: sharpening strength 0..1 (0 = off), AMD RCAS. */
     public float sharpen = 0.5f;
+    /** M6: mobs cast path-traced shadows (and block bounce light). */
+    public boolean entityShadows = true;
+    public int entityCount;
     private int upscaleProgram, rcasProgram;
     private int upImage, outImage;  // window-sized: upscaled, then sharpened
     private int presentTex;         // whichever image ends up on screen this frame
@@ -345,6 +348,12 @@ public final class PathTracer {
             GL20.glUniform1i(loc(pathProgram, "uLightCount"), voxels.lightCount);
             GL20.glUniform1i(loc(pathProgram, "uFrame"), frameIndex++);
             GL20.glUniform1i(loc(pathProgram, "uDebugMask"), debugMask);
+            // M6: last frame's mob boxes, positioned relative to this frame's camera block
+            entityCount = entityShadows && !legacyFrame
+                    ? EntityCapture.upload((int) Math.floor(cam.x), (int) Math.floor(cam.y), (int) Math.floor(cam.z)) : 0;
+            GL20.glUniform1i(loc(pathProgram, "uEntityCount"), entityCount);
+            GL30.glBindBufferBase(GL43.GL_SHADER_STORAGE_BUFFER, 7, EntityCapture.boxBuffer());
+            GL30.glBindBufferBase(GL43.GL_SHADER_STORAGE_BUFFER, 8, EntityCapture.entityBuffer());
             // Beta end calibrated to vanilla's measured midnight (sand ~27/255); realistic end: no light floor at all
             GL20.glUniform1f(loc(pathProgram, "uAmbient"), look(0.005f, 0.008f, 0.0005f)); // light floor in caves / at night
             GL20.glUniform1f(loc(pathProgram, "uMoon"), look(0.013f, 0.02f, 0.006f));      // moonlight
@@ -402,7 +411,7 @@ public final class PathTracer {
         }
 
         for (int u = 0; u < 8; u++) GL42.glBindImageTexture(u, 0, 0, false, 0, GL15.GL_READ_ONLY, GL11.GL_RGBA8);
-        for (int b = 1; b <= 6; b++) GL30.glBindBufferBase(GL43.GL_SHADER_STORAGE_BUFFER, b, 0);
+        for (int b = 1; b <= 8; b++) GL30.glBindBufferBase(GL43.GL_SHADER_STORAGE_BUFFER, b, 0);
         for (int unit = 5; unit >= 1; unit--) {
             GL13.glActiveTexture(GL13.GL_TEXTURE0 + unit);
             GL11.glBindTexture(GL11.GL_TEXTURE_2D, 0);
