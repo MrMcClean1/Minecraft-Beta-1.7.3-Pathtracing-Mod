@@ -85,9 +85,12 @@ val lwjgl3: Configuration by configurations.creating { isTransitive = false }
 dependencies {
 	"vkCompileOnly"("org.lwjgl:lwjgl:$lwjgl3Version")
 	"vkCompileOnly"("org.lwjgl:lwjgl-vulkan:$lwjgl3Version")
+	"vkCompileOnly"("org.lwjgl:lwjgl-opengl:$lwjgl3Version")
 	lwjgl3("org.lwjgl:lwjgl:$lwjgl3Version")
 	lwjgl3("org.lwjgl:lwjgl:$lwjgl3Version:natives-windows")
 	lwjgl3("org.lwjgl:lwjgl-vulkan:$lwjgl3Version")
+	lwjgl3("org.lwjgl:lwjgl-opengl:$lwjgl3Version")
+	lwjgl3("org.lwjgl:lwjgl-opengl:$lwjgl3Version:natives-windows")
 }
 val vkJar by tasks.registering(Jar::class) {
 	archiveFileName.set("betapt-vk.bin")
@@ -101,6 +104,8 @@ tasks.named<ProcessResources>("processResources") {
 		into("assets/betapt/vk")
 		rename { name ->
 			when {
+				name.startsWith("lwjgl-opengl") && name.contains("natives-windows") -> "lwjgl-opengl-natives-windows.bin"
+				name.startsWith("lwjgl-opengl") -> "lwjgl-opengl.bin"
 				name.contains("natives-windows") -> "lwjgl-natives-windows.bin"
 				name.startsWith("lwjgl-vulkan") -> "lwjgl-vulkan.bin"
 				else -> "lwjgl.bin"
