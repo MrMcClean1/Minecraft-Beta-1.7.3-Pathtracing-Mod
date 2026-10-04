@@ -11,7 +11,7 @@ import org.lwjgl.opengl.GL33;
  * of query objects are kept in rotation, and the averages are smoothed for display.
  */
 public final class StageTimer {
-    public static final String[] STAGES = {"trace", "temporal", "spatial", "exposure+tonemap"};
+    public static final String[] STAGES = {"trace", "temporal", "spatial", "exposure+tonemap", "upscale+sharpen"};
     private static final int MARKS = STAGES.length + 1, RING = 4;
     private final int[][] queries = new int[RING][MARKS];
     private final boolean[] pending = new boolean[RING];
