@@ -29,6 +29,19 @@ public final class PathTracer {
     public enum View { PATH, FLAT, MAP_SURFACE, MAP_CUTAWAY }
     public View view = View.PATH;
 
+    /**
+     * The "look" slider: 0 = as faithful to Beta as the path tracer gets, 1 = realistic light.
+     * Each setting below is given at three points: Beta (0), the default we tuned in M4/M5
+     * (0.25), and realistic (1). In between, values slide in a straight line. F10 steps it.
+     */
+    public float realism = 0.25f;
+    public static final float DEFAULT_REALISM = 0.25f;
+
+    private float look(float beta, float tuned, float real) {
+        float r = Math.max(0f, Math.min(1f, realism));
+        return r < 0.25f ? beta + (tuned - beta) * (r / 0.25f) : tuned + (real - tuned) * ((r - 0.25f) / 0.75f);
+    }
+
     public final VoxelWorld voxels = new VoxelWorld();
     private final BlockPalette palette = new BlockPalette();
     private final BlockTable blocks = new BlockTable();
@@ -251,6 +264,10 @@ public final class PathTracer {
             voxels.gatherLights((int) Math.floor(cam.x), (int) Math.floor(cam.y), (int) Math.floor(cam.z));
             GL20.glUniform1i(loc(pathProgram, "uLightCount"), voxels.lightCount);
             GL20.glUniform1i(loc(pathProgram, "uFrame"), frameIndex++);
+            GL20.glUniform1f(loc(pathProgram, "uAmbient"), look(0.016f, 0.008f, 0.0005f)); // caves: readable .. pitch black
+            GL20.glUniform1f(loc(pathProgram, "uMoon"), look(0.035f, 0.02f, 0.006f));      // nights: Beta-bright .. real moonlight
+            GL20.glUniform1f(loc(pathProgram, "uLowSunK"), look(0.2f, 0.45f, 1.0f));       // sunset ground: stays lit .. real angle
+            GL20.glUniform1f(loc(pathProgram, "uSkySat"), look(0.4f, 0.6f, 1.0f));         // sky light: soft .. Beta's full blue
             GL20.glUniform1f(loc(pathProgram, "uRain"), mc.world.getRainGradient(tickDelta));
             float[] sunrise = mc.world.dimension.getBackgroundColor(mc.world.getTime(tickDelta), tickDelta);
             if (sunrise != null) GL20.glUniform4f(loc(pathProgram, "uSunrise"), sunrise[0], sunrise[1], sunrise[2], sunrise[3]);
@@ -275,9 +292,9 @@ public final class PathTracer {
             GL30.glBindBufferBase(GL43.GL_SHADER_STORAGE_BUFFER, 6, exposureBuffer);
             GL20.glUniform1f(loc(exposureProgram, "uDeltaTime"), (float) Math.min(0.1, frameMs / 1000.0));
             GL20.glUniform1f(loc(exposureProgram, "uKey"), 0.5f);
-            GL20.glUniform1f(loc(exposureProgram, "uAdapt"), 0.45f);
+            GL20.glUniform1f(loc(exposureProgram, "uAdapt"), look(0.2f, 0.45f, 0.8f));     // eye adjustment: fixed .. strong
             GL20.glUniform1f(loc(exposureProgram, "uMinExposure"), 0.1f);
-            GL20.glUniform1f(loc(exposureProgram, "uMaxExposure"), 1.25f); // caps how far nights get brightened (Beta-faithful default)
+            GL20.glUniform1f(loc(exposureProgram, "uMaxExposure"), look(1.0f, 1.25f, 4.0f)); // how far darkness gets brightened
             GL43.glDispatchCompute(1, 1, 1);
             GL42.glMemoryBarrier(GL43.GL_SHADER_STORAGE_BARRIER_BIT);
 

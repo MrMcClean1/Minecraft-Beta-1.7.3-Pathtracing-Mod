@@ -28,7 +28,7 @@ import java.util.Arrays;
  * comparison, writes a report to .minecraft/betapt/, and quits.
  */
 public final class AutoTest {
-    private enum Stage { WAIT_TITLE, LOADING, WARMUP, SAMPLE_PT, RAW_PT, MARKER_PLACED, MARKER_RESTORED, PAN_PT, SWEEP_PT, SWITCH_VANILLA, SAMPLE_VANILLA, SWEEP_VANILLA, GALLERY_VANILLA, GALLERY_PT, DONE }
+    private enum Stage { WAIT_TITLE, LOADING, WARMUP, SAMPLE_PT, RAW_PT, MARKER_PLACED, MARKER_RESTORED, PAN_PT, SWEEP_PT, LOOK_PT, SWITCH_VANILLA, SAMPLE_VANILLA, SWEEP_VANILLA, GALLERY_VANILLA, GALLERY_PT, DONE }
 
     // Times of day photographed in both renderers: Beta time 6000 is noon, 12000 sunset, 18000 midnight.
     private static final long[] SWEEP_TIMES = {6000, 12000, 12800, 18000, 23300};
@@ -223,8 +223,10 @@ public final class AutoTest {
                     } else {
                         mc.world.setTime(originalTime);
                         if (pt) {
-                            PathTracer.INSTANCE.enabled = false;
-                            next(Stage.SWITCH_VANILLA, 3); // give vanilla time to rebuild its chunk meshes
+                            // the look slider at both ends, noon and midnight
+                            lookIndex = 0;
+                            applyLook(mc);
+                            next(Stage.LOOK_PT, 2.5);
                         } else {
                             // M6: build a small gallery of shaped blocks and photograph it in both renderers
                             buildGallery(mc);
@@ -248,6 +250,25 @@ public final class AutoTest {
                         galleryView = false;
                         mc.world.setTime(originalTime);
                         finish(mc);
+                    }
+                }
+            }
+            case LOOK_PT -> {
+                keepLooking(mc);
+                mc.world.setTime(LOOKS[lookIndex][0]);
+                if (now >= stageEndNanos) {
+                    String name = "look-" + (LOOKS[lookIndex][0] == 6000 ? "noon" : "midnight") + (LOOKS[lookIndex][1] == 0 ? "-beta" : "-realistic");
+                    screenshot(mc, name);
+                    float[] e = PathTracer.INSTANCE.exposureState();
+                    report.append(String.format("  %s: exposure %.3f%n", name, e[0]));
+                    if (++lookIndex < LOOKS.length) {
+                        applyLook(mc);
+                        stageEndNanos = now + 2_500_000_000L;
+                    } else {
+                        PathTracer.INSTANCE.realism = PathTracer.DEFAULT_REALISM;
+                        mc.world.setTime(originalTime);
+                        PathTracer.INSTANCE.enabled = false;
+                        next(Stage.SWITCH_VANILLA, 3); // give vanilla time to rebuild its chunk meshes
                     }
                 }
             }
@@ -324,6 +345,13 @@ public final class AutoTest {
     }
 
     private static boolean galleryView;
+    private static final long[][] LOOKS = {{6000, 0}, {6000, 1}, {18000, 0}, {18000, 1}}; // time of day, realism 0/1
+    private static int lookIndex;
+
+    private static void applyLook(Minecraft mc) {
+        PathTracer.INSTANCE.realism = LOOKS[lookIndex][1];
+        mc.world.setTime(LOOKS[lookIndex][0]);
+    }
     private static final java.util.ArrayList<double[]> galleryMobs = new java.util.ArrayList<>();
     private static final java.util.ArrayList<net.minecraft.entity.Entity> galleryMobEntities = new java.util.ArrayList<>();
     private static float pitchNow() { return galleryView ? 30f : camPitch; }
