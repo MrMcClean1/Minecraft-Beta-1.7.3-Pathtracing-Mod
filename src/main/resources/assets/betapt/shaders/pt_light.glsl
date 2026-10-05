@@ -225,7 +225,8 @@ vec3 lightsSteady(vec3 p, vec3 n) {
     }
     vec3 sum = vec3(0.0);
     for (int j = 0; j < 2; j++) {
-        if (best[j] < 0) continue;
+        // a torch too far away to show in a reflection isn't worth a shadow ray (most of the cost at noon)
+        if (best[j] < 0 || bw[j] < 0.004) continue;
         vec4 L = lights[best[j]];
         vec3 toL = L.xyz + vec3(0.5, 0.45, 0.5) - p;
         float dist = length(toL);
