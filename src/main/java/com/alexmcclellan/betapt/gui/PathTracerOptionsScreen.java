@@ -43,7 +43,8 @@ public class PathTracerOptionsScreen extends Screen {
         this.buttons.add(new PtSlider(11, right, top + 96, distanceToSlider(pt.traceDistance), 15,
                 v -> "Trace distance: " + distanceName(sliderToDistance(v)), v -> pt.traceDistance = sliderToDistance(v)));
         // presets: Beta -> Faithful -> Realistic; shows "Custom" once something is changed by hand
-        presetButton = new ButtonWidget(12, left, top + 120, 310, 20, presetText());
+        presetButton = new ButtonWidget(12, left, top + 120, 150, 20, presetText());
+        this.buttons.add(new ButtonWidget(15, right, top + 120, 150, 20, particleText()));
         this.buttons.add(presetButton);
         // Reset and Done share the last row: at 2560x1440 with GUI Scale on Auto the screen is only
         // 240 units tall, and a separate Done row below the help text would fall off the bottom
@@ -54,6 +55,7 @@ public class PathTracerOptionsScreen extends Screen {
         this.buttons.add(new ButtonWidget(14, right, top + 168, 150, 20, handText()));
     }
 
+    private String particleText() { return "Particles, rain: " + (PathTracer.INSTANCE.particleLight ? "Traced light" : "Beta"); }
     private String handText() { return "Hand: " + (PathTracer.INSTANCE.handMode == PathTracer.HAND_TRACED ? "Path traced" : "Beta, traced light"); }
 
     private String heldText() {
@@ -112,6 +114,7 @@ public class PathTracerOptionsScreen extends Screen {
             }
             case 2 -> { pt.denoise = !pt.denoise; b.text = denoiseText(); }
             case 8 -> { pt.entityShadows = !pt.entityShadows; b.text = mobText(); }
+            case 15 -> { pt.particleLight = !pt.particleLight; b.text = particleText(); }
             case 14 -> { pt.handMode = 1 - pt.handMode; b.text = handText(); }
             case 13 -> { pt.heldLights = (pt.heldLights + 2) % 3; b.text = heldText(); } // Everyone -> Yours -> OFF
             case 12 -> {
@@ -134,6 +137,7 @@ public class PathTracerOptionsScreen extends Screen {
                 pt.hardwareRt = true;
                 pt.heldLights = PathTracer.HELD_EVERYONE;
                 pt.handMode = PathTracer.HAND_BETA;
+                pt.particleLight = true;
                 this.init(); // rebuild the widgets so they show the new values
             }
             case 200 -> {
