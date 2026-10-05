@@ -70,7 +70,8 @@ uniform vec4  uCloud;
 uniform float uCloudShadow;  // 0 = off .. 1 = a cloud blocks all direct sunlight
 uniform float uLavaGlow;
 uniform int   uReflections;
-uniform int   uPbr;          // M9: 1 = use the texture pack's LabPBR maps  // M9: 0 off, 1 water and glass, 2 also metals, diamond, obsidian     // lava's own glow as seen, set from last frame's exposure (PathTracer.lavaGlow)
+uniform int   uPbr;
+uniform int   uBounces;      // 1 or 2 bounces of light          // M9: 1 = use the texture pack's LabPBR maps  // M9: 0 off, 1 water and glass, 2 also metals, diamond, obsidian     // lava's own glow as seen, set from last frame's exposure (PathTracer.lavaGlow)
 
 const int SIZE = 512, SLOTS = 32;
 const uint CUBE = 1u, CROSS = 2u, BOX = 3u, LIQUID = 4u;

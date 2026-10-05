@@ -34,6 +34,8 @@ public final class PathTracer {
     /** M9 reflections: 0 off, 1 water and glass, 2 also metal blocks, diamond and obsidian. */
     public int reflections = REFLECT_WATER;
     public static final int REFLECT_OFF = 0, REFLECT_WATER = 1, REFLECT_ALL = 2;
+    /** Bounces of light: 1 (light off one surface) or 2 (light spills round corners into rooms and caves; slower). */
+    public int bounces = 1;
     /** LabPBR maps are used when the texture pack has them and reflections aren't off. */
     public boolean pbrActive() { return BlockPalette.hasPbr() && reflections != REFLECT_OFF; }
     private static final int GRID = 16 * 8 * 16;
@@ -166,17 +168,18 @@ public final class PathTracer {
      *   Realistic - real light: dark nights and caves, strong eye adjustment, strong cloud shadows
      */
     public enum Preset {
-        BETA("Beta", 0f, 1f, 0f, false, HELD_OFF, HAND_BETA, false, DENOISER_STANDARD, REFLECT_OFF),
-        FAITHFUL("Faithful", DEFAULT_REALISM, 1f, DEFAULT_CLOUD_SHADOWS, true, HELD_EVERYONE, HAND_BETA, true, DENOISER_ADVANCED, REFLECT_WATER),
-        REALISTIC("Realistic", 1f, 1f, 0.85f, true, HELD_EVERYONE, HAND_TRACED, true, DENOISER_ADVANCED, REFLECT_ALL);
+        BETA("Beta", 0f, 1f, 0f, false, HELD_OFF, HAND_BETA, false, DENOISER_STANDARD, REFLECT_OFF, 1),
+        FAITHFUL("Faithful", DEFAULT_REALISM, 1f, DEFAULT_CLOUD_SHADOWS, true, HELD_EVERYONE, HAND_BETA, true, DENOISER_ADVANCED, REFLECT_WATER, 1),
+        REALISTIC("Realistic", 1f, 1f, 0.85f, true, HELD_EVERYONE, HAND_TRACED, true, DENOISER_ADVANCED, REFLECT_ALL, 2);
         public final String label;
         final float realism, brightness, clouds;
         final boolean tracedMobs;
         final int held, hand;
         final boolean particles;
-        final int denoiser, reflections;
+        final int denoiser, reflections, bounces;
         Preset(String label, float realism, float brightness, float clouds, boolean tracedMobs, int held, int hand, boolean particles, int denoiser,
-               int reflections) {
+               int reflections, int bounces) {
+            this.bounces = bounces;
             this.particles = particles; this.denoiser = denoiser; this.reflections = reflections;
             this.label = label; this.realism = realism; this.brightness = brightness; this.clouds = clouds; this.tracedMobs = tracedMobs;
             this.held = held; this.hand = hand;
@@ -193,6 +196,7 @@ public final class PathTracer {
         particleLight = p.particles;
         denoiserMode = p.denoiser;
         reflections = p.reflections;
+        bounces = p.bounces;
         denoise = true;
     }
 
@@ -202,7 +206,7 @@ public final class PathTracer {
             if (Math.abs(realism - p.realism) < 0.01f && Math.abs(brightness - p.brightness) < 0.01f
                     && Math.abs(cloudShadows - p.clouds) < 0.01f && entityShadows == p.tracedMobs && heldLights == p.held
                     && handMode == p.hand && particleLight == p.particles && denoiserMode == p.denoiser
-                    && reflections == p.reflections && denoise) return p;
+                    && reflections == p.reflections && bounces == p.bounces && denoise) return p;
         return null;
     }
     /**
@@ -566,6 +570,7 @@ public final class PathTracer {
             GL20.glUniform1f(loc(pathProgram, "uLavaGlow"), lavaGlow);
             GL20.glUniform1i(loc(pathProgram, "uReflections"), reflections);
             GL20.glUniform1i(loc(pathProgram, "uPbr"), pbrActive() ? 1 : 0);
+            GL20.glUniform1i(loc(pathProgram, "uBounces"), bounces);
             GL20.glUniform1i(loc(pathProgram, "uLightCount"), voxels.lightCount);
             GL20.glUniform1i(loc(pathProgram, "uFrame"), frameIndex++);
             GL20.glUniform1i(loc(pathProgram, "uDebugMask"), debugMask);
@@ -942,6 +947,7 @@ public final class PathTracer {
         iv[8] = cur;                   // which of Vulkan's two geometry pictures is "this frame"
         iv[9] = reflections;
         iv[10] = pbrActive() ? 1 : 0;
+        iv[11] = bounces;
         // mobs: the boxes uploaded for this frame just above (none when traced mobs are off)
         int mobCount = entityCount > 0 ? EntityCapture.lastUploadedCount() : 0;
         int[] tex = VkBridge.liveTrace(mc, voxels, blocks.cpuInfo, blocks.cpuBoxes, width, height, f, iv, voxels.lightFloats(),

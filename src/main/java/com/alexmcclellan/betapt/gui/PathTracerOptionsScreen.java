@@ -48,8 +48,9 @@ public class PathTracerOptionsScreen extends Screen {
         this.buttons.add(presetButton);
         // Reset and Done share the last row: at 2560x1440 with GUI Scale on Auto the screen is only
         // 240 units tall, and a separate Done row below the help text would fall off the bottom
-        this.buttons.add(new ButtonWidget(5, left, top + 144, 150, 20, "Reset to defaults"));
-        this.buttons.add(new ButtonWidget(200, right, top + 144, 150, 20, "Done"));
+        this.buttons.add(new ButtonWidget(5, left, top + 144, 100, 20, "Reset"));
+        this.buttons.add(new ButtonWidget(17, left + 105, top + 144, 100, 20, bounceText()));
+        this.buttons.add(new ButtonWidget(200, left + 210, top + 144, 100, 20, "Done"));
         // below Done: newer options (the help text that used to sit here is on F3 / in the README)
         // three to a row: torch light, hand, reflections
         this.buttons.add(new ButtonWidget(13, left, top + 168, 100, 20, heldText()));
@@ -57,6 +58,7 @@ public class PathTracerOptionsScreen extends Screen {
         this.buttons.add(new ButtonWidget(16, left + 210, top + 168, 100, 20, reflectText()));
     }
 
+    private String bounceText() { return "Bounces: " + PathTracer.INSTANCE.bounces; }
     private String particleText() { return "Particles, rain: " + (PathTracer.INSTANCE.particleLight ? "Traced light" : "Beta"); }
     private String handText() { return "Hand: " + (PathTracer.INSTANCE.handMode == PathTracer.HAND_TRACED ? "Traced" : "Beta"); }
     private String reflectText() {
@@ -128,6 +130,7 @@ public class PathTracerOptionsScreen extends Screen {
                 b.text = denoiseText();
             }
             case 8 -> { pt.entityShadows = !pt.entityShadows; b.text = mobText(); }
+            case 17 -> { pt.bounces = pt.bounces == 1 ? 2 : 1; b.text = bounceText(); }
             case 16 -> { pt.reflections = (pt.reflections + 2) % 3; b.text = reflectText(); } // All -> Water -> OFF
             case 15 -> { pt.particleLight = !pt.particleLight; b.text = particleText(); }
             case 14 -> { pt.handMode = 1 - pt.handMode; b.text = handText(); }
@@ -155,6 +158,7 @@ public class PathTracerOptionsScreen extends Screen {
                 pt.particleLight = true;
                 pt.denoiserMode = PathTracer.DENOISER_ADVANCED;
                 pt.reflections = PathTracer.REFLECT_WATER;
+                pt.bounces = 1;
                 this.init(); // rebuild the widgets so they show the new values
             }
             case 200 -> {
