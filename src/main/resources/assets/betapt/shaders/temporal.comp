@@ -14,8 +14,8 @@
 // "Advanced" mode (uAdvanced = 1, the menu's Denoiser: Advanced) adds what newer real-time
 // denoisers (NVIDIA's ReLAX, AMD's FidelityFX) do against lag and smearing:
 //   - a second, fast average of only the last ~4 frames (brightness and its spread, kept in the
-//     moments picture's spare z/w), and the long average is pulled back inside fast mean +- 2.5
-//     spreads. When the light really changes (torch picked up, door opened, sun behind a cloud),
+//     moments picture's spare z/w), blended with this frame's 5 x 5 neighbourhood; the long
+//     average is pulled back inside that mean +- 3 spreads. When the light really changes (torch picked up, door opened, sun behind a cloud),
 //     the long average can't trail behind; it restarts from the short one.
 //   - fireflies (one sample far brighter than its neighbours) are cut down before they're averaged in.
 
@@ -127,9 +127,23 @@ void main() {
         mom = mix(momSum, vec2(l, l * l), max(a, 0.2));
         fast = mix(fastSum, vec2(l, l * l), max(a, 0.25)); // the last ~4 frames
         if (uAdvanced != 0 && len > 4.0) {
-            float sigma = sqrt(max(fast.y - fast.x * fast.x, 0.0));
+            // One pixel's 4-frame average is still grainy at 1 sample a frame; clamping to it alone made
+            // blotches while the light changed. So the window also takes this frame's 5 x 5 neighbours on
+            // the same surface: centre halfway between, spread the larger of the two.
+            vec2 nm = vec2(0.0);
+            float nw = 0.0;
+            for (int dy = -2; dy <= 2; dy++) for (int dx = -2; dx <= 2; dx++) {
+                ivec2 q = clamp(px + ivec2(dx, dy), ivec2(0), uResolution - 1);
+                vec4 qg = imageLoad(uGeom, q);
+                if (qg.w < 0.5 || dot(octDecode(qg.xy), n) < 0.9) continue;
+                float ql = luminance(imageLoad(uLight, q).rgb);
+                nm += vec2(ql, ql * ql); nw += 1.0;
+            }
+            nm /= max(nw, 1.0);
+            float centre = 0.5 * (fast.x + nm.x);
+            float sigma = max(sqrt(max(fast.y - fast.x * fast.x, 0.0)), sqrt(max(nm.y - nm.x * nm.x, 0.0)));
             float la = luminance(accum);
-            float lo = max(fast.x - 2.5 * sigma - 0.02, 0.0), hi = fast.x + 2.5 * sigma + 0.02;
+            float lo = max(centre - 3.0 * sigma - 0.02, 0.0), hi = centre + 3.0 * sigma + 0.02;
             float lt = clamp(la, lo, hi);
             if (la > 1e-5 && lt != la) {
                 accum *= lt / la;
