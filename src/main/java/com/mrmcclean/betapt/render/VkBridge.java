@@ -149,7 +149,7 @@ public final class VkBridge {
      * albedo, extra, geometry A, depth, geometry B) or null if it can't run (reason in liveError).
      */
     public static int[] liveTrace(Minecraft mc, VoxelWorld voxels, int[] blockInfo, float[] blockBoxes, int w, int h,
-                                  float[] params, int[] iparams, float[] lights, float[] mobBoxes, int mobCount) {
+                                  float[] params, int[] iparams, float[] lights, float[] mobBoxes, int mobCount, int[] mobEntity) {
         if (liveFailed) return null;
         long t0 = System.nanoTime();
         // new mob skins are read from OpenGL here (LWJGL 2), outside the Vulkan side
@@ -173,14 +173,14 @@ public final class VkBridge {
                     mTextures = c.getMethod("glTextures");
                     mClose = c.getMethod("close");
                     mInfo = c.getMethod("info");
-                    mSetMobs = c.getMethod("setMobs", float[].class, int.class);
+                    mSetMobs = c.getMethod("setMobs", float[].class, int.class, int[].class);
                     mSetSkins = c.getMethod("setSkins", int[].class, int.class);
                     liveW = w; liveH = h;
                     java.util.Arrays.fill(sentVersion, -1);
                     sentSkins = 0;
                 }
                 if (skinPx != null) { if (skinPx.length > 0) mSetSkins.invoke(live, skinPx, skinPx.length / (64 * 32)); sentSkins = skins; }
-                mSetMobs.invoke(live, mobBoxes, mobCount);
+                mSetMobs.invoke(live, mobBoxes, mobCount, mobEntity);
                 // chunks that are new, changed or gone since we last sent them
                 int sent = 0;
                 for (int s = 0; s < sentVersion.length && sent < CHUNKS_PER_FRAME; s++) {

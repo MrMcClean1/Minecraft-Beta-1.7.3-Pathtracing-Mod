@@ -139,6 +139,7 @@ struct Hit {
     vec3  waterColor;
     float waterAlpha;
     float waterT;
+    uint  ent;      // 0 = the world, else 1 + index of the mob hit (its motion, for the denoiser and FSR)
 };
 
 bool hitBox(vec3 o, vec3 invD, vec3 bmin, vec3 bmax, float tMin, float tMaxV, out float tHit, out vec3 n) {
@@ -180,8 +181,9 @@ vec4 skinTexel(vec4 meta, float layer, vec3 f, vec3 ln) {
     return texelFetch(uSkins, ivec3(px, int(layer)), 0);
 }
 
-bool traceEntities(vec3 o, vec3 d, inout float maxT, out vec3 n, out vec3 albedo) {
+bool traceEntities(vec3 o, vec3 d, inout float maxT, out vec3 n, out vec3 albedo, out uint entHit) {
     bool any = false;
+    entHit = 0u;
     n = vec3(0, 1, 0); albedo = vec3(0.5);
     vec3 invD = 1.0 / d;
     for (int e = 0; e < uEntityCount; e++) {
@@ -240,6 +242,7 @@ bool traceEntities(vec3 o, vec3 d, inout float maxT, out vec3 n, out vec3 albedo
             albedo = col;
             maxT = th;
             any = true;
+            entHit = uint(e) + 1u;
         }
     }
     return any;
@@ -248,7 +251,7 @@ bool traceEntities(vec3 o, vec3 d, inout float maxT, out vec3 n, out vec3 albedo
 // o: ray origin relative to uCamBlock. Walks up to maxT blocks.
 Hit trace(vec3 o, vec3 d, float maxT, bool primary) {
     Hit h;
-    h.hit = false; h.t = maxT; h.n = vec3(0, 1, 0); h.albedo = vec3(0); h.glow = 0.0; h.id = 0u; h.cell = ivec3(0);
+    h.hit = false; h.t = maxT; h.n = vec3(0, 1, 0); h.albedo = vec3(0); h.glow = 0.0; h.id = 0u; h.cell = ivec3(0); h.ent = 0u;
     h.transmit = vec3(1.0); h.water = false; h.waterColor = vec3(0); h.waterAlpha = 0.0; h.waterT = 0.0;
 
     d += vec3(equal(d, vec3(0.0))) * 1e-7;
@@ -445,8 +448,9 @@ Hit trace(vec3 o, vec3 d, float maxT, bool primary) {
     if (uEntityCount > 0) {
         float tm = h.hit ? h.t : maxT;
         vec3 en, ea;
-        if (traceEntities(o, d, tm, en, ea)) {
-            h.hit = true; h.t = tm; h.n = en; h.albedo = ea; h.id = 0u; h.glow = 0.0;
+        uint eh;
+        if (traceEntities(o, d, tm, en, ea, eh)) {
+            h.hit = true; h.t = tm; h.n = en; h.albedo = ea; h.id = 0u; h.glow = 0.0; h.ent = eh;
             // The block walk ran first and may have passed through water or ice *behind* the mob;
             // that surface isn't in front of the mob, so it mustn't tint it.
             if (firstClearT > tm) { h.water = false; h.transmit = vec3(1.0); }

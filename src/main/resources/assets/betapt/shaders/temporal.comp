@@ -38,6 +38,9 @@ uniform vec3  uEyeDelta;      // this frame's eye position minus last frame's
 uniform int   uHistoryValid;  // 0 after a resize, view switch, teleport...
 uniform float uMaxHistory;    // cap on frames averaged: higher = smoother, but light changes lag more
 uniform vec2  uJitter, uPrevJitter; // M8: sub-pixel camera nudge (FSR) this frame and last, pixels
+// how far each traced mob moved since last frame (world blocks); geometry w = 2 + its index
+layout(std430, binding = 0) readonly buffer EntMotion { vec4 entMotion[]; };
+uniform int   uEntMotionCount;
 uniform int   uAdvanced;            // 1 = fast-history clamp and firefly cut (see above)
 
 vec3 octDecode(vec2 e) {
@@ -69,6 +72,8 @@ void main() {
     vec3 n = octDecode(g.xy);
     vec3 pos = rayDir(vec2(px) + uJitter, uCamForward, uCamRight, uCamUp, uTanHalfFov) * g.z; // relative to this frame's eye
     vec3 prevPos = pos + uEyeDelta;                                                  // relative to last frame's eye
+    int e = int(g.w + 0.5) - 2;
+    if (e >= 0 && e < uEntMotionCount) prevPos -= entMotion[e].xyz;                  // a mob: where it was last frame
 
     // ---- find this point on last frame's screen
     // advanced: cut fireflies, a sample over 6x its neighbours' average brightness (+ a floor)

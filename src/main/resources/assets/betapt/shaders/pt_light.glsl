@@ -241,7 +241,7 @@ void main() {
         if (lum > 12.0) light *= 12.0 / lum;
         albedo = h.albedo * h.transmit;
         extra = emit * h.transmit;
-        geom = vec4(octEncode(n), h.t, 1.0);
+        geom = vec4(octEncode(n), h.t, 1.0 + float(h.ent)); // w: 0 sky, 1 world, 2+ a mob (which one: its motion)
 
         float fog = clamp((h.t - uFogStart) / (uFogEnd - uFogStart), 0.0, 1.0);
         skyFog = vec4(skyRadiance(d), fog);
