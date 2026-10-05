@@ -19,6 +19,7 @@
     "EntityRenderDispatcherMixin",
     "EntityRendererMixin",
     "HeldItemRendererMixin",
+    "EntityLightMixin",
     "WorldRendererAccessor"
   ],
   "injectors": {
