@@ -126,6 +126,8 @@ public final class VkBridge {
     private static int liveW, liveH;
     private static final int[] sentVersion = new int[VoxelWorld.SLOTS * VoxelWorld.SLOTS];
     private static boolean liveFailed;
+    /** True once the Vulkan tracer couldn't start or stopped; the OpenGL tracer is used from then on. */
+    public static boolean failed() { return liveFailed; }
     /** Why the Vulkan tracer stopped (shown on F3), or null. */
     public static String liveError;
     /** GPU time of the last Vulkan frame (top tree + trace), ms. */

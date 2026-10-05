@@ -23,6 +23,8 @@ public final class PathTracer {
 
     /** Toggled with F7. When false, Beta renders normally. */
     public boolean enabled = true;
+    /** Trace with the GPU's ray-tracing hardware (Vulkan) when it can; OpenGL otherwise. */
+    public boolean hardwareRt = true;
     public boolean broken; // set if the shader failed to load; we then fall back to vanilla
 
     /** F8 cycles: path traced, flat (M3 look), debug map (surface), debug map (cutaway at eye level). */
@@ -517,7 +519,7 @@ public final class PathTracer {
             bindImage(4, geom[cur], GL15.GL_WRITE_ONLY);
             GL42.glBindImageTexture(5, depthTex, 0, false, 0, GL15.GL_WRITE_ONLY, GL30.GL_R32F);
             // M8c: the same six pictures from the GPU's ray-tracing hardware (Vulkan), when that view is on
-            vkActive = view == View.VULKAN && vulkanTrace(mc);
+            vkActive = (view == View.VULKAN || (view == View.PATH && hardwareRt && !VkBridge.failed())) && vulkanTrace(mc);
             if (view == View.VULKAN && !vkActive) view = View.PATH; // couldn't run: back to this tracer (F3 shows why)
             if (!vkActive) GL43.glDispatchCompute(groupsX, groupsY, 1);
             GL42.glMemoryBarrier(GL42.GL_TEXTURE_FETCH_BARRIER_BIT | GL42.GL_SHADER_IMAGE_ACCESS_BARRIER_BIT | GL43.GL_SHADER_STORAGE_BARRIER_BIT);

@@ -47,6 +47,10 @@ abstract class VkBase {
 
     protected void createDevice() { createDevice(null); }
 
+    /** Device extensions turned on only if the chosen GPU has them (set before createDevice); optionalEnabled = the ones it had. */
+    protected String[] optionalExtensions = {};
+    protected final java.util.Set<String> optionalEnabled = new java.util.HashSet<>();
+
     /**
      * @param uuid  if not null, only the Vulkan device with this UUID (the one OpenGL is running on,
      *              so the two can share memory); extra device extensions follow
@@ -103,11 +107,14 @@ abstract class VkBase {
                     .bufferDeviceAddress(true).pNext(as.address());
             VkDeviceQueueCreateInfo.Buffer qci = VkDeviceQueueCreateInfo.calloc(1, stack);
             qci.get(0).sType$Default().queueFamilyIndex(queueFamily).pQueuePriorities(stack.floats(1f));
-            PointerBuffer exts = stack.mallocPointer(3 + extraExtensions.length);
+            optionalEnabled.clear();
+            for (String e : optionalExtensions) if (hasExtensions(physical, e)) optionalEnabled.add(e);
+            PointerBuffer exts = stack.mallocPointer(3 + extraExtensions.length + optionalEnabled.size());
             exts.put(stack.UTF8(KHRAccelerationStructure.VK_KHR_ACCELERATION_STRUCTURE_EXTENSION_NAME))
                     .put(stack.UTF8(KHRRayQuery.VK_KHR_RAY_QUERY_EXTENSION_NAME))
                     .put(stack.UTF8(KHRDeferredHostOperations.VK_KHR_DEFERRED_HOST_OPERATIONS_EXTENSION_NAME));
             for (String e : extraExtensions) exts.put(stack.UTF8(e));
+            for (String e : optionalEnabled) exts.put(stack.UTF8(e));
             exts.flip();
             VkPhysicalDeviceFeatures supported = VkPhysicalDeviceFeatures.calloc(stack);
             vkGetPhysicalDeviceFeatures(physical, supported);

@@ -4,6 +4,9 @@ import org.lwjgl.PointerBuffer;
 import org.lwjgl.opengl.EXTMemoryObject;
 import org.lwjgl.opengl.EXTMemoryObjectFD;
 import org.lwjgl.opengl.EXTMemoryObjectWin32;
+import org.lwjgl.opengl.EXTSemaphore;
+import org.lwjgl.opengl.EXTSemaphoreFD;
+import org.lwjgl.opengl.EXTSemaphoreWin32;
 import org.lwjgl.opengl.GL;
 import org.lwjgl.opengl.GL11C;
 import org.lwjgl.opengl.GL30C;
@@ -128,8 +131,19 @@ public final class VkLive extends VkBase {
             }
         }
         if (Boolean.getBoolean("betapt.vk.anyDevice")) uuid = null;
+        // GPU-side hand-off (semaphores) when both sides support it; otherwise the CPU waits as before
+        boolean glSem = caps.GL_EXT_semaphore && (windows ? caps.GL_EXT_semaphore_win32 : caps.GL_EXT_semaphore_fd)
+                && !Boolean.getBoolean("betapt.vk.cpuSync");
+        String semExt = windows ? KHRExternalSemaphoreWin32.VK_KHR_EXTERNAL_SEMAPHORE_WIN32_EXTENSION_NAME
+                : KHRExternalSemaphoreFd.VK_KHR_EXTERNAL_SEMAPHORE_FD_EXTENSION_NAME;
+        if (glSem) optionalExtensions = new String[]{semExt};
         createDevice(uuid, windows ? KHRExternalMemoryWin32.VK_KHR_EXTERNAL_MEMORY_WIN32_EXTENSION_NAME : KHRExternalMemoryFd.VK_KHR_EXTERNAL_MEMORY_FD_EXTENSION_NAME);
         out.put("glRenderer", GL11C.glGetString(GL11C.GL_RENDERER));
+        if (glSem && optionalEnabled.contains(semExt)) {
+            try { createSemaphores(); }
+            catch (RuntimeException e) { glDone = 0; out.put("syncError", e.toString()); } // fall back to the CPU wait
+        }
+        out.put("sync", glDone != 0 ? "GPU semaphores" : "CPU wait");
 
         // ---- the six shared output images ----
         int handleType = windows ? VK_EXTERNAL_MEMORY_HANDLE_TYPE_OPAQUE_WIN32_BIT : VK_EXTERNAL_MEMORY_HANDLE_TYPE_OPAQUE_FD_BIT;
@@ -253,6 +267,7 @@ public final class VkLive extends VkBase {
 
     /** The mob skins, ARGB, 64 x 32 per layer, layers one after the other (EntityCapture's skin array). */
     public void setSkins(int[] argb, int layers) {
+        waitFrame();
         layers = Math.min(layers, MAX_SKINS);
         if (layers <= 0) return;
         long[] staging = hostBuffer(64L * 32 * 4 * layers, VK_BUFFER_USAGE_TRANSFER_SRC_BIT);
@@ -291,6 +306,7 @@ public final class VkLive extends VkBase {
 
     /** This frame's mob boxes (24 floats each, positions relative to the camera's block). */
     public void setMobs(float[] boxes, int count) {
+        waitFrame(); // the mob buffers are rewritten below
         count = Math.min(count, MAX_MOB_BOXES);
         MobMesher m = new MobMesher(boxes, count);
         mobQuads = m.g.quads;
@@ -605,9 +621,10 @@ public final class VkLive extends VkBase {
      * count, camera block, debug mask), lights: light count * 4 floats. Returns the GPU time in ms.
      */
     public double trace(float[] f, int[] iv, float[] lights) {
+        waitFrame(); // last frame's Vulkan work is done: its buffers can be rewritten
         out.put("meshedThisFrame", takeMeshes());
         flushChunks();
-        GL11C.glFinish(); // OpenGL must be done reading last frame's images
+        if (glDone == 0) GL11C.glFinish(); // no semaphores: OpenGL must be done reading last frame's images
         try (MemoryStack stack = MemoryStack.stackPush()) {
             ByteBuffer p = MemoryUtil.memByteBuffer(map(params), 256);
             for (int i = 0; i < 44; i++) p.putFloat(i * 4, f[i]);
@@ -675,12 +692,86 @@ public final class VkLive extends VkBase {
             VkMemoryBarrier.Buffer done = VkMemoryBarrier.calloc(1, stack);
             done.get(0).sType$Default().srcAccessMask(VK_ACCESS_SHADER_WRITE_BIT).dstAccessMask(VK_ACCESS_MEMORY_READ_BIT);
             vkCmdPipelineBarrier(cb, VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT, VK_PIPELINE_STAGE_BOTTOM_OF_PIPE_BIT, 0, done, null, null);
-            endOneShot(cb);
+            out.put("instances", n);
+            if (glDone == 0) {
+                endOneShot(cb);
+                readTimes();
+                return lastGpuMs;
+            }
+            // GPU hand-off: OpenGL signals "done with the pictures", Vulkan waits for that on the GPU, traces,
+            // signals "pictures ready", and OpenGL's next commands wait for that. The CPU carries on.
+            check(vkEndCommandBuffer(cb), "end");
+            int n7 = OUTPUTS;
+            IntBuffer texs = stack.mallocInt(n7), layouts = stack.mallocInt(n7);
+            for (int i = 0; i < n7; i++) { texs.put(i, glTex[i]); layouts.put(i, EXTSemaphore.GL_LAYOUT_GENERAL_EXT); }
+            EXTSemaphore.glSignalSemaphoreEXT(glDone, null, texs, layouts);
+            GL11C.glFlush(); // the signal has to reach the GPU before Vulkan waits on it
+            check(vkQueueSubmit(queue, VkSubmitInfo.calloc(stack).sType$Default()
+                    .waitSemaphoreCount(1).pWaitSemaphores(stack.longs(vkWaitGl)).pWaitDstStageMask(stack.ints(VK_PIPELINE_STAGE_ALL_COMMANDS_BIT))
+                    .pCommandBuffers(stack.pointers(cb)).pSignalSemaphores(stack.longs(vkSignalGl)), frameFence), "submit");
+            frameCb = cb;
+            EXTSemaphore.glWaitSemaphoreEXT(glReady, null, texs, layouts);
+            return lastGpuMs; // last frame's: this one's isn't measured yet
+        }
+    }
+
+    // ---- GPU hand-off between OpenGL and Vulkan ----
+    private long vkWaitGl, vkSignalGl, frameFence; // Vulkan's ends of the two semaphores, and this frame's fence
+    private int glDone, glReady;                   // OpenGL's ends
+    private VkCommandBuffer frameCb;               // the frame in flight, if any
+    private double lastGpuMs;
+
+    private void createSemaphores() {
+        int ht = windows ? VK_EXTERNAL_SEMAPHORE_HANDLE_TYPE_OPAQUE_WIN32_BIT : VK_EXTERNAL_SEMAPHORE_HANDLE_TYPE_OPAQUE_FD_BIT;
+        try (MemoryStack stack = MemoryStack.stackPush()) {
+            long[] vk = new long[2];
+            int[] gl = new int[2];
+            for (int k = 0; k < 2; k++) {
+                LongBuffer lp = stack.mallocLong(1);
+                VkExportSemaphoreCreateInfo ex = VkExportSemaphoreCreateInfo.calloc(stack).sType$Default().handleTypes(ht);
+                check(vkCreateSemaphore(device, VkSemaphoreCreateInfo.calloc(stack).sType$Default().pNext(ex.address()), null, lp), "semaphore");
+                vk[k] = lp.get(0);
+                gl[k] = EXTSemaphore.glGenSemaphoresEXT();
+                if (windows) {
+                    PointerBuffer h = stack.mallocPointer(1);
+                    check(KHRExternalSemaphoreWin32.vkGetSemaphoreWin32HandleKHR(device, VkSemaphoreGetWin32HandleInfoKHR.calloc(stack)
+                            .sType$Default().semaphore(vk[k]).handleType(ht), h), "semaphore handle");
+                    EXTSemaphoreWin32.glImportSemaphoreWin32HandleEXT(gl[k], EXTSemaphoreWin32.GL_HANDLE_TYPE_OPAQUE_WIN32_EXT, h.get(0));
+                } else {
+                    IntBuffer fd = stack.mallocInt(1);
+                    check(KHRExternalSemaphoreFd.vkGetSemaphoreFdKHR(device, VkSemaphoreGetFdInfoKHR.calloc(stack)
+                            .sType$Default().semaphore(vk[k]).handleType(ht), fd), "semaphore fd");
+                    EXTSemaphoreFD.glImportSemaphoreFdEXT(gl[k], EXTSemaphoreFD.GL_HANDLE_TYPE_OPAQUE_FD_EXT, fd.get(0));
+                }
+            }
+            vkWaitGl = vk[0]; glDone = gl[0];
+            vkSignalGl = vk[1]; glReady = gl[1];
+            LongBuffer lp = stack.mallocLong(1);
+            check(vkCreateFence(device, VkFenceCreateInfo.calloc(stack).sType$Default(), null, lp), "frame fence");
+            frameFence = lp.get(0);
+            int err = GL11C.glGetError();
+            if (err != 0) throw new IllegalStateException("OpenGL error 0x" + Integer.toHexString(err) + " importing the Vulkan semaphores");
+        }
+    }
+
+    /** Waits for the frame in flight (if any), reads its GPU time and frees its command buffer. */
+    private void waitFrame() {
+        if (frameCb == null) return;
+        try (MemoryStack stack = MemoryStack.stackPush()) {
+            check(vkWaitForFences(device, stack.longs(frameFence), true, 60_000_000_000L), "frame wait");
+            vkResetFences(device, stack.longs(frameFence));
+        }
+        vkFreeCommandBuffers(device, commandPool, frameCb);
+        frameCb = null;
+        readTimes();
+    }
+
+    private void readTimes() {
+        try (MemoryStack stack = MemoryStack.stackPush()) {
             LongBuffer ts = stack.mallocLong(3);
             check(vkGetQueryPoolResults(device, queries, 0, 3, ts, 8, VK_QUERY_RESULT_64_BIT | VK_QUERY_RESULT_WAIT_BIT), "timestamps");
             out.put("tlasMs", (ts.get(1) - ts.get(0)) * nsPerTick / 1e6);
-            out.put("instances", n);
-            return (ts.get(2) - ts.get(0)) * nsPerTick / 1e6;
+            lastGpuMs = (ts.get(2) - ts.get(0)) * nsPerTick / 1e6;
         }
     }
 
@@ -688,6 +779,11 @@ public final class VkLive extends VkBase {
         mesher.shutdownNow();
         if (device != null) {
             vkDeviceWaitIdle(device);
+            if (frameCb != null) { vkFreeCommandBuffers(device, commandPool, frameCb); frameCb = null; }
+            if (frameFence != 0) vkDestroyFence(device, frameFence, null);
+            for (long sem : new long[]{vkWaitGl, vkSignalGl}) if (sem != 0) vkDestroySemaphore(device, sem, null);
+            if (glDone != 0) EXTSemaphore.glDeleteSemaphoresEXT(glDone);
+            if (glReady != 0) EXTSemaphore.glDeleteSemaphoresEXT(glReady);
             if (mobBlasHandle != 0) vkDestroyAccelerationStructureKHR(device, mobBlasHandle, null);
             if (skinView != 0) vkDestroyImageView(device, skinView, null);
             if (skinImage != 0) vkDestroyImage(device, skinImage, null);
