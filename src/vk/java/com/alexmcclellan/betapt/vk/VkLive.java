@@ -704,13 +704,13 @@ public final class VkLive extends VkBase {
             int n7 = OUTPUTS;
             IntBuffer texs = stack.mallocInt(n7), layouts = stack.mallocInt(n7);
             for (int i = 0; i < n7; i++) { texs.put(i, glTex[i]); layouts.put(i, EXTSemaphore.GL_LAYOUT_GENERAL_EXT); }
-            EXTSemaphore.glSignalSemaphoreEXT(glDone, null, texs, layouts);
+            EXTSemaphore.glSignalSemaphoreEXT(glDone, stack.mallocInt(0), texs, layouts);
             GL11C.glFlush(); // the signal has to reach the GPU before Vulkan waits on it
             check(vkQueueSubmit(queue, VkSubmitInfo.calloc(stack).sType$Default()
                     .waitSemaphoreCount(1).pWaitSemaphores(stack.longs(vkWaitGl)).pWaitDstStageMask(stack.ints(VK_PIPELINE_STAGE_ALL_COMMANDS_BIT))
                     .pCommandBuffers(stack.pointers(cb)).pSignalSemaphores(stack.longs(vkSignalGl)), frameFence), "submit");
             frameCb = cb;
-            EXTSemaphore.glWaitSemaphoreEXT(glReady, null, texs, layouts);
+            EXTSemaphore.glWaitSemaphoreEXT(glReady, stack.mallocInt(0), texs, layouts);
             return lastGpuMs; // last frame's: this one's isn't measured yet
         }
     }
