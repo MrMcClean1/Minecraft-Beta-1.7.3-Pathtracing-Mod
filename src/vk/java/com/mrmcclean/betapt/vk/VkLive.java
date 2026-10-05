@@ -395,10 +395,14 @@ public final class VkLive extends VkBase {
             try (InputStream s = VkLive.class.getResourceAsStream("/vkpath.spv")) {
                 if (s == null) throw new IllegalStateException("vkpath.spv missing");
                 byte[] bytes = s.readAllBytes();
-                spv = stack.malloc(bytes.length);
+                spv = MemoryUtil.memAlloc(bytes.length); // off the 64 KB stack: the shader outgrew it
                 spv.put(bytes).flip();
             }
-            check(vkCreateShaderModule(device, VkShaderModuleCreateInfo.calloc(stack).sType$Default().pCode(spv), null, lp), "shader module");
+            try {
+                check(vkCreateShaderModule(device, VkShaderModuleCreateInfo.calloc(stack).sType$Default().pCode(spv), null, lp), "shader module");
+            } finally {
+                MemoryUtil.memFree(spv);
+            }
             module = lp.get(0);
             VkComputePipelineCreateInfo.Buffer pci = VkComputePipelineCreateInfo.calloc(1, stack);
             pci.get(0).sType$Default().layout(pipeLayout).stage(VkPipelineShaderStageCreateInfo.calloc(stack).sType$Default()
