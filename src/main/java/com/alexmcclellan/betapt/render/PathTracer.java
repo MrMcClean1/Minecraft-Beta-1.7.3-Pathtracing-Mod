@@ -35,6 +35,7 @@ public final class PathTracer {
     private final float[] gridBright = new float[GRID], gridOpen = new float[GRID];
     private final int[] gridOrigin = new int[3], pendingOrigin = new int[3];
     private boolean gridValid, pendingGrid;
+    private float lavaGlow = 1.5f;
     public boolean particleLightActive() { return particleLight && active() && pathView() && gridValid; }
 
     /** Brightness Beta should draw a particle or raindrop at this world spot with (0..1), or -1 if unknown. */
@@ -539,6 +540,7 @@ public final class PathTracer {
             setupScene(mc, cam, tickDelta, pathProgram);
             voxels.gatherLights((int) Math.floor(cam.x), (int) Math.floor(cam.y), (int) Math.floor(cam.z), heldLightList(mc, cam, tickDelta));
             readHandProbe();
+            GL20.glUniform1f(loc(pathProgram, "uLavaGlow"), lavaGlow);
             GL20.glUniform1i(loc(pathProgram, "uLightCount"), voxels.lightCount);
             GL20.glUniform1i(loc(pathProgram, "uFrame"), frameIndex++);
             GL20.glUniform1i(loc(pathProgram, "uDebugMask"), debugMask);
@@ -749,7 +751,7 @@ public final class PathTracer {
             {"uCamFrac", "3"}, {"uTanHalfFov", "1"}, {"uCamForward", "3"}, {"uMaxDist", "1"}, {"uCamRight", "3"}, {"uFogStart", "1"},
             {"uCamUp", "3"}, {"uFogEnd", "1"}, {"uSkyColor", "3"}, {"uDaylight", "1"}, {"uFogColor", "3"}, {"uRain", "1"},
             {"uSunrise", "4"}, {"uSunDir", "3"}, {"uAmbient", "1"}, {"uMoon", "1"}, {"uLowSunK", "1"}, {"uSkySat", "1"}, {"uSkyFill", "1"},
-            {"uJitter", "2"}, {"uCloudShadow", "1"}, {"-", "1"}, {"uCloud", "4"}};
+            {"uJitter", "2"}, {"uCloudShadow", "1"}, {"uLavaGlow", "1"}, {"uCloud", "4"}};
 
     /**
      * Runs the Vulkan tracer with exactly the settings this frame's OpenGL tracer was just given
@@ -827,6 +829,8 @@ public final class PathTracer {
         if (probeRead.get(3) < 0.5f) return; // not written yet
         float exposure = exposureState()[0] * brightness;
         if (!(exposure > 0)) return;
+        // lava as seen: shown at about 90% of its texture colours whatever the exposure (see pt_light.glsl)
+        lavaGlow = Math.max(0.05f, Math.min(1.5f, 0.9f / exposure));
         float[] t = new float[3];
         toDisplay(probeRead.get(0), probeRead.get(1), probeRead.get(2), exposure, t);
         for (int i = 0; i < 3; i++) handLight[i] = handLightValid ? handLight[i] + (t[i] - handLight[i]) * 0.2f : t[i]; // smooth the noise
@@ -874,10 +878,10 @@ public final class PathTracer {
         int bx = (int) Math.floor(cam.x), by = (int) Math.floor(cam.y), bz = (int) Math.floor(cam.z);
         pendingOrigin[0] = Math.floorDiv(bx, 2) * 2 - 16; pendingOrigin[1] = Math.floorDiv(by, 2) * 2 - 8; pendingOrigin[2] = Math.floorDiv(bz, 2) * 2 - 16;
         GL20.glUniform3f(loc(pathProgram, "uGridOrigin"), pendingOrigin[0] - bx, pendingOrigin[1] - by, pendingOrigin[2] - bz);
-        pendingGrid = particleLight;
+        pendingGrid = particleLight && (frameIndex & 1) == 0; // the grid every other frame: half the cost, smoothed anyway
         GL20.glUniform1i(loc(pathProgram, "uProbeOnly"), 1);
         GL30.glBindBufferBase(GL43.GL_SHADER_STORAGE_BUFFER, 9, probeBuffer);
-        GL43.glDispatchCompute(particleLight ? 1 + GRID : 1, 1, 1);
+        GL43.glDispatchCompute(pendingGrid ? 1 + GRID : 1, 1, 1);
         GL20.glUniform1i(loc(pathProgram, "uProbeOnly"), 0);
     }
 
