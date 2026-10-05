@@ -1,0 +1,66 @@
+#!/usr/bin/env python3
+"""Downloads the Beta PT modpack's mods (not kept in git) into ../../../modpack/<side>/ and writes
+SOURCES.txt there (file, size, where it came from).
+  Modrinth mods: latest b1.7.3 Babric build, plus their required libraries.
+  Classic mods (IndustrialCraft 2, BuildCraft, RedPower): from the Internet Archive's Beta 1.7.3 mod archive;
+  they run on Babric through Apron (a ModLoader/Forge compatibility layer)."""
+import json, os, sys, urllib.request, urllib.parse
+
+ROOT = os.path.abspath(os.path.join(os.path.dirname(__file__), "..", "..", "..", "modpack"))
+MODRINTH = ["stationapi", "apron", "aether-stapi", "accessory-api", "mojangfix-stationapi-edition", "modmenu-beta", "inventorytweaks",
+            "block-helper", "better-world-options"]
+# Left out: better-nether-beta 1.0.0-alpha-9 calls StationAPI's old EntityRegister event, which StationAPI 2.0
+# alpha.6 removed, so the game crashes at start. Apron (and so IC2, BuildCraft, RedPower) is client only for now:
+# Apron 3.5.0 crashes a dedicated server (forge-compat mixin target ExtraBuildcraftPipes.TileExtractionPipe missing).
+SERVER_SKIP = {"apron", "mod-remapping-api"}
+CLIENT_ONLY = {"modmenu-beta", "inventorytweaks", "block-helper", "mojangfix-stationapi-edition"}
+ARCH = "https://archive.org/download/minecraftbeta1.7.3modarchive/Minecraft%20Beta%201.7.3%20Mod%20Archive.zip/"
+CLASSIC = {  # file in the archive -> sides
+    "IndustrialCraft%C2%B2_v1.00_b173.zip": "client",
+    "buildcraft-client-A-core-2.1.1_b173.zip": "client", "buildcraft-client-B-builders-2.1.1_b173.zip": "client",
+    "buildcraft-client-B-energy-2.1.1_b173.zip": "client", "buildcraft-client-B-factory-2.1.1_b173.zip": "client",
+    "buildcraft-client-B-transport-2.1.1_b173.zip": "client",
+    "RedPowerCore-1.7.1_b173.zip": "client", "RedPowerLogic-1.7.1_b173.zip": "client", "RedPowerLighting-1.7.1_b173.zip": "client",
+    "RedPowerWiring-1.7.1_b173.zip": "client", "RedPowerArray-1.7.1_b173.zip": "client",
+    # RedPower's server builds exist (RedPower*-Server-1.7.1_b173.zip) but need Apron on the server, see above
+}
+
+def get(url):
+    req = urllib.request.Request(url, headers={"User-Agent": "betapt-modpack/1.0 (alex@alexmcclellan.com)"})
+    return urllib.request.urlopen(req, timeout=120).read()
+
+def modrinth_version(project):
+    q = urllib.parse.urlencode({"game_versions": '["b1.7.3"]', "loaders": '["babric"]'})
+    vs = json.loads(get(f"https://api.modrinth.com/v2/project/{project}/version?{q}"))
+    if not vs: raise RuntimeError("no b1.7.3 Babric build of " + project)
+    return vs[0]
+
+def save(side, name, data, source, log):
+    for s in (["client", "server"] if side == "both" else [side]):
+        d = os.path.join(ROOT, s, "mods"); os.makedirs(d, exist_ok=True)
+        with open(os.path.join(d, name), "wb") as f: f.write(data)
+        log.append(f"{s}\t{name}\t{len(data)}\t{source}")
+    print(f"  {side:6} {name} ({len(data) // 1024} KB)")
+
+def main():
+    log, seen = [], set()
+    todo = [(p, "client" if p in CLIENT_ONLY or p in SERVER_SKIP else "both") for p in MODRINTH]
+    while todo:
+        p, side = todo.pop(0)
+        if p in seen: continue
+        seen.add(p)
+        v = modrinth_version(p)
+        f = next(x for x in v["files"] if x.get("primary")) if any(x.get("primary") for x in v["files"]) else v["files"][0]
+        save(side, f["filename"], get(f["url"]), f"modrinth:{p} {v['version_number']} {f['url']}", log)
+        for dep in v.get("dependencies", []):
+            if dep.get("dependency_type") == "required" and dep.get("project_id"):
+                slug = json.loads(get("https://api.modrinth.com/v2/project/" + dep["project_id"]))["slug"]
+                todo.append((slug, side))
+    for name, side in CLASSIC.items():
+        save(side, urllib.parse.unquote(name), get(ARCH + name), "archive.org: " + ARCH + name, log)
+    with open(os.path.join(ROOT, "SOURCES.txt"), "w", encoding="utf-8") as f:
+        f.write("side\tfile\tbytes\tsource\n" + "\n".join(log) + "\n")
+    print("done:", ROOT)
+
+if __name__ == "__main__":
+    main()

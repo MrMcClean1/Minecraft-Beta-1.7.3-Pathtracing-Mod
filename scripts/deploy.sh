@@ -21,3 +21,7 @@ JAR=$(ls build/libs/betapt-*.jar | grep -v sources | tail -1)
 # Always the same file name, overwritten in place: deleting files in the MultiMC folder isn't allowed.
 cp "$JAR" "$MODS/betapt-dev.jar"
 echo "Deployed $(basename "$JAR") to Beta PT Dev"
+# the two play instances (scripts/modpack/make-instances.py), if they exist
+for I in BetaPT BetaPTModpack; do
+  if [ -d "$HOME/mnt/MultiMC/instances/$I/.minecraft/mods" ]; then cp "$JAR" "$HOME/mnt/MultiMC/instances/$I/.minecraft/mods/betapt.jar"; echo "  and to $I"; fi
+done
