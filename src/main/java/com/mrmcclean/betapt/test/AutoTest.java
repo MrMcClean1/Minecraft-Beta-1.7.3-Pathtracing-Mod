@@ -28,7 +28,7 @@ import java.util.Arrays;
  * comparison, writes a report to .minecraft/betapt/, and quits.
  */
 public final class AutoTest {
-    private enum Stage { WAIT_TITLE, LOADING, WARMUP, SAMPLE_PT, PROBE_PT, VK_PROBE, VK_LIVE, RAW_PT, MARKER_PLACED, MARKER_RESTORED, PAN_PT, SWEEP_PT, LOOK_PT, SWITCH_VANILLA, SAMPLE_VANILLA, SWEEP_VANILLA, GALLERY_VANILLA, GALLERY_PT, FLASH_PT, FLASH_VK, PBR_VK, LAVA_NIGHT_VK, HAND_TRACED_VK, DN_SETTLE, DN_AFTER, DN_SETTLED, FALLBACK_GL, FLASH_VANILLA, MENU, MP_JOIN, MP_SETTLE, MP_LEAVE, DONE }
+    private enum Stage { WAIT_TITLE, LOADING, WARMUP, SAMPLE_PT, PROBE_PT, VK_PROBE, VK_LIVE, VK_BOUNCE2, RAW_PT, MARKER_PLACED, MARKER_RESTORED, PAN_PT, SWEEP_PT, LOOK_PT, SWITCH_VANILLA, SAMPLE_VANILLA, SWEEP_VANILLA, GALLERY_VANILLA, GALLERY_PT, FLASH_PT, FLASH_VK, PBR_VK, LAVA_NIGHT_VK, HAND_TRACED_VK, DN_SETTLE, DN_AFTER, DN_SETTLED, FALLBACK_GL, FLASH_VANILLA, MENU, MP_JOIN, MP_SETTLE, MP_LEAVE, DONE }
 
     // Times of day photographed in both renderers: Beta time 6000 is noon, 12000 sunset, 18000 midnight.
     private static final long[] SWEEP_TIMES = {6000, 12000, 12800, 18000, 23300};
@@ -37,7 +37,7 @@ public final class AutoTest {
     private static long originalTime;
     private static long worldTimeAtStart = -1;
     private static final java.util.EnumSet<Stage> NOON_STAGES = java.util.EnumSet.of(Stage.WARMUP, Stage.SAMPLE_PT, Stage.PROBE_PT,
-            Stage.VK_PROBE, Stage.VK_LIVE, Stage.RAW_PT, Stage.MARKER_PLACED, Stage.MARKER_RESTORED, Stage.PAN_PT,
+            Stage.VK_PROBE, Stage.VK_LIVE, Stage.VK_BOUNCE2, Stage.RAW_PT, Stage.MARKER_PLACED, Stage.MARKER_RESTORED, Stage.PAN_PT,
             Stage.SWITCH_VANILLA, Stage.SAMPLE_VANILLA);
 
     private static Stage stage = Stage.WAIT_TITLE;
@@ -371,6 +371,28 @@ public final class AutoTest {
                                 cpu / n, send / n, sent / n, meshed / n));
                         report.append("  OpenGL stages: ").append(pt.stageWindowSummary()).append(" (trace = handing over to Vulkan and back)\n");
                         screenshot(mc, "vk-live");
+                        // second-bounce test: the same view with 2 bounces
+                        pt.bounces = 2;
+                        vkLiveSamples.clear();
+                        next(Stage.VK_BOUNCE2, 3.0);
+                        return;
+                    }
+                }
+            }
+            case VK_BOUNCE2 -> {
+                keepLooking(mc);
+                PathTracer pt = PathTracer.INSTANCE;
+                if (stageEndNanos - now < 1_400_000_000L)
+                    vkLiveSamples.add(new double[]{System.nanoTime(), com.mrmcclean.betapt.render.VkBridge.liveGpuMs});
+                if (now >= stageEndNanos) {
+                    double g = 0;
+                    for (double[] v : vkLiveSamples) g += v[1];
+                    int n = Math.max(1, vkLiveSamples.size());
+                    double frame = n > 1 ? (vkLiveSamples.get(n - 1)[0] - vkLiveSamples.get(0)[0]) / 1e6 / (n - 1) : 0;
+                    report.append(String.format("Second bounce (Vulkan, same view): frame %.2f ms average, Vulkan %.2f ms GPU%n", frame, g / n));
+                    screenshot(mc, "vk-bounce2");
+                    pt.bounces = 1;
+                    {
                     }
                     pt.view = PathTracer.View.PATH;
                     // one frame with the denoiser off, to compare with the raw 1-sample image

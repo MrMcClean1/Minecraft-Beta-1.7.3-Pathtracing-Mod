@@ -71,6 +71,7 @@ layout(set = 0, binding = 15) uniform sampler2D uAtlasN;     // M9: LabPBR norma
 #define uGeomIndex    P.iv[2].x
 #define uReflections  P.iv[2].y
 #define uPbr          P.iv[2].z
+#define uBounces      P.iv[2].w
 const uint MASK_SOLID = 1u, MASK_CLEAR = 2u;
 const uint KIND_CROSS = 1u, KIND_MOB = 2u;
 

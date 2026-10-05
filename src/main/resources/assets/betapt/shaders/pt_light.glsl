@@ -144,61 +144,6 @@ vec3 blockLights(vec3 p, vec3 n) {
     return contrib * s.transmit * (wSum / float(M)) / chosenPHat;
 }
 
-// One bounce: sky light, or light reflected off whatever the bounce ray hits.
-vec3 bounceLight(vec3 p, vec3 n) {
-    vec3 indirect = vec3(0.0);
-    vec3 bdir = cosineSample(n);
-    Hit b;
-    if ((uDebugMask & 4) == 0) b = traceRay(p + n * 1e-3, bdir, 96.0, false);
-    if ((uDebugMask & 4) != 0) {
-    } else if (!b.hit) {
-        // Beta's sky blue is very saturated; as light on the ground it reads too blue
-        // (grey-blue sand at sunset), so the light it casts is partly desaturated.
-        vec3 sky = skyRadiance(bdir);
-        sky = mix(vec3(dot(sky, vec3(0.2126, 0.7152, 0.0722))), sky, uSkySat);
-        indirect = sky * (0.25 + 0.75 * uDaylight) * mix(1.0, uSkyFill, uDaylight) * b.transmit
-                 * (1.0 - 0.4 * uCloudShadow * cloudCover(p, bdir)); // clouds dim the sky light a little too
-    } else {
-        vec3 bp = p + n * 1e-3 + bdir * b.t;
-        vec3 bn = b.n;
-        if (dot(bn, bdir) > 0.0) bn = -bn;
-        indirect = (emission(b.id) * b.albedo * 1.5 * b.glow + b.albedo * ((uDebugMask & 8) == 0 ? sunAndMoon(bp, bn, 128.0) : vec3(0.0))) * b.transmit;
-    }
-    return indirect;
-}
-
-#ifdef PT_PROBE
-// Light probes (OpenGL only), one 64-thread group each, every sample a different direction:
-//   group 0: the light reaching the player's hand (Beta draws the hand in its colour, PathTracer.handLight)
-//   groups 1..: a 16 x 8 x 16 grid of points 2 blocks apart around the camera, for particles and rain
-//   (PathTracer.lightAt). w = 1 if the point is in the open, 0 inside a solid block (ignored).
-shared vec3 probeSum[64];
-void probeMain() {
-    uint g = gl_WorkGroupID.x, i = gl_LocalInvocationIndex;
-    rngState = pcg(i * 9781u + g * 7919u + uint(uFrame) * 6271u) | 1u;
-    vec3 p, n;
-    float open = 1.0;
-    if (g == 0u) {
-        p = uCamFrac + uProbeOffset; n = uProbeNormal;
-    } else {
-        uint c = g - 1u;
-        p = uGridOrigin + (vec3(c % 16u, (c / 16u) % 8u, c / 128u) + 0.5) * 2.0;
-        // any direction: a speck of smoke or a raindrop is lit from all around
-        float z = rnd() * 2.0 - 1.0, a = rnd() * 2.0 * PI, r = sqrt(max(0.0, 1.0 - z * z));
-        n = vec3(r * cos(a), z, r * sin(a));
-        uint v = voxel(ivec3(floor(p)));
-        if ((v & 255u) != 0u && (blockInfo[((v & 255u) * 16u + ((v >> 8u) & 15u)) * 8u] & 15u) == CUBE) open = 0.0;
-    }
-    probeSum[i] = open > 0.0 ? sunAndMoon(p, n, 256.0) + blockLights(p, n) + bounceLight(p, n) + vec3(uAmbient) : vec3(0.0);
-    barrier();
-    if (i == 0u) {
-        vec3 sum = vec3(0.0);
-        for (int k = 0; k < 64; k++) sum += probeSum[k];
-        probeOut[g] = vec4(sum / 64.0, open);
-    }
-}
-#endif
-
 // M9: steady light for reflections. A mirror shows its reflection sharp and undenoised, so the light at
 // the reflected spot must not flicker: the sun without the soft-shadow jitter, and the two torches (of the 16
 // nearest) that give the most there, each with a shadow ray, instead of a random pick.
@@ -236,6 +181,78 @@ vec3 lightsSteady(vec3 p, vec3 n) {
     }
     return sum;
 }
+
+// The second bounce (Bounces: 2): from where the first bounce landed, one more ray: sky light, or the sun
+// and glow on whatever it hits. Lights up rooms and caves the way light spills round corners.
+vec3 secondBounce(vec3 p, vec3 n) {
+    vec3 dir = cosineSample(n);
+    Hit b = traceRay(p + n * 1e-3, dir, 48.0, false);
+    if (!b.hit) {
+        vec3 sky = skyRadiance(dir);
+        sky = mix(vec3(dot(sky, vec3(0.2126, 0.7152, 0.0722))), sky, uSkySat);
+        return sky * (0.25 + 0.75 * uDaylight) * mix(1.0, uSkyFill, uDaylight) * b.transmit;
+    }
+    vec3 bp = p + n * 1e-3 + dir * b.t, bn = b.n;
+    if (dot(bn, dir) > 0.0) bn = -bn;
+    return (emission(b.id) * b.albedo * 1.5 * b.glow + b.albedo * sunSteady(bp, bn)) * b.transmit;
+}
+
+// One bounce: sky light, or light reflected off whatever the bounce ray hits.
+vec3 bounceLight(vec3 p, vec3 n) {
+    vec3 indirect = vec3(0.0);
+    vec3 bdir = cosineSample(n);
+    Hit b;
+    if ((uDebugMask & 4) == 0) b = traceRay(p + n * 1e-3, bdir, 96.0, false);
+    if ((uDebugMask & 4) != 0) {
+    } else if (!b.hit) {
+        // Beta's sky blue is very saturated; as light on the ground it reads too blue
+        // (grey-blue sand at sunset), so the light it casts is partly desaturated.
+        vec3 sky = skyRadiance(bdir);
+        sky = mix(vec3(dot(sky, vec3(0.2126, 0.7152, 0.0722))), sky, uSkySat);
+        indirect = sky * (0.25 + 0.75 * uDaylight) * mix(1.0, uSkyFill, uDaylight) * b.transmit
+                 * (1.0 - 0.4 * uCloudShadow * cloudCover(p, bdir)); // clouds dim the sky light a little too
+    } else {
+        vec3 bp = p + n * 1e-3 + bdir * b.t;
+        vec3 bn = b.n;
+        if (dot(bn, bdir) > 0.0) bn = -bn;
+        vec3 atB = (uDebugMask & 8) == 0 ? sunAndMoon(bp, bn, 128.0) : vec3(0.0);
+        if (uBounces >= 2) atB += secondBounce(bp, bn);
+        indirect = (emission(b.id) * b.albedo * 1.5 * b.glow + b.albedo * atB) * b.transmit;
+    }
+    return indirect;
+}
+
+#ifdef PT_PROBE
+// Light probes (OpenGL only), one 64-thread group each, every sample a different direction:
+//   group 0: the light reaching the player's hand (Beta draws the hand in its colour, PathTracer.handLight)
+//   groups 1..: a 16 x 8 x 16 grid of points 2 blocks apart around the camera, for particles and rain
+//   (PathTracer.lightAt). w = 1 if the point is in the open, 0 inside a solid block (ignored).
+shared vec3 probeSum[64];
+void probeMain() {
+    uint g = gl_WorkGroupID.x, i = gl_LocalInvocationIndex;
+    rngState = pcg(i * 9781u + g * 7919u + uint(uFrame) * 6271u) | 1u;
+    vec3 p, n;
+    float open = 1.0;
+    if (g == 0u) {
+        p = uCamFrac + uProbeOffset; n = uProbeNormal;
+    } else {
+        uint c = g - 1u;
+        p = uGridOrigin + (vec3(c % 16u, (c / 16u) % 8u, c / 128u) + 0.5) * 2.0;
+        // any direction: a speck of smoke or a raindrop is lit from all around
+        float z = rnd() * 2.0 - 1.0, a = rnd() * 2.0 * PI, r = sqrt(max(0.0, 1.0 - z * z));
+        n = vec3(r * cos(a), z, r * sin(a));
+        uint v = voxel(ivec3(floor(p)));
+        if ((v & 255u) != 0u && (blockInfo[((v & 255u) * 16u + ((v >> 8u) & 15u)) * 8u] & 15u) == CUBE) open = 0.0;
+    }
+    probeSum[i] = open > 0.0 ? sunAndMoon(p, n, 256.0) + blockLights(p, n) + bounceLight(p, n) + vec3(uAmbient) : vec3(0.0);
+    barrier();
+    if (i == 0u) {
+        vec3 sum = vec3(0.0);
+        for (int k = 0; k < 64; k++) sum += probeSum[k];
+        probeOut[g] = vec4(sum / 64.0, open);
+    }
+}
+#endif
 
 // M9: what a reflection ray sees: the sky (with the sun), or the surface it hits lit by the sun, nearby
 // torches and a rough share of sky light (no bounce of its own, to keep it cheap and steady).
