@@ -1,6 +1,90 @@
 # Beta Path Tracer
 
-Path-traced rendering for Minecraft Beta 1.7.3 (Babric). Personal project, MIT licensed.
+Path-traced lighting for Minecraft Beta 1.7.3, as a Babric (Fabric for b1.7.3) mod. Sunlight, moonlight,
+sky light, torches, lava and fire all cast real light and shadows, with one bounce of light off every
+surface, reflections on water and shiny blocks, and the same blocky Beta look. It runs on the GPU's
+ray-tracing hardware through Vulkan when it can, and falls back to an OpenGL compute tracer on any other
+card that has OpenGL 4.3.
 
-- Build and deploy to the "Beta PT Dev" MultiMC instance: `scripts/deploy.sh`
-- Architecture and milestones: see the project doc.
+Personal project, MIT licensed. Source only: there are no downloadable builds.
+
+## Requirements
+
+- Minecraft Beta 1.7.3 with [Babric](https://github.com/babric) (MultiMC or Prism Launcher), Java 17 or newer.
+- A GPU with OpenGL 4.3 (compute shaders). That's enough for the OpenGL tracer.
+- For the faster hardware tracer: a GPU and driver with Vulkan ray queries and OpenGL/Vulkan memory sharing
+  (`VK_KHR_ray_query`, `GL_EXT_memory_object`). Developed and tested on an AMD RX 7900 XT only. NVIDIA RTX
+  and Intel Arc cards support the same features but haven't been tried yet.
+- Tested at 2560x1440: about 6 ms a frame with the hardware tracer, about 10 ms with the OpenGL one.
+
+## Building and installing
+
+```
+gradle build                      # the mod jar lands in build/libs/
+```
+
+Copy `build/libs/betapt-<version>.jar` into the instance's `.minecraft/mods/` folder. For development,
+`scripts/deploy.sh` builds, checks every shader compiles, and copies the jar into the "Beta PT Dev" instance.
+
+## Settings
+
+Options > Video Settings > Path Tracer... Changes show straight away and are saved when you press Done.
+
+| Setting | What it does |
+|---|---|
+| Path tracer | RT hardware (Vulkan), OpenGL, or OFF (Beta's own renderer). If Vulkan can't start, OpenGL takes over by itself |
+| Denoiser | Advanced (reacts quickly when light changes), Standard, or OFF (the raw grainy image) |
+| Look | Beta (flat, bright, faithful) through Realistic (real sun angles, darker shadows) |
+| Brightness | On top of the automatic exposure |
+| Render scale, Upscaler, Sharpening | Trace fewer pixels and upscale (AMD FSR 3.1, a basic upscaler, or off) |
+| Path-traced mobs | Mobs and players cast and receive traced light. Needed for the traced hand |
+| Cloud shadows | How dark the moving cloud shadows are, or OFF |
+| Trace distance | How far rays look; Auto follows Beta's render distance |
+| Particles, rain | Drawn in the brightness of the traced light where they are, or as Beta did |
+| Torch | Torches (and glowstone, jack o'lanterns, lava buckets) carried by you, by everyone, or dropped, light the world |
+| Hand | Drawn by Beta in the traced light's colour, or fully traced (casts shadows, may poke into walls up close) |
+| Reflect | OFF, Water (water, ice, glass), or All (also iron, gold, diamond blocks and obsidian) |
+| Preset | Beta, Faithful or Realistic sets all of the look-related settings at once; "Custom" once you change one |
+
+Hotkeys: F7 path tracer on/off, F8 cycles the view (traced, debug maps), F9 denoiser, F10 look, F3 shows timings.
+
+## Texture packs and LabPBR
+
+Block colours follow whatever texture pack is active. A pack can also include LabPBR maps for terrain.png:
+`terrain_s.png` (red = smoothness, green = reflectance or metal, alpha = glow) and `terrain_n.png` (bump
+normals, DirectX style). They are used while Reflect isn't OFF. `scripts/make-pbr-test-pack.py` makes a small
+test pack.
+
+## Multiplayer
+
+Client side only: it works on any b1.7.3 server and nothing needs installing on the server. Other players'
+held torches light the world too, because the server already tells every client what players are holding.
+
+## Other mods
+
+- OptiFine / OptiBabric: don't run it alongside this mod; both replace Beta's world rendering.
+- Other mods that change how the world, sky or entities are drawn will likely clash the same way.
+- StationAPI and its content mods: untested. Blocks from other mods that use their own shapes or texture
+  sheets show up as missing or as plain cubes for now (see docs/FUTURE.md for the plan).
+
+## Known limits
+
+- One bounce of light and one ray per pixel each frame: caves and rooms look a little darker and flatter
+  than real light, and the image leans on the denoiser.
+- Glass reflects only on its solid frame pixels so far, not across the clear part.
+- Particles, rain and Beta's hand are drawn by Beta and lit by the tracer, not traced themselves.
+- Only tested on one PC with one AMD card.
+
+## How it works (short)
+
+Each frame the mod skips Beta's world drawing, traces the loaded chunks on the GPU, denoises the light,
+applies exposure and FSR, and lets Beta draw the HUD, hand and particles on top. The OpenGL tracer walks a
+voxel copy of the world; the Vulkan tracer builds a ray-tracing tree per chunk. Both share their lighting
+code (`pt_base.glsl`, `pt_light.glsl`), so they look the same. `test/AutoTest` runs a full automated check
+(screenshots, timings, a multiplayer join) when `autotest=true` is set in `config/betapt.properties`.
+
+## Credits
+
+- AMD FidelityFX Super Resolution 3.1 (MIT), ported to OpenGL: `shaders/fsr3/`.
+- LWJGL 3 (BSD) for the Vulkan side.
+- Babric and the Fabric toolchain.
