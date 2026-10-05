@@ -459,4 +459,11 @@ Hit traceRay(vec3 o, vec3 d, float maxT, bool primary) { return trace(o, d, maxT
 Hit traceShadow(vec3 o, vec3 d, float maxT) { return trace(o, d, maxT, false); }
 void storeGeom(ivec2 px, vec4 g) { imageStore(outGeom, px, g); }
 
+// the hand-light probe (see probeMain): a 1-group dispatch with uProbeOnly = 1
+#define PT_PROBE
+uniform int  uProbeOnly;
+uniform vec3 uProbeOffset;  // from the camera, camera-relative world axes
+uniform vec3 uProbeNormal;
+layout(std430, binding = 9) writeonly buffer Probe { vec4 probeOut; };
+
 #include "pt_light.glsl"
