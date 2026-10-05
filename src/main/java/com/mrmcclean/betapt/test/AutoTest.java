@@ -28,7 +28,7 @@ import java.util.Arrays;
  * comparison, writes a report to .minecraft/betapt/, and quits.
  */
 public final class AutoTest {
-    private enum Stage { WAIT_TITLE, LOADING, WARMUP, SAMPLE_PT, PROBE_PT, VK_PROBE, VK_LIVE, RAW_PT, MARKER_PLACED, MARKER_RESTORED, PAN_PT, SWEEP_PT, LOOK_PT, SWITCH_VANILLA, SAMPLE_VANILLA, SWEEP_VANILLA, GALLERY_VANILLA, GALLERY_PT, FLASH_PT, FLASH_VK, LAVA_NIGHT_VK, HAND_TRACED_VK, DN_SETTLE, DN_AFTER, DN_SETTLED, FLASH_VANILLA, MENU, MP_JOIN, MP_SETTLE, MP_LEAVE, DONE }
+    private enum Stage { WAIT_TITLE, LOADING, WARMUP, SAMPLE_PT, PROBE_PT, VK_PROBE, VK_LIVE, RAW_PT, MARKER_PLACED, MARKER_RESTORED, PAN_PT, SWEEP_PT, LOOK_PT, SWITCH_VANILLA, SAMPLE_VANILLA, SWEEP_VANILLA, GALLERY_VANILLA, GALLERY_PT, FLASH_PT, FLASH_VK, PBR_VK, LAVA_NIGHT_VK, HAND_TRACED_VK, DN_SETTLE, DN_AFTER, DN_SETTLED, FALLBACK_GL, FLASH_VANILLA, MENU, MP_JOIN, MP_SETTLE, MP_LEAVE, DONE }
 
     // Times of day photographed in both renderers: Beta time 6000 is noon, 12000 sunset, 18000 midnight.
     private static final long[] SWEEP_TIMES = {6000, 12000, 12800, 18000, 23300};
@@ -227,7 +227,7 @@ public final class AutoTest {
     /** Called after the world has been drawn each frame (by either renderer), before the HUD. */
     public static void afterWorld(Minecraft mc) {
         if (!BetaPTConfig.autotest || stage == Stage.DONE) return;
-        PathTracer.INSTANCE.snapExposure = stage == Stage.SWEEP_PT || stage == Stage.LOOK_PT || stage == Stage.GALLERY_PT || stage == Stage.FLASH_PT || stage == Stage.FLASH_VK || stage == Stage.LAVA_NIGHT_VK || stage == Stage.HAND_TRACED_VK
+        PathTracer.INSTANCE.snapExposure = stage == Stage.SWEEP_PT || stage == Stage.LOOK_PT || stage == Stage.GALLERY_PT || stage == Stage.FLASH_PT || stage == Stage.FLASH_VK || stage == Stage.PBR_VK || stage == Stage.LAVA_NIGHT_VK || stage == Stage.HAND_TRACED_VK
                 || stage == Stage.DN_SETTLE || stage == Stage.DN_AFTER || stage == Stage.DN_SETTLED;
         if (stage == Stage.MP_SETTLE) { multiplayerFrame(mc); return; }
         if (stage == Stage.MP_JOIN || stage == Stage.MP_LEAVE) return;
@@ -489,9 +489,9 @@ public final class AutoTest {
                     }
                 }
             }
-            case FLASH_PT, FLASH_VK, LAVA_NIGHT_VK, HAND_TRACED_VK, DN_SETTLE, DN_AFTER, DN_SETTLED, FLASH_VANILLA -> {
+            case FLASH_PT, FLASH_VK, PBR_VK, LAVA_NIGHT_VK, HAND_TRACED_VK, DN_SETTLE, DN_AFTER, DN_SETTLED, FALLBACK_GL, FLASH_VANILLA -> {
                 keepLooking(mc);
-                mc.world.setTime(stage == Stage.FLASH_PT || stage == Stage.FLASH_VK || stage == Stage.FLASH_VANILLA ? 6000 : 18000);
+                mc.world.setTime(stage == Stage.FLASH_PT || stage == Stage.FLASH_VK || stage == Stage.PBR_VK || stage == Stage.FLASH_VANILLA ? 6000 : 18000);
                 if (now >= stageEndNanos) {
                     if (stage == Stage.FLASH_PT) {
                         screenshot(mc, "mobs-flash-pt");
@@ -508,6 +508,22 @@ public final class AutoTest {
                         // same scene at midnight: lava and torch light, with a torch in your hand
                         savedHandStack = mc.player.inventory.main[mc.player.inventory.selectedSlot];
                         mc.player.inventory.main[mc.player.inventory.selectedSlot] = new net.minecraft.item.ItemStack(50, 1, 0);
+                        // M9: the same with the LabPBR test pack (scripts/make-pbr-test-pack.py), if it's installed
+                        java.io.File pbr = new java.io.File(Minecraft.getRunDirectory(), "texturepacks/BetaPT-PBR-test.zip");
+                        if (pbr.isFile()) {
+                            savedPack = mc.texturePacks.selected;
+                            mc.texturePacks.select(new net.minecraft.client.resource.pack.ZippedTexturePack(pbr));
+                            mc.textureManager.reload();
+                            next(Stage.PBR_VK, 3.0);
+                            return;
+                        }
+                        PathTracer.INSTANCE.reflections = savedReflections;
+                        next(Stage.LAVA_NIGHT_VK, 2.0);
+                    } else if (stage == Stage.PBR_VK) {
+                        screenshot(mc, "pbr-test-vk");
+                        report.append("LabPBR test pack: ").append(com.mrmcclean.betapt.render.BlockPalette.hasPbr() ? "maps loaded" : "maps NOT found").append('\n');
+                        mc.texturePacks.select(savedPack);
+                        mc.textureManager.reload();
                         PathTracer.INSTANCE.reflections = savedReflections;
                         next(Stage.LAVA_NIGHT_VK, 2.0);
                     } else if (stage == Stage.LAVA_NIGHT_VK) {
@@ -547,8 +563,22 @@ public final class AutoTest {
                         }
                         PathTracer.INSTANCE.denoiserMode = savedDenoiser;
                         mc.player.inventory.main[mc.player.inventory.selectedSlot] = savedHandStack;
+                        // fallback: pretend this PC has no Vulkan ray tracing; the OpenGL tracer must take over
                         PathTracer.INSTANCE.view = PathTracer.View.PATH;
-                        PathTracer.INSTANCE.enabled = false;
+                        savedHardwareRtFb = PathTracer.INSTANCE.hardwareRt;
+                        PathTracer.INSTANCE.hardwareRt = true;
+                        com.mrmcclean.betapt.render.VkBridge.simulateUnavailable(true);
+                        next(Stage.FALLBACK_GL, 1.5);
+                    } else if (stage == Stage.FALLBACK_GL) {
+                        PathTracer pt = PathTracer.INSTANCE;
+                        boolean ok = pt.enabled && pt.pathView() && !pt.vkActive;
+                        screenshot(mc, "fallback-gl");
+                        report.append("Fallback with Vulkan unavailable: ").append(ok ? "OpenGL tracer took over" : "FAILED")
+                                .append(" (F3 says: ").append(com.mrmcclean.betapt.render.VkBridge.liveError).append(")\n");
+                        com.mrmcclean.betapt.render.VkBridge.simulateUnavailable(false);
+                        pt.hardwareRt = savedHardwareRtFb;
+                        pt.view = PathTracer.View.PATH;
+                        pt.enabled = false;
                         next(Stage.FLASH_VANILLA, 1.0);
                     } else {
                         screenshot(mc, "mobs-flash-vanilla");
@@ -1071,6 +1101,8 @@ public final class AutoTest {
     private static boolean savedHardwareRt = true;
     private static net.minecraft.item.ItemStack savedHandStack;
     private static int savedHandMode, savedDenoiser, savedReflections;
+    private static net.minecraft.client.resource.pack.TexturePack savedPack;
+    private static boolean savedHardwareRtFb;
     private static final double[] dnLum = new double[3];
 
     /** Average brightness (0..255) of the middle 512 x 512 pixels of what's on screen now. */

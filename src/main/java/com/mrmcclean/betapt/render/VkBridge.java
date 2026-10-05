@@ -127,7 +127,15 @@ public final class VkBridge {
     private static final int[] sentVersion = new int[VoxelWorld.SLOTS * VoxelWorld.SLOTS];
     private static boolean liveFailed;
     /** True once the Vulkan tracer couldn't start or stopped; the OpenGL tracer is used from then on. */
-    public static boolean failed() { return liveFailed; }
+    public static boolean failed() { return liveFailed || simulated; }
+    private static boolean simulated;
+    /** Autotest: behave as if this PC had no Vulkan ray tracing (on), or go back to normal (off). */
+    public static void simulateUnavailable(boolean on) {
+        simulated = on;
+        liveError = on ? "Vulkan ray tracing not available (simulated by the autotest)" : null;
+    }
+    /** The textures changed (texture pack): the Vulkan tracer starts over with the new ones next frame. */
+    public static void reopen() { liveW = -1; }
     /** Why the Vulkan tracer stopped (shown on F3), or null. */
     public static String liveError;
     /** GPU time of the last Vulkan frame (top tree + trace), ms. */
@@ -150,7 +158,7 @@ public final class VkBridge {
      */
     public static int[] liveTrace(Minecraft mc, VoxelWorld voxels, int[] blockInfo, float[] blockBoxes, int w, int h,
                                   float[] params, int[] iparams, float[] lights, float[] mobBoxes, int mobCount, int[] mobEntity) {
-        if (liveFailed) return null;
+        if (liveFailed || simulated) return null;
         long t0 = System.nanoTime();
         // new mob skins are read from OpenGL here (LWJGL 2), outside the Vulkan side
         int skins = EntityCapture.skinVersion();
@@ -164,6 +172,8 @@ public final class VkBridge {
                     in.put("width", w); in.put("height", h);
                     in.put("atlas", BlockPalette.ATLAS); in.put("atlasW", BlockPalette.ATLAS_W); in.put("atlasH", BlockPalette.ATLAS_H);
                     in.put("clouds", clouds(mc));
+                    in.put("atlasS", BlockPalette.PBR_S != null ? BlockPalette.PBR_S : new int[]{0xFF000000});
+                    in.put("atlasN", BlockPalette.PBR_N != null ? BlockPalette.PBR_N : new int[]{0xFF8080FF});
                     in.put("blockInfo", blockInfo);
                     in.put("blockBox", blockBoxes);
                     live = c.getMethod("open", Map.class).invoke(null, in);
