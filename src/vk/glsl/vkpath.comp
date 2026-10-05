@@ -103,6 +103,7 @@ struct Hit {
     bool water; vec3 waterColor; float waterAlpha; float waterT; // first water/ice surface (camera rays)
     uint ent;                                             // 0 = the world, else 1 + index of the mob hit (motion)
     uint tile; vec2 uv;                                   // M9: atlas tile and position at the hit (tile >= 256: none)
+    bool glass; float glassT; vec3 glassN;                // M9: nearest clear glass pixel a camera ray went through
 };
 
 Tri triAt(uint index, uint geometry, uint prim) {
@@ -147,6 +148,7 @@ Hit trace(vec3 o, vec3 d, float maxT, bool anyHit, bool primary) {
     Hit h;
     h.hit = false; h.t = maxT; h.n = vec3(0, 1, 0); h.albedo = vec3(0.0); h.id = 0u; h.glow = 1.0;
     h.transmit = vec3(1.0); h.water = false; h.waterColor = vec3(0.0); h.waterAlpha = 0.0; h.waterT = 0.0; h.ent = 0u; h.tile = 65535u; h.uv = vec2(0.0);
+    h.glass = false; h.glassT = 1e30; h.glassN = vec3(0, 1, 0);
 
     rayQueryEXT q;
     rayQueryInitializeEXT(q, uScene, anyHit ? gl_RayFlagsTerminateOnFirstHitEXT : gl_RayFlagsNoneEXT, MASK_SOLID, o, 0.0, d, maxT);
@@ -154,7 +156,13 @@ Hit trace(vec3 o, vec3 d, float maxT, bool anyHit, bool primary) {
         if (rayQueryGetIntersectionTypeEXT(q, false) == gl_RayQueryCandidateIntersectionTriangleEXT) {
             Tri t = triAt(rayQueryGetIntersectionInstanceCustomIndexEXT(q, false), rayQueryGetIntersectionGeometryIndexEXT(q, false),
                           rayQueryGetIntersectionPrimitiveIndexEXT(q, false));
-            if (counts(t, d) && texel(t, rayQueryGetIntersectionBarycentricsEXT(q, false)).a >= 0.5) rayQueryConfirmIntersectionEXT(q);
+            if (!counts(t, d)) continue;
+            if (texel(t, rayQueryGetIntersectionBarycentricsEXT(q, false)).a >= 0.5) rayQueryConfirmIntersectionEXT(q);
+            else if (primary && (t.a.x & 255u) == 20u && kindOf(t) != KIND_MOB) {
+                // M9: a clear glass pixel: the ray goes on, but remember the nearest one (it reflects a little)
+                float tc = rayQueryGetIntersectionTEXT(q, false);
+                if (tc < h.glassT) { h.glass = true; h.glassT = tc; h.glassN = unpackNormal(t.a.z); }
+            }
         }
     }
     if (rayQueryGetIntersectionTypeEXT(q, true) == gl_RayQueryCommittedIntersectionTriangleEXT) {
