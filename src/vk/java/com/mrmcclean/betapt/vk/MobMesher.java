@@ -30,7 +30,8 @@ final class MobMesher {
     }
     private static float clamp(float v) { return Math.max(0f, Math.min(1f, v)); }
 
-    MobMesher(float[] b, int count) {
+    /** ent: per box, which mob it belongs to; stored (+1, as a float) in each triangle's spare slot for motion. */
+    MobMesher(float[] b, int count, int[] ent) {
         int[] firstQuad = new int[count];
         float[][] p = new float[4][3], uv = new float[4][2];
         for (int i = 0; i < count; i++) {
@@ -83,6 +84,8 @@ final class MobMesher {
                 float nz = r0[2] * ln[0] + r1[2] * ln[1] + r2[2] * ln[2];
                 float len = (float) Math.sqrt(nx * nx + ny * ny + nz * nz) + 1e-12f;
                 g.quad(p, uv, skin, 0, KIND_MOB, tint, nx / len, ny / len, nz / len);
+                int mob = Float.floatToIntBits(ent != null && i < ent.length ? ent[i] + 1 : 0);
+                for (int t = 0; t < 2; t++) g.tri[((g.quads - 1) * 2 + t) * ChunkMesher.INTS_PER_TRI + 10] = mob;
             }
         }
     }
