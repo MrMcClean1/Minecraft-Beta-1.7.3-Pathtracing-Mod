@@ -4,6 +4,10 @@
 set -euo pipefail
 cd "$(dirname "$0")/.."
 export JAVA_HOME=$HOME/jdk21 PATH=$HOME/jdk21/bin:$HOME/gradle-9.7.1/bin:$PATH
+# Vulkan shaders: rebuilt from source when the compiler is available (scripts/compile-vk-shaders.sh)
+if command -v glslangValidator >/dev/null || [ -x "$HOME/glslang/bin/glslangValidator" ]; then
+  bash scripts/compile-vk-shaders.sh || { echo "VULKAN SHADER COMPILE FAILED, nothing deployed"; exit 1; }
+fi
 # Stop here if the build fails, so a stale jar never gets deployed.
 if ! gradle build --console=plain -q > "$HOME/build.log" 2>&1; then
   grep -v '^w: \|deprecat\|Fixing missing' "$HOME/build.log" | tail -40
