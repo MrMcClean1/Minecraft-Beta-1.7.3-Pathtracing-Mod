@@ -1,0 +1,32 @@
+// Shared by both path tracers (pathtrace.comp in OpenGL, vkpath.comp in Vulkan): small helpers
+// and which blocks give off light. Edit here and both tracers change together.
+
+// Normal packed into 2 numbers ("octahedral" encoding): fold the unit sphere onto a square.
+vec2 octEncode(vec3 n) {
+    n /= abs(n.x) + abs(n.y) + abs(n.z);
+    vec2 e = n.xy;
+    if (n.z < 0.0) e = (1.0 - abs(n.yx)) * vec2(n.x >= 0.0 ? 1.0 : -1.0, n.y >= 0.0 ? 1.0 : -1.0);
+    return e;
+}
+
+// ---------------------------------------------------------------- random numbers
+uint rngState;
+uint pcg(uint v) { uint s = v * 747796405u + 2891336453u; uint w = ((s >> ((s >> 28u) + 4u)) ^ s) * 277803737u; return (w >> 22u) ^ w; }
+float rnd() { rngState = pcg(rngState); return float(rngState) * (1.0 / 4294967296.0); }
+
+vec3 srgbToLinear(vec3 c) { return pow(c, vec3(2.2)); }
+
+// Light given off by a block, in the same units as sunlight (sun = 3).
+vec3 emission(uint id) {
+    if (id == 50u) return vec3(1.0, 0.76, 0.50) * 6.0;   // torch
+    if (id == 51u) return vec3(1.0, 0.62, 0.30) * 6.0;   // fire
+    if (id == 10u || id == 11u) return vec3(1.0, 0.45, 0.12) * 5.0; // lava
+    if (id == 89u) return vec3(1.0, 0.86, 0.62) * 5.0;   // glowstone
+    if (id == 91u) return vec3(1.0, 0.70, 0.35) * 5.0;   // jack o'lantern
+    if (id == 76u || id == 94u) return vec3(1.0, 0.15, 0.08) * 2.5; // lit redstone torch, repeater
+    if (id == 74u) return vec3(1.0, 0.15, 0.08) * 1.5;   // glowing redstone ore
+    if (id == 62u) return vec3(1.0, 0.6, 0.3) * 2.5;     // lit furnace
+    if (id == 90u) return vec3(0.6, 0.3, 1.0) * 3.0;     // portal
+    if (id == 39u) return vec3(1.0, 0.8, 0.6) * 0.5;     // brown mushroom
+    return vec3(0.0);
+}

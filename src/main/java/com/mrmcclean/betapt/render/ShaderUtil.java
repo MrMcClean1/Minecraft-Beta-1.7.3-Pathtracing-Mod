@@ -13,12 +13,35 @@ import java.nio.charset.StandardCharsets;
 public final class ShaderUtil {
     private ShaderUtil() {}
 
+    /**
+     * Pastes in each '#include "file"' line (from the same shaders folder), the way the Vulkan
+     * shader compiler does, so both tracers can share code. A file is pasted in once at most.
+     */
+    static String includes(String source) throws IOException { return includes(source, new java.util.HashSet<>()); }
+    private static String includes(String source, java.util.Set<String> done) throws IOException {
+        StringBuilder out = new StringBuilder();
+        for (String line : source.split("\n", -1)) {
+            String t = line.trim();
+            if (t.startsWith("#include \"") && t.endsWith("\"")) {
+                String file = t.substring(10, t.length() - 1);
+                if (done.add(file)) {
+                    try (InputStream in = ShaderUtil.class.getResourceAsStream("/assets/betapt/shaders/" + file)) {
+                        if (in == null) throw new IOException("missing shader include " + file);
+                        out.append(includes(new String(in.readAllBytes(), StandardCharsets.UTF_8), done));
+                    }
+                }
+                out.append('\n');
+            } else if (!t.startsWith("#extension GL_GOOGLE_include_directive")) out.append(line).append('\n');
+        }
+        return out.toString();
+    }
+
     /** Returns a program id, or 0 if compiling or linking failed (errors go to latest.log). */
     public static int loadCompute(String name) {
         String source;
         try (InputStream in = ShaderUtil.class.getResourceAsStream("/assets/betapt/shaders/" + name)) {
             if (in == null) throw new IOException("missing shader " + name);
-            source = new String(in.readAllBytes(), StandardCharsets.UTF_8);
+            source = includes(new String(in.readAllBytes(), StandardCharsets.UTF_8));
         } catch (IOException e) {
             BetaPT.LOGGER.error("Could not read shader {}", name, e);
             return 0;
