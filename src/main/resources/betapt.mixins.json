@@ -18,6 +18,7 @@
     "ModelPartMixin",
     "EntityRenderDispatcherMixin",
     "EntityRendererMixin",
+    "HeldItemRendererMixin",
     "WorldRendererAccessor"
   ],
   "injectors": {

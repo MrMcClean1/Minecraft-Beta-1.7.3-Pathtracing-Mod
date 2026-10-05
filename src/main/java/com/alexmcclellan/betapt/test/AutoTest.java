@@ -502,9 +502,15 @@ public final class AutoTest {
                             screenshot(mc, "mobs-flash-vk");
                             report.append(String.format("Vulkan mobs: %d boxes traced%n", com.alexmcclellan.betapt.render.EntityCapture.lastUploadedCount()));
                         } else report.append("Vulkan mobs: failed: ").append(com.alexmcclellan.betapt.render.VkBridge.liveError).append('\n');
-                        next(Stage.LAVA_NIGHT_VK, 2.0); // same scene at midnight: lava and torch light
+                        // same scene at midnight: lava and torch light, with a torch in your hand
+                        savedHandStack = mc.player.inventory.main[mc.player.inventory.selectedSlot];
+                        mc.player.inventory.main[mc.player.inventory.selectedSlot] = new net.minecraft.item.ItemStack(50, 1, 0);
+                        next(Stage.LAVA_NIGHT_VK, 2.0);
                     } else if (stage == Stage.LAVA_NIGHT_VK) {
                         screenshot(mc, "lava-night-vk");
+                        float[] hl = PathTracer.INSTANCE.handLight;
+                        report.append(String.format("Torch in hand at midnight: hand drawn at %.2f %.2f %.2f of full brightness (traced light)%n", hl[0], hl[1], hl[2]));
+                        mc.player.inventory.main[mc.player.inventory.selectedSlot] = savedHandStack;
                         PathTracer.INSTANCE.view = PathTracer.View.PATH;
                         PathTracer.INSTANCE.enabled = false;
                         next(Stage.FLASH_VANILLA, 1.0);
@@ -1022,6 +1028,7 @@ public final class AutoTest {
     private static float[] savedLook;
     private static boolean savedMobShadows = true;
     private static boolean savedHardwareRt = true;
+    private static net.minecraft.item.ItemStack savedHandStack;
     private static boolean savedDebugHud;
 
     private static void finish(Minecraft mc) {

@@ -49,6 +49,13 @@ public class PathTracerOptionsScreen extends Screen {
         // 240 units tall, and a separate Done row below the help text would fall off the bottom
         this.buttons.add(new ButtonWidget(5, left, top + 144, 150, 20, "Reset to defaults"));
         this.buttons.add(new ButtonWidget(200, right, top + 144, 150, 20, "Done"));
+        // below Done: newer options (the help text that used to sit here is on F3 / in the README)
+        this.buttons.add(new ButtonWidget(13, left, top + 168, 150, 20, heldText()));
+    }
+
+    private String heldText() {
+        int h = PathTracer.INSTANCE.heldLights;
+        return "Held torch light: " + (h == PathTracer.HELD_EVERYONE ? "Everyone" : h == PathTracer.HELD_MINE ? "Yours" : "OFF");
     }
 
     private ButtonWidget presetButton;
@@ -102,6 +109,7 @@ public class PathTracerOptionsScreen extends Screen {
             }
             case 2 -> { pt.denoise = !pt.denoise; b.text = denoiseText(); }
             case 8 -> { pt.entityShadows = !pt.entityShadows; b.text = mobText(); }
+            case 13 -> { pt.heldLights = (pt.heldLights + 2) % 3; b.text = heldText(); } // Everyone -> Yours -> OFF
             case 12 -> {
                 PathTracer.Preset p = pt.preset();
                 PathTracer.Preset[] all = PathTracer.Preset.values();
@@ -120,6 +128,7 @@ public class PathTracerOptionsScreen extends Screen {
                 pt.cloudShadows = PathTracer.DEFAULT_CLOUD_SHADOWS;
                 pt.traceDistance = 0;
                 pt.hardwareRt = true;
+                pt.heldLights = PathTracer.HELD_EVERYONE;
                 this.init(); // rebuild the widgets so they show the new values
             }
             case 200 -> {
@@ -135,9 +144,6 @@ public class PathTracerOptionsScreen extends Screen {
         this.renderBackground();
         this.drawCenteredTextWithShadow(this.textRenderer, "Path Tracer Settings", this.width / 2, 20, 0xFFFFFF);
         if (presetButton != null) presetButton.text = presetText(); // turns to "Custom" as soon as a slider moves
-        int y = this.height / 6 + 170;
-        this.drawCenteredTextWithShadow(this.textRenderer, "Presets set the look, light, cloud shadows and mobs.", this.width / 2, y, 0xA0A0A0);
-        this.drawCenteredTextWithShadow(this.textRenderer, "Hotkeys: F7 path tracer, F9 denoiser, F10 look.", this.width / 2, y + 11, 0xA0A0A0);
         super.render(mouseX, mouseY, delta);
     }
 }

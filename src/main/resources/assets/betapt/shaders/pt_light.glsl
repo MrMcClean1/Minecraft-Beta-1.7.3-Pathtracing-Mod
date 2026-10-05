@@ -144,7 +144,51 @@ vec3 blockLights(vec3 p, vec3 n) {
     return contrib * s.transmit * (wSum / float(M)) / chosenPHat;
 }
 
+// One bounce: sky light, or light reflected off whatever the bounce ray hits.
+vec3 bounceLight(vec3 p, vec3 n) {
+    vec3 indirect = vec3(0.0);
+    vec3 bdir = cosineSample(n);
+    Hit b;
+    if ((uDebugMask & 4) == 0) b = traceRay(p + n * 1e-3, bdir, 96.0, false);
+    if ((uDebugMask & 4) != 0) {
+    } else if (!b.hit) {
+        // Beta's sky blue is very saturated; as light on the ground it reads too blue
+        // (grey-blue sand at sunset), so the light it casts is partly desaturated.
+        vec3 sky = skyRadiance(bdir);
+        sky = mix(vec3(dot(sky, vec3(0.2126, 0.7152, 0.0722))), sky, uSkySat);
+        indirect = sky * (0.25 + 0.75 * uDaylight) * mix(1.0, uSkyFill, uDaylight) * b.transmit
+                 * (1.0 - 0.4 * uCloudShadow * cloudCover(p, bdir)); // clouds dim the sky light a little too
+    } else {
+        vec3 bp = p + n * 1e-3 + bdir * b.t;
+        vec3 bn = b.n;
+        if (dot(bn, bdir) > 0.0) bn = -bn;
+        indirect = (emission(b.id) * b.albedo * 1.5 * b.glow + b.albedo * ((uDebugMask & 8) == 0 ? sunAndMoon(bp, bn, 128.0) : vec3(0.0))) * b.transmit;
+    }
+    return indirect;
+}
+
+#ifdef PT_PROBE
+// The light reaching the player's hand (OpenGL only): 64 samples of the same light a surface there would
+// get, averaged. Beta draws the hand and held item, and uses this to colour them (PathTracer.handLight).
+shared vec3 probeSum[64];
+void probeMain() {
+    uint i = gl_LocalInvocationIndex;
+    rngState = pcg(i * 9781u + uint(uFrame) * 6271u) | 1u;
+    vec3 p = uCamFrac + uProbeOffset, n = uProbeNormal;
+    probeSum[i] = sunAndMoon(p, n, 256.0) + blockLights(p, n) + bounceLight(p, n) + vec3(uAmbient);
+    barrier();
+    if (i == 0u) {
+        vec3 sum = vec3(0.0);
+        for (int k = 0; k < 64; k++) sum += probeSum[k];
+        probeOut = vec4(sum / 64.0, 1.0);
+    }
+}
+#endif
+
 void main() {
+#ifdef PT_PROBE
+    if (uProbeOnly != 0) { probeMain(); return; }
+#endif
     ivec2 px = ivec2(gl_GlobalInvocationID.xy);
     if (px.x >= uResolution.x || px.y >= uResolution.y) return;
     rngState = pcg(uint(px.x) * 1973u + uint(px.y) * 9277u + uint(uFrame) * 26699u) | 1u;
@@ -164,32 +208,14 @@ void main() {
         vec3 p = uCamFrac + d * h.t;
         vec3 n = h.n;
         if (dot(n, d) > 0.0) n = -n; // plants: face the camera
-        vec3 emit = emission(h.id) * h.albedo * 1.5 * h.glow;
+        vec3 emit = emission(h.id) * h.albedo * 1.5 * h.glow; // glow follows the texture: a torch's flame shines, its stick doesn't
         // lava as seen: a quarter as bright as the light it gives off, so it stays orange instead of
         // blowing out to white (worst at night, when the exposure opens up); the light it casts is unchanged
-        if (h.id == 10u || h.id == 11u) emit *= 0.25; // glow follows the texture: a torch's flame shines, its stick doesn't
+        if (h.id == 10u || h.id == 11u) emit *= 0.25;
         vec3 direct = ((uDebugMask & 1) == 0 ? sunAndMoon(p, n, 256.0) : vec3(0.0))
                     + ((uDebugMask & 2) == 0 ? blockLights(p, n) : vec3(0.0));
 
-        // one bounce: sky light, or light reflected off whatever the bounce ray hits
-        vec3 bdir = cosineSample(n);
-        vec3 indirect = vec3(0.0);
-        Hit b;
-        if ((uDebugMask & 4) == 0) b = traceRay(p + n * 1e-3, bdir, 96.0, false);
-        if ((uDebugMask & 4) != 0) {
-        } else if (!b.hit) {
-            // Beta's sky blue is very saturated; as light on the ground it reads too blue
-            // (grey-blue sand at sunset), so the light it casts is partly desaturated.
-            vec3 sky = skyRadiance(bdir);
-            sky = mix(vec3(dot(sky, vec3(0.2126, 0.7152, 0.0722))), sky, uSkySat);
-            indirect = sky * (0.25 + 0.75 * uDaylight) * mix(1.0, uSkyFill, uDaylight) * b.transmit
-                     * (1.0 - 0.4 * uCloudShadow * cloudCover(p, bdir)); // clouds dim the sky light a little too
-        } else {
-            vec3 bp = p + n * 1e-3 + bdir * b.t;
-            vec3 bn = b.n;
-            if (dot(bn, bdir) > 0.0) bn = -bn;
-            indirect = (emission(b.id) * b.albedo * 1.5 * b.glow + b.albedo * ((uDebugMask & 8) == 0 ? sunAndMoon(bp, bn, 128.0) : vec3(0.0))) * b.transmit;
-        }
+        vec3 indirect = bounceLight(p, n);
 
         // Beta-faithful floor: a little light everywhere so caves and nights stay playable
         vec3 ambient = vec3(uAmbient);
