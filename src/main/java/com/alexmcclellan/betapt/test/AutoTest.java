@@ -495,8 +495,10 @@ public final class AutoTest {
                 if (now >= stageEndNanos) {
                     if (stage == Stage.FLASH_PT) {
                         screenshot(mc, "mobs-flash-pt");
-                        // M8c: the same mobs from the Vulkan tracer
+                        // M8c: the same mobs from the Vulkan tracer; M9: with every reflection on (metal blocks at the back)
                         PathTracer.INSTANCE.view = PathTracer.View.VULKAN;
+                        savedReflections = PathTracer.INSTANCE.reflections;
+                        PathTracer.INSTANCE.reflections = PathTracer.REFLECT_ALL;
                         next(Stage.FLASH_VK, 2.0);
                     } else if (stage == Stage.FLASH_VK) {
                         if (PathTracer.INSTANCE.view == PathTracer.View.VULKAN) {
@@ -506,6 +508,7 @@ public final class AutoTest {
                         // same scene at midnight: lava and torch light, with a torch in your hand
                         savedHandStack = mc.player.inventory.main[mc.player.inventory.selectedSlot];
                         mc.player.inventory.main[mc.player.inventory.selectedSlot] = new net.minecraft.item.ItemStack(50, 1, 0);
+                        PathTracer.INSTANCE.reflections = savedReflections;
                         next(Stage.LAVA_NIGHT_VK, 2.0);
                     } else if (stage == Stage.LAVA_NIGHT_VK) {
                         screenshot(mc, "lava-night-vk");
@@ -762,6 +765,11 @@ public final class AutoTest {
         put.accept(new int[]{X.applyAsInt(8, -4), y1 + 1, Z.applyAsInt(8, -4)}, new int[]{34, 1});   // its head
         put.accept(new int[]{X.applyAsInt(6, 4), y1, Z.applyAsInt(6, 4)}, new int[]{64, 0});         // door, lower half
         put.accept(new int[]{X.applyAsInt(6, 4), y1 + 1, Z.applyAsInt(6, 4)}, new int[]{64, 8});     // upper half
+        // M9: shiny blocks for the reflection shots: diamond, gold | iron, obsidian
+        put.accept(new int[]{X.applyAsInt(5, -5), gy + 1, Z.applyAsInt(5, -5)}, new int[]{57, 0});
+        put.accept(new int[]{X.applyAsInt(5, -4), gy + 1, Z.applyAsInt(5, -4)}, new int[]{41, 0});
+        put.accept(new int[]{X.applyAsInt(5, 4), gy + 1, Z.applyAsInt(5, 4)}, new int[]{42, 0});
+        put.accept(new int[]{X.applyAsInt(5, 5), gy + 1, Z.applyAsInt(5, 5)}, new int[]{49, 0});
         // a small lava pool sunk into the floor (stone underneath so it can't run out of the platform)
         for (int col = -2; col <= -1; col++) {
             int x = X.applyAsInt(2, col), z = Z.applyAsInt(2, col);
@@ -1062,7 +1070,7 @@ public final class AutoTest {
     private static boolean savedMobShadows = true;
     private static boolean savedHardwareRt = true;
     private static net.minecraft.item.ItemStack savedHandStack;
-    private static int savedHandMode, savedDenoiser;
+    private static int savedHandMode, savedDenoiser, savedReflections;
     private static final double[] dnLum = new double[3];
 
     /** Average brightness (0..255) of the middle 512 x 512 pixels of what's on screen now. */
