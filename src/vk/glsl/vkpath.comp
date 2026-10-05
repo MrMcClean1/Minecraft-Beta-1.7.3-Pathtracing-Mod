@@ -59,6 +59,7 @@ layout(set = 0, binding = 13) uniform sampler2DArray uSkins; // every 64 x 32 mo
 #define uSkyFill      P.v[8].w
 #define uJitter       P.v[9].xy
 #define uCloudShadow  P.v[9].z
+#define uLavaGlow     P.v[9].w
 #define uCloud        P.v[10]
 #define uResolution   P.iv[0].xy
 #define uFrame        P.iv[0].z
