@@ -146,6 +146,9 @@ struct Hit {
     uint  ent;      // 0 = the world, else 1 + index of the mob hit (its motion, for the denoiser and FSR)
     uint  tile;     // M9: atlas tile and position on it at the hit, for PBR maps (tile >= 256: none)
     vec2  uv;
+    bool  glass;    // M9: a camera ray went through a clear glass pixel (first one): where, and its face
+    float glassT;
+    vec3  glassN;
 };
 
 bool hitBox(vec3 o, vec3 invD, vec3 bmin, vec3 bmax, float tMin, float tMaxV, out float tHit, out vec3 n) {
@@ -258,6 +261,7 @@ bool traceEntities(vec3 o, vec3 d, inout float maxT, out vec3 n, out vec3 albedo
 Hit trace(vec3 o, vec3 d, float maxT, bool primary) {
     Hit h;
     h.hit = false; h.t = maxT; h.n = vec3(0, 1, 0); h.albedo = vec3(0); h.glow = 0.0; h.id = 0u; h.cell = ivec3(0); h.ent = 0u; h.tile = 65535u; h.uv = vec2(0.0);
+    h.glass = false; h.glassT = 0.0; h.glassN = vec3(0, 1, 0);
     h.transmit = vec3(1.0); h.water = false; h.waterColor = vec3(0); h.waterAlpha = 0.0; h.waterT = 0.0;
 
     d += vec3(equal(d, vec3(0.0))) * 1e-7;
@@ -441,6 +445,9 @@ Hit trace(vec3 o, vec3 d, float maxT, bool primary) {
                         h.glow = flame ? smoothstep(0.55, 0.85, max(tex.r, max(tex.g, tex.b))) : 1.0;
                         break; // done walking; a mob in front of this block is still checked below
                     }
+                } else if (primary && id == 20u && !h.glass) {
+                    // M9: the clear part of glass lets the ray through, but still reflects a little (main())
+                    h.glass = true; h.glassT = tHit; h.glassN = n;
                 }
             }
         }

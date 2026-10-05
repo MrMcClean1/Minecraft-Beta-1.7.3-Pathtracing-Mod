@@ -800,6 +800,14 @@ public final class AutoTest {
         put.accept(new int[]{X.applyAsInt(5, -4), gy + 1, Z.applyAsInt(5, -4)}, new int[]{41, 0});
         put.accept(new int[]{X.applyAsInt(5, 4), gy + 1, Z.applyAsInt(5, 4)}, new int[]{42, 0});
         put.accept(new int[]{X.applyAsInt(5, 5), gy + 1, Z.applyAsInt(5, 5)}, new int[]{49, 0});
+        // M9: two glass blocks in front of the creeper (the clear part reflects) and a small water pool on the right
+        put.accept(new int[]{X.applyAsInt(2, 0), gy + 1, Z.applyAsInt(2, 0)}, new int[]{20, 0});
+        put.accept(new int[]{X.applyAsInt(2, 1), gy + 1, Z.applyAsInt(2, 1)}, new int[]{20, 0});
+        for (int col = 3; col <= 4; col++) {
+            int x = X.applyAsInt(2, col), z = Z.applyAsInt(2, col);
+            put.accept(new int[]{x, gy, z}, new int[]{9, 0});
+            put.accept(new int[]{x, gy - 1, z}, new int[]{1, 0});
+        }
         // a small lava pool sunk into the floor (stone underneath so it can't run out of the platform)
         for (int col = -2; col <= -1; col++) {
             int x = X.applyAsInt(2, col), z = Z.applyAsInt(2, col);

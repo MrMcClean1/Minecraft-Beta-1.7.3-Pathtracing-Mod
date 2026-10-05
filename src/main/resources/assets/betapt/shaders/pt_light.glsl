@@ -199,6 +199,43 @@ void probeMain() {
 }
 #endif
 
+// M9: steady light for reflections. A mirror shows its reflection sharp and undenoised, so the light at
+// the reflected spot must not flicker: the sun without the soft-shadow jitter, and the two torches (of the 16
+// nearest) that give the most there, each with a shadow ray, instead of a random pick.
+vec3 sunSteady(vec3 p, vec3 n) {
+    bool day = uSunDir.y > -0.1;
+    vec3 dir = day ? uSunDir : -uSunDir, light = day ? sunLight() : moonLight();
+    float cosN = dot(n, dir);
+    if (cosN <= 0.0 || max(light.r, light.b) <= 0.0) return vec3(0.0);
+    Hit s = traceShadow(p + n * 1e-3, dir, 128.0);
+    if (s.hit) return vec3(0.0);
+    float k = day ? mix(uLowSunK, 1.0, smoothstep(0.1, 0.5, uSunDir.y)) : 1.0;
+    return light * s.transmit * pow(cosN, k) * (1.0 - uCloudShadow * cloudCover(p, dir));
+}
+vec3 lightsSteady(vec3 p, vec3 n) {
+    int best[2] = int[](-1, -1);
+    float bw[2] = float[](0.0, 0.0);
+    for (int k = 0; k < min(uLightCount, 16); k++) {
+        vec4 L = lights[k];
+        vec3 toL = L.xyz + vec3(0.5, 0.45, 0.5) - p;
+        float d2 = max(dot(toL, toL), 0.25);
+        float w = dot(emission(uint(L.w)), vec3(0.3, 0.6, 0.1)) * max(dot(n, toL * inversesqrt(d2)), 0.0) / (d2 + 1.0);
+        if (w > bw[0]) { bw[1] = bw[0]; best[1] = best[0]; bw[0] = w; best[0] = k; }
+        else if (w > bw[1]) { bw[1] = w; best[1] = k; }
+    }
+    vec3 sum = vec3(0.0);
+    for (int j = 0; j < 2; j++) {
+        if (best[j] < 0) continue;
+        vec4 L = lights[best[j]];
+        vec3 toL = L.xyz + vec3(0.5, 0.45, 0.5) - p;
+        float dist = length(toL);
+        vec3 l = toL / dist;
+        Hit s = traceShadow(p + n * 1e-3, l, max(dist - 0.6, 0.0));
+        if (!s.hit) sum += emission(uint(L.w)) * max(dot(n, l), 0.0) / (max(dist * dist, 0.25) + 1.0) * s.transmit;
+    }
+    return sum;
+}
+
 // M9: what a reflection ray sees: the sky (with the sun), or the surface it hits lit by the sun, nearby
 // torches and a rough share of sky light (no bounce of its own, to keep it cheap and steady).
 vec3 reflectedLight(vec3 p, vec3 r) {
@@ -207,7 +244,7 @@ vec3 reflectedLight(vec3 p, vec3 r) {
     vec3 bp = p + r * b.t, bn = b.n;
     if (dot(bn, r) > 0.0) bn = -bn;
     vec3 sky = skyRadiance(vec3(0, 1, 0)) * (0.25 + 0.75 * uDaylight) * mix(1.0, uSkyFill, uDaylight) * 0.6;
-    vec3 L = sunAndMoon(bp, bn, 128.0) + blockLights(bp, bn) + sky + vec3(uAmbient);
+    vec3 L = sunSteady(bp, bn) + lightsSteady(bp, bn) + sky + vec3(uAmbient);
     vec3 glow = emission(b.id) * b.albedo * 1.5 * b.glow;
     if (b.id == 10u || b.id == 11u) return b.albedo * uLavaGlow * b.transmit; // lava: only its own glow
     return (b.albedo * L + glow) * b.transmit;
@@ -349,6 +386,15 @@ void main() {
             extra = extra * (1.0 - F) + F * R;
             if (!h.hit) skyFog.rgb = skyFog.rgb * (1.0 - F) + F * R;
         }
+    }
+    // M9: the clear part of glass reflects a little too (4% straight on, much more at a glancing angle)
+    if (h.glass && uReflections >= 1 && (!h.hit || h.glassT < h.t)) {
+        vec3 gnm = dot(h.glassN, d) > 0.0 ? -h.glassN : h.glassN;
+        float F = fresnel(0.04, dot(-d, gnm));
+        vec3 R = reflectedLight(uCamFrac + d * h.glassT + gnm * 1e-3, reflect(d, gnm));
+        albedo *= 1.0 - F;
+        extra = extra * (1.0 - F) + F * R;
+        if (!h.hit) skyFog.rgb = skyFog.rgb * (1.0 - F) + F * R;
     }
 
     imageStore(outLight, px, vec4(max(light, vec3(0.0)), 1.0));
