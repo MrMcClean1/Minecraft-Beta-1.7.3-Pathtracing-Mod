@@ -58,7 +58,7 @@ public final class VkLive extends VkBase {
     private int width, height;
     private final long[] outImage = new long[OUTPUTS], outView = new long[OUTPUTS];
     private final int[] glTex = new int[OUTPUTS], glMem = new int[OUTPUTS];
-    private long atlasImage, atlasView, cloudImage, cloudView, sampler;
+    private long atlasImage, atlasView, cloudImage, cloudView, sampler, pbrSImage, pbrSView, pbrNImage, pbrNView;
     private long setLayout, pipeLayout, module, pipeline, pool, set, queries;
     private long[] params, lightBuf, chunkTable, instBuf, tlas, tlasScratch, chunkScratch;
     private long tlasScratchAddr, chunkScratchAddr, chunkScratchSize;
@@ -182,6 +182,12 @@ public final class VkLive extends VkBase {
         atlasView = imageView(atlasImage);
         cloudImage = sampledImage(256, 256, (int[]) in.get("clouds"));
         cloudView = imageView(cloudImage);
+        // M9: LabPBR maps (atlas-sized) or a 1x1 "none"
+        int[] ps = (int[]) in.get("atlasS"), pn = (int[]) in.get("atlasN");
+        pbrSImage = ps.length == aw * ah ? sampledImage(aw, ah, ps) : sampledImage(1, 1, ps);
+        pbrSView = imageView(pbrSImage);
+        pbrNImage = pn.length == aw * ah ? sampledImage(aw, ah, pn) : sampledImage(1, 1, pn);
+        pbrNView = imageView(pbrNImage);
 
         try (MemoryStack stack = MemoryStack.stackPush()) {
             LongBuffer lp = stack.mallocLong(1);
@@ -379,7 +385,7 @@ public final class VkLive extends VkBase {
                     VK_DESCRIPTOR_TYPE_STORAGE_IMAGE, VK_DESCRIPTOR_TYPE_STORAGE_IMAGE, VK_DESCRIPTOR_TYPE_STORAGE_IMAGE, VK_DESCRIPTOR_TYPE_STORAGE_IMAGE,
                     VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER,
                     VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, VK_DESCRIPTOR_TYPE_STORAGE_IMAGE,
-                    VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER};
+                    VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER};
             VkDescriptorSetLayoutBinding.Buffer b = VkDescriptorSetLayoutBinding.calloc(types.length, stack);
             VkDescriptorPoolSize.Buffer sizes = VkDescriptorPoolSize.calloc(types.length, stack);
             for (int i = 0; i < types.length; i++) {
@@ -432,6 +438,10 @@ public final class VkLive extends VkBase {
                     .pBufferInfo(VkDescriptorBufferInfo.calloc(1, stack).buffer(chunkTable[0]).range(VK_WHOLE_SIZE));
             w.get(10).sType$Default().dstSet(set).dstBinding(10).descriptorCount(1).descriptorType(types[10])
                     .pImageInfo(VkDescriptorImageInfo.calloc(1, stack).sampler(sampler).imageView(atlasView).imageLayout(VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL));
+            w.get(14).sType$Default().dstSet(set).dstBinding(14).descriptorCount(1).descriptorType(types[14])
+                    .pImageInfo(VkDescriptorImageInfo.calloc(1, stack).sampler(sampler).imageView(pbrSView).imageLayout(VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL));
+            w.get(15).sType$Default().dstSet(set).dstBinding(15).descriptorCount(1).descriptorType(types[15])
+                    .pImageInfo(VkDescriptorImageInfo.calloc(1, stack).sampler(sampler).imageView(pbrNView).imageLayout(VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL));
             w.get(13).sType$Default().dstSet(set).dstBinding(13).descriptorCount(1).descriptorType(types[13])
                     .pImageInfo(VkDescriptorImageInfo.calloc(1, stack).sampler(sampler).imageView(skinView).imageLayout(VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL));
             w.get(11).sType$Default().dstSet(set).dstBinding(11).descriptorCount(1).descriptorType(types[11])
@@ -803,8 +813,8 @@ public final class VkLive extends VkBase {
             if (pipeLayout != 0) vkDestroyPipelineLayout(device, pipeLayout, null);
             if (setLayout != 0) vkDestroyDescriptorSetLayout(device, setLayout, null);
             if (sampler != 0) vkDestroySampler(device, sampler, null);
-            for (long v : new long[]{atlasView, cloudView}) if (v != 0) vkDestroyImageView(device, v, null);
-            for (long i : new long[]{atlasImage, cloudImage}) if (i != 0) vkDestroyImage(device, i, null);
+            for (long v : new long[]{atlasView, cloudView, pbrSView, pbrNView}) if (v != 0) vkDestroyImageView(device, v, null);
+            for (long i : new long[]{atlasImage, cloudImage, pbrSImage, pbrNImage}) if (i != 0) vkDestroyImage(device, i, null);
             for (int i = 0; i < OUTPUTS; i++) {
                 if (outView[i] != 0) vkDestroyImageView(device, outView[i], null);
                 if (outImage[i] != 0) vkDestroyImage(device, outImage[i], null);

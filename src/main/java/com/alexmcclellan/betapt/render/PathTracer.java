@@ -34,11 +34,14 @@ public final class PathTracer {
     /** M9 reflections: 0 off, 1 water and glass, 2 also metal blocks, diamond and obsidian. */
     public int reflections = REFLECT_WATER;
     public static final int REFLECT_OFF = 0, REFLECT_WATER = 1, REFLECT_ALL = 2;
+    /** LabPBR maps are used when the texture pack has them and reflections aren't off. */
+    public boolean pbrActive() { return BlockPalette.hasPbr() && reflections != REFLECT_OFF; }
     private static final int GRID = 16 * 8 * 16;
     private final float[] gridBright = new float[GRID], gridOpen = new float[GRID];
     private final int[] gridOrigin = new int[3], pendingOrigin = new int[3];
     private boolean gridValid, pendingGrid;
     private float lavaGlow = 1.5f;
+    private Object lastPack;
     public boolean particleLightActive() { return particleLight && active() && pathView() && gridValid; }
 
     /** Brightness Beta should draw a particle or raindrop at this world spot with (0..1), or -1 if unknown. */
@@ -525,6 +528,11 @@ public final class PathTracer {
     public void renderFrame(Minecraft mc, float tickDelta) {
         if (program == 0 && !broken) init(mc);
         if (broken) return;
+        // M9: a different texture pack: new block colours and LabPBR maps, and Vulkan reopens with them
+        if (mc.texturePacks.selected != lastPack) {
+            if (lastPack != null) { palette.build(mc); VkBridge.reopen(); }
+            lastPack = mc.texturePacks.selected;
+        }
         int dw = mc.displayWidth, dh = mc.displayHeight;
         float scale = upscaler == UPSCALER_OFF ? 1f : Math.max(0.25f, Math.min(1f, renderScale));
         int iw = Math.max(16, Math.round(dw * scale)), ih = Math.max(16, Math.round(dh * scale));
@@ -557,6 +565,7 @@ public final class PathTracer {
             readHandProbe();
             GL20.glUniform1f(loc(pathProgram, "uLavaGlow"), lavaGlow);
             GL20.glUniform1i(loc(pathProgram, "uReflections"), reflections);
+            GL20.glUniform1i(loc(pathProgram, "uPbr"), pbrActive() ? 1 : 0);
             GL20.glUniform1i(loc(pathProgram, "uLightCount"), voxels.lightCount);
             GL20.glUniform1i(loc(pathProgram, "uFrame"), frameIndex++);
             GL20.glUniform1i(loc(pathProgram, "uDebugMask"), debugMask);
@@ -743,6 +752,8 @@ public final class PathTracer {
         GL20.glUniform1f(loc(p, "uFogEnd"), viewDist);
 
         int terrain = mc.textureManager.getTextureId("/terrain.png");
+        bindTexture(8, GL11.GL_TEXTURE_2D, palette.pbrSpecular());
+        bindTexture(9, GL11.GL_TEXTURE_2D, palette.pbrNormal());
         bindTexture(2, GL11.GL_TEXTURE_2D, terrain);
         GL20.glUniform1i(loc(p, "uTileSize"), Math.max(1, GL11.glGetTexLevelParameteri(GL11.GL_TEXTURE_2D, 0, GL11.GL_TEXTURE_WIDTH) / 16));
         bindTexture(1, GL12.GL_TEXTURE_3D, voxels.texture());
@@ -930,6 +941,7 @@ public final class PathTracer {
         iv[0] = width; iv[1] = height; // in case the program left them out
         iv[8] = cur;                   // which of Vulkan's two geometry pictures is "this frame"
         iv[9] = reflections;
+        iv[10] = pbrActive() ? 1 : 0;
         // mobs: the boxes uploaded for this frame just above (none when traced mobs are off)
         int mobCount = entityCount > 0 ? EntityCapture.lastUploadedCount() : 0;
         int[] tex = VkBridge.liveTrace(mc, voxels, blocks.cpuInfo, blocks.cpuBoxes, width, height, f, iv, voxels.lightFloats(),

@@ -209,8 +209,27 @@ vec3 reflectedLight(vec3 p, vec3 r) {
     vec3 sky = skyRadiance(vec3(0, 1, 0)) * (0.25 + 0.75 * uDaylight) * mix(1.0, uSkyFill, uDaylight) * 0.6;
     vec3 L = sunAndMoon(bp, bn, 128.0) + blockLights(bp, bn) + sky + vec3(uAmbient);
     vec3 glow = emission(b.id) * b.albedo * 1.5 * b.glow;
-    if (b.id == 10u || b.id == 11u) glow = b.albedo * uLavaGlow;
+    if (b.id == 10u || b.id == 11u) return b.albedo * uLavaGlow * b.transmit; // lava: only its own glow
     return (b.albedo * L + glow) * b.transmit;
+}
+
+// M9 LabPBR: one texel of a PBR map, same tile and position as the colour texture
+vec4 pbrTexel(sampler2D s, uint tile, vec2 uv) {
+    int ts = max(textureSize(s, 0).x / 16, 1);
+    ivec2 t = ivec2(int(tile & 15u), int(tile >> 4)) * ts;
+    return texelFetch(s, t + clamp(ivec2(floor(uv * float(ts))), ivec2(0), ivec2(ts - 1)), 0);
+}
+// The texture's right (T) and down (B) directions on a block face, as faceUV lays textures out.
+bool faceFrame(vec3 n, out vec3 T, out vec3 B) {
+    vec3 a = abs(n);
+    T = vec3(1, 0, 0); B = vec3(0, -1, 0);
+    if (max(a.x, max(a.y, a.z)) < 0.99) return false;    // plants and tilted parts: no bump
+    if (a.y > 0.99) { T = vec3(1, 0, 0); B = vec3(0, 0, 1); }
+    else if (n.z < 0.0 && a.z > 0.99) T = vec3(-1, 0, 0);
+    else if (a.z > 0.99) T = vec3(1, 0, 0);
+    else if (n.x < 0.0) T = vec3(0, 0, 1);
+    else T = vec3(0, 0, -1);
+    return true;
 }
 
 // A direction near the mirror direction r, spread by roughness (cheap glossy lobe), kept above the surface.
@@ -242,8 +261,26 @@ void main() {
         skyFog = vec4(extra, 1.0);
     } else {
         vec3 p = uCamFrac + d * h.t;
-        vec3 n = h.n;
-        if (dot(n, d) > 0.0) n = -n; // plants: face the camera
+        vec3 gn = h.n;
+        if (dot(gn, d) > 0.0) gn = -gn; // plants: face the camera
+        vec3 n = gn;                    // the normal light sees (bumped by a LabPBR normal map); gn goes to the denoiser
+        vec4 m = material(h.id);
+        vec3 pbrGlow = vec3(0.0);
+        if (uPbr != 0 && h.tile < 256u) {
+            vec3 T, B;
+            vec4 nm = pbrTexel(uAtlasN, h.tile, h.uv);
+            if (faceFrame(gn, T, B)) {
+                // LabPBR normals: red = right, green = down the texture (DirectX style), z rebuilt
+                vec2 xy = nm.rg * 2.0 - 1.0;
+                vec3 bn = normalize(T * xy.x + B * xy.y + gn * sqrt(max(0.0, 1.0 - dot(xy, xy))));
+                if (dot(bn, -d) > 0.0) n = bn;
+            }
+            vec4 sp = pbrTexel(uAtlasS, h.tile, h.uv);
+            float g = sp.g * 255.0;
+            // red: perceptual smoothness; green: F0 (0..229), 230+ = metal; alpha: glow (255 = none)
+            if (sp.r > 0.0 || g > 0.5) m = vec4(pow(1.0 - sp.r, 2.0), g >= 229.5 ? 1.0 : sp.g, g >= 229.5 ? 1.0 : 0.0, 1.0);
+            if (sp.a < 0.999) pbrGlow = h.albedo * sp.a * 3.0;
+        }
         vec3 emit = emission(h.id) * h.albedo * 1.5 * h.glow; // glow follows the texture: a torch's flame shines, its stick doesn't
         // lava as seen: its own texture colours at about 90% after exposure (uLavaGlow = 0.9 / last frame's
         // exposure). Any brighter and the red channel overflows, the tone mapper blends it toward white, and
@@ -261,24 +298,33 @@ void main() {
         // lava) would take the denoiser many frames to average away. Cap them.
         float lum = dot(light, vec3(0.2126, 0.7152, 0.0722));
         if (lum > 12.0) light *= 12.0 / lum;
+        // lava shows only its own glow: sunlight on top of it pushed it past white at midday
+        if (h.id == 10u || h.id == 11u) light = vec3(0.0);
         albedo = h.albedo * h.transmit;
-        extra = emit * h.transmit;
+        extra = (emit + pbrGlow) * h.transmit;
 
-        // M9 reflections (Reflections setting: 1 = water and glass, 2 = also metals, diamond, obsidian)
-        vec4 m = material(h.id);
+        // M9 reflections (Reflections setting: 1 = water and glass, 2 = also metals, diamond, obsidian;
+        // a LabPBR pack's surfaces count as 1)
         if (m.x < 0.9 && float(uReflections) >= m.w) {
             vec3 r = glossy(reflect(d, n), n, m.x);
-            vec3 R = reflectedLight(p + n * 1e-3, r);
+            vec3 R = reflectedLight(p + gn * 1e-3, r);
             if (m.z > 0.5) {
                 // metal: mostly mirror, tinted by its own colour (albedo), so it stays in the denoised light
                 light = mix(light, R, 0.8);
             } else {
                 float F = fresnel(m.y, dot(-d, n));
-                light *= 1.0 - F;
-                extra += F * R * h.transmit;
+                if (m.x > 0.15) {
+                    // a blurry reflection is grainy: send it through the denoiser with the rest of the light
+                    light = light * (1.0 - F) + F * R / max(h.albedo, vec3(0.05));
+                    float l2 = dot(light, vec3(0.2126, 0.7152, 0.0722));
+                    if (l2 > 12.0) light *= 12.0 / l2;
+                } else {
+                    light *= 1.0 - F;
+                    extra += F * R * h.transmit;
+                }
             }
         }
-        geom = vec4(octEncode(n), h.t, 1.0 + float(h.ent)); // w: 0 sky, 1 world, 2+ a mob (which one: its motion)
+        geom = vec4(octEncode(gn), h.t, 1.0 + float(h.ent)); // w: 0 sky, 1 world, 2+ a mob (which one: its motion)
 
         float fog = clamp((h.t - uFogStart) / (uFogEnd - uFogStart), 0.0, 1.0);
         skyFog = vec4(skyRadiance(d), fog);
