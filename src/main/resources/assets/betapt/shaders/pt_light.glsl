@@ -223,10 +223,10 @@ void main() {
         vec3 n = h.n;
         if (dot(n, d) > 0.0) n = -n; // plants: face the camera
         vec3 emit = emission(h.id) * h.albedo * 1.5 * h.glow; // glow follows the texture: a torch's flame shines, its stick doesn't
-        // lava as seen: its own texture colours, about as bright as a sunlit surface. Any brighter and the
-        // red channel overflows, the tone mapper blends it toward white, and it turns pink (worst at night,
-        // when the exposure opens up). The light it casts is unchanged.
-        if (h.id == 10u || h.id == 11u) emit = h.albedo * 1.5;
+        // lava as seen: its own texture colours at about 90% after exposure (uLavaGlow = 0.9 / last frame's
+        // exposure). Any brighter and the red channel overflows, the tone mapper blends it toward white, and
+        // it turns pink, worst at night when the exposure opens up. The light it casts is unchanged.
+        if (h.id == 10u || h.id == 11u) emit = h.albedo * uLavaGlow;
         vec3 direct = ((uDebugMask & 1) == 0 ? sunAndMoon(p, n, 256.0) : vec3(0.0))
                     + ((uDebugMask & 2) == 0 ? blockLights(p, n) : vec3(0.0));
 
