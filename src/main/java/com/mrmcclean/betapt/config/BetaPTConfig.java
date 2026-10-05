@@ -27,6 +27,8 @@ public final class BetaPTConfig {
     public static double autotestWarmupSeconds = 3;
     public static double autotestSampleSeconds = 5;
     public static boolean autotestQuit = true;
+    /** host:port of a b1.7.3 server the autotest joins at the end to check multiplayer; empty = skip. */
+    public static String autotestServer = "";
     public static boolean autotestFullscreen = false; // switch to fullscreen (native monitor resolution) for the test
 
     private BetaPTConfig() {}
@@ -61,6 +63,7 @@ public final class BetaPTConfig {
         autotestWarmupSeconds = Double.parseDouble(p.getProperty("autotest.warmupSeconds", Double.toString(autotestWarmupSeconds)).trim());
         autotestSampleSeconds = Double.parseDouble(p.getProperty("autotest.sampleSeconds", Double.toString(autotestSampleSeconds)).trim());
         autotestQuit = bool(p, "autotest.quit", autotestQuit);
+        autotestServer = p.getProperty("autotest.server", autotestServer).trim();
         autotestFullscreen = bool(p, "autotest.fullscreen", autotestFullscreen);
         BetaPT.LOGGER.info("Loaded {} (autotest={})", file, autotest);
     }

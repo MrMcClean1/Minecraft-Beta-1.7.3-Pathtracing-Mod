@@ -33,6 +33,7 @@ public final class PtSettings {
             pt.denoise = Boolean.parseBoolean(p.getProperty("denoise", Boolean.toString(pt.denoise)));
             pt.renderScale = clamp(Float.parseFloat(p.getProperty("renderScale", Float.toString(pt.renderScale))), 0.5f, 1f);
             pt.entityShadows = Boolean.parseBoolean(p.getProperty("mobShadows", Boolean.toString(pt.entityShadows)));
+            pt.hardwareRt = Boolean.parseBoolean(p.getProperty("hardwareRt", Boolean.toString(pt.hardwareRt)));
             String up = p.getProperty("upscaler", "fsr");
             pt.upscaler = "basic".equalsIgnoreCase(up) ? PathTracer.UPSCALER_BASIC : "off".equalsIgnoreCase(up) ? PathTracer.UPSCALER_OFF : PathTracer.UPSCALER_FSR;
             pt.traceDistance = Math.max(0, Math.min(248, Integer.parseInt(p.getProperty("traceDistance", Integer.toString(pt.traceDistance)))));
@@ -57,6 +58,7 @@ public final class PtSettings {
         p.setProperty("cloudShadows", Float.toString(pt.cloudShadows));
         p.setProperty("traceDistance", Integer.toString(pt.traceDistance));
         p.setProperty("mobShadows", Boolean.toString(pt.entityShadows));
+        p.setProperty("hardwareRt", Boolean.toString(pt.hardwareRt));
         try {
             Files.createDirectories(file().getParent());
             try (Writer w = Files.newBufferedWriter(file())) {

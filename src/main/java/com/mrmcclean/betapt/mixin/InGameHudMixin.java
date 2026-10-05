@@ -47,7 +47,7 @@ public abstract class InGameHudMixin extends DrawContext {
             this.drawTextWithShadow(text, String.format("Voxels: %d/1024 chunks on GPU, %d uploads this frame, %d total",
                     pt.voxels.loadedSlots, pt.voxels.uploadsLastFrame, pt.voxels.totalUploads), 2, y += 10, info);
             String v = switch (pt.view) {
-                case PATH -> "path traced";
+                case PATH -> pt.vkActive ? "path traced on RT hardware (Vulkan)" : "path traced (OpenGL)";
                 case FLAT -> "flat (M3 look)";
                 case MAP_SURFACE -> "debug map, surface";
                 case MAP_CUTAWAY -> "debug map, cutaway at eye level";
@@ -56,7 +56,7 @@ public abstract class InGameHudMixin extends DrawContext {
             this.drawTextWithShadow(text, "View: " + v + " (F8 to switch), " + pt.voxels.lightCount + " light blocks nearby", 2, y += 10, info);
             this.drawTextWithShadow(text, "Denoiser: " + (pt.denoise ? "on" : "off") + " (F9 to switch), look: "
                     + Math.round(pt.realism * 100) + "% realistic (F10), brightness " + Math.round(pt.brightness * 100) + "%", 2, y += 10, info);
-            if (pt.view == PathTracer.View.VULKAN || com.mrmcclean.betapt.render.VkBridge.liveError != null)
+            if (pt.vkActive || com.mrmcclean.betapt.render.VkBridge.liveError != null)
                 this.drawTextWithShadow(text, com.mrmcclean.betapt.render.VkBridge.liveError != null
                         ? "Vulkan: " + com.mrmcclean.betapt.render.VkBridge.liveError
                         : String.format("Vulkan %.2f ms GPU, %.2f ms CPU, chunks %d sent / %d built", com.mrmcclean.betapt.render.VkBridge.liveGpuMs,

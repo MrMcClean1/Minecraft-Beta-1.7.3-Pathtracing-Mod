@@ -28,7 +28,7 @@ import java.util.Arrays;
  * comparison, writes a report to .minecraft/betapt/, and quits.
  */
 public final class AutoTest {
-    private enum Stage { WAIT_TITLE, LOADING, WARMUP, SAMPLE_PT, PROBE_PT, VK_PROBE, VK_LIVE, RAW_PT, MARKER_PLACED, MARKER_RESTORED, PAN_PT, SWEEP_PT, LOOK_PT, SWITCH_VANILLA, SAMPLE_VANILLA, SWEEP_VANILLA, GALLERY_VANILLA, GALLERY_PT, FLASH_PT, FLASH_VK, FLASH_VANILLA, MENU, DONE }
+    private enum Stage { WAIT_TITLE, LOADING, WARMUP, SAMPLE_PT, PROBE_PT, VK_PROBE, VK_LIVE, RAW_PT, MARKER_PLACED, MARKER_RESTORED, PAN_PT, SWEEP_PT, LOOK_PT, SWITCH_VANILLA, SAMPLE_VANILLA, SWEEP_VANILLA, GALLERY_VANILLA, GALLERY_PT, FLASH_PT, FLASH_VK, FLASH_VANILLA, MENU, MP_JOIN, MP_SETTLE, MP_LEAVE, DONE }
 
     // Times of day photographed in both renderers: Beta time 6000 is noon, 12000 sunset, 18000 midnight.
     private static final long[] SWEEP_TIMES = {6000, 12000, 12800, 18000, 23300};
@@ -190,6 +190,26 @@ public final class AutoTest {
     /** Called at the start of every game tick. */
     public static void onTick(Minecraft mc) {
         if (!BetaPTConfig.autotest) return;
+        long now = System.nanoTime();
+        if (stage == Stage.MP_JOIN) {
+            if (mc.world != null && mc.world.isRemote && mc.player != null) {
+                PathTracer.INSTANCE.enabled = true;
+                PathTracer.INSTANCE.view = PathTracer.View.VULKAN;
+                mpSamples.clear();
+                stage = Stage.MP_SETTLE;
+                stageEndNanos = now + 10_000_000_000L; // chunks arrive, Vulkan gets them, the denoiser settles
+            } else if (now >= stageEndNanos) {
+                report.append("  failed: couldn't join within 25 s (screen: ")
+                        .append(mc.currentScreen == null ? "none" : mc.currentScreen.getClass().getSimpleName()).append(")\n");
+                if (mc.world == null) mc.setScreen(new TitleScreen());
+                finish(mc);
+            }
+        } else if (stage == Stage.MP_LEAVE && now >= stageEndNanos) {
+            if (mc.world != null && mc.world.isRemote) mc.world.disconnect();
+            mc.setWorld(null);
+            mc.setScreen(new TitleScreen());
+            finish(mc);
+        }
         if (stage == Stage.WAIT_TITLE && mc.world == null && mc.currentScreen instanceof TitleScreen) {
             BetaPT.LOGGER.info("Autotest: opening world {} (seed {})", BetaPTConfig.autotestWorld, BetaPTConfig.autotestSeed);
             stage = Stage.LOADING;
@@ -206,6 +226,8 @@ public final class AutoTest {
     public static void afterWorld(Minecraft mc) {
         if (!BetaPTConfig.autotest || stage == Stage.DONE) return;
         PathTracer.INSTANCE.snapExposure = stage == Stage.SWEEP_PT || stage == Stage.LOOK_PT || stage == Stage.GALLERY_PT || stage == Stage.FLASH_PT || stage == Stage.FLASH_VK;
+        if (stage == Stage.MP_SETTLE) { multiplayerFrame(mc); return; }
+        if (stage == Stage.MP_JOIN || stage == Stage.MP_LEAVE) return;
         if (mc.world != null && mc.world.isRemote && stage != Stage.WAIT_TITLE) {
             // Joined a server mid-test: the test only makes sense in its own singleplayer world.
             BetaPT.LOGGER.warn("Autotest stopped: switched to multiplayer");
@@ -237,6 +259,8 @@ public final class AutoTest {
                     report.append("Timings and main shots at noon (world time held there; put back at the end)\n");
                     PathTracer.INSTANCE.sharpen = 0.5f;
                     savedMobShadows = PathTracer.INSTANCE.entityShadows;
+                    savedHardwareRt = PathTracer.INSTANCE.hardwareRt;
+                    PathTracer.INSTANCE.hardwareRt = false; // the timings and shots below are the OpenGL tracer's; Vulkan has its own stages
                     PathTracer.INSTANCE.entityShadows = true;
                     PathTracer.INSTANCE.realism = PathTracer.DEFAULT_REALISM;
                     PathTracer.INSTANCE.brightness = 1f;
@@ -528,7 +552,8 @@ public final class AutoTest {
         if (stage == Stage.MENU && System.nanoTime() >= stageEndNanos) {
             screenshot(mc, "menu");
             mc.setScreen(null);
-            finish(mc);
+            if (!BetaPTConfig.autotestServer.isEmpty()) startMultiplayer(mc);
+            else finish(mc);
             return;
         }
         if (!captureHudNext) return;
@@ -985,10 +1010,47 @@ public final class AutoTest {
     private static int savedDifficulty = -1;
     private static float[] savedLook;
     private static boolean savedMobShadows = true;
+    private static boolean savedHardwareRt = true;
     private static boolean savedDebugHud;
 
     private static void finish(Minecraft mc) {
         stage = Stage.DONE;
+        restore(mc);
+        waitForScreenshots();
+        try {
+            Files.writeString(outDir().resolve("autotest-report.txt"), report.toString());
+        } catch (IOException e) {
+            BetaPT.LOGGER.error("Autotest report failed", e);
+        }
+        BetaPT.LOGGER.info("Autotest finished:\n{}", report);
+        if (BetaPTConfig.autotestQuit) mc.scheduleStop();
+    }
+
+    /** Puts the settings, world time and player back as they were before the test (safe to call twice). */
+    private static void multiplayerFrame(Minecraft mc) {
+        long now = System.nanoTime();
+        PathTracer pt = PathTracer.INSTANCE;
+        if (stageEndNanos - now < 2_000_000_000L && pt.vkActive)
+            mpSamples.add(new double[]{now, com.mrmcclean.betapt.render.VkBridge.liveGpuMs});
+        if (now < stageEndNanos) return;
+        if (pt.vkActive) {
+            screenshot(mc, "mp-vk");
+            int n = mpSamples.size();
+            double frame = n > 1 ? (mpSamples.get(n - 1)[0] - mpSamples.get(0)[0]) / 1e6 / (n - 1) : 0, g = 0;
+            for (double[] v : mpSamples) g += v[1];
+            report.append(String.format("  Vulkan view: frame %.2f ms average, %.2f ms GPU, over %d frames; %d players and mobs boxes traced%n",
+                    frame, g / Math.max(1, n), n, com.mrmcclean.betapt.render.EntityCapture.lastUploadedCount()));
+            report.append("  ").append(com.mrmcclean.betapt.render.VkBridge.liveInfo).append('\n');
+            report.append("Screenshot: mp-vk.png\n");
+        } else {
+            report.append("  Vulkan view didn't run: ").append(com.mrmcclean.betapt.render.VkBridge.liveError).append('\n');
+        }
+        pt.view = PathTracer.View.PATH;
+        stage = Stage.MP_LEAVE;
+        stageEndNanos = now + 500_000_000L;
+    }
+
+    private static void restore(Minecraft mc) {
         if (worldTimeAtStart >= 0 && mc.world != null) mc.world.setTime(worldTimeAtStart);
         worldTimeAtStart = -1;
         flashMobs = false;
@@ -1025,14 +1087,23 @@ public final class AutoTest {
         }
         mc.options.debugHud = savedDebugHud;
         PathTracer.INSTANCE.enabled = BetaPTConfig.startEnabled;
-        waitForScreenshots();
-        try {
-            Files.writeString(outDir().resolve("autotest-report.txt"), report.toString());
-        } catch (IOException e) {
-            BetaPT.LOGGER.error("Autotest report failed", e);
-        }
-        BetaPT.LOGGER.info("Autotest finished:\n{}", report);
-        if (BetaPTConfig.autotestQuit) mc.scheduleStop();
+        PathTracer.INSTANCE.hardwareRt = savedHardwareRt;
+        PathTracer.INSTANCE.view = PathTracer.View.PATH;
+    }
+
+    // ---- multiplayer check: leave the test world, join the server, look at it with the Vulkan tracer ----
+    private static final java.util.ArrayList<double[]> mpSamples = new java.util.ArrayList<>();
+
+    private static void startMultiplayer(Minecraft mc) {
+        restore(mc);
+        lockX = lockY = lockZ = 0; // never move the player on the server
+        String[] hp = BetaPTConfig.autotestServer.split(":");
+        int port = hp.length > 1 ? Integer.parseInt(hp[1].trim()) : 25565;
+        report.append("Multiplayer (").append(BetaPTConfig.autotestServer).append("):\n");
+        mc.setWorld(null); // saves and closes the test world, as Save and Quit does
+        mc.setScreen(new net.minecraft.client.gui.screen.ConnectScreen(mc, hp[0].trim(), port));
+        stage = Stage.MP_JOIN;
+        stageEndNanos = System.nanoTime() + 25_000_000_000L;
     }
 
     private static Path runDir;

@@ -76,7 +76,13 @@ public class PathTracerOptionsScreen extends Screen {
         return p + "% realistic";
     }
 
-    private String enabledText() { return "Path tracer: " + (PathTracer.INSTANCE.enabled ? "ON" : "OFF"); }
+    // Path tracer: RT hardware (Vulkan) -> OpenGL -> OFF (Beta's own renderer)
+    private String enabledText() {
+        PathTracer pt = PathTracer.INSTANCE;
+        if (!pt.enabled) return "Path tracer: OFF";
+        if (!pt.hardwareRt) return "Path tracer: OpenGL";
+        return com.mrmcclean.betapt.render.VkBridge.failed() ? "Path tracer: RT (n/a, OpenGL)" : "Path tracer: RT hardware";
+    }
     private String mobText() { return "Path-traced mobs: " + (PathTracer.INSTANCE.entityShadows ? "ON" : "OFF"); }
     private String upscalerText() {
         int u = PathTracer.INSTANCE.upscaler;
@@ -88,7 +94,12 @@ public class PathTracerOptionsScreen extends Screen {
     protected void buttonClicked(ButtonWidget b) {
         PathTracer pt = PathTracer.INSTANCE;
         switch (b.id) {
-            case 1 -> { pt.enabled = !pt.enabled; b.text = enabledText(); }
+            case 1 -> {
+                if (pt.enabled && pt.hardwareRt) pt.hardwareRt = false;
+                else if (pt.enabled) pt.enabled = false;
+                else { pt.enabled = true; pt.hardwareRt = true; }
+                b.text = enabledText();
+            }
             case 2 -> { pt.denoise = !pt.denoise; b.text = denoiseText(); }
             case 8 -> { pt.entityShadows = !pt.entityShadows; b.text = mobText(); }
             case 12 -> {
@@ -108,6 +119,7 @@ public class PathTracerOptionsScreen extends Screen {
                 pt.upscaler = PathTracer.UPSCALER_FSR;
                 pt.cloudShadows = PathTracer.DEFAULT_CLOUD_SHADOWS;
                 pt.traceDistance = 0;
+                pt.hardwareRt = true;
                 this.init(); // rebuild the widgets so they show the new values
             }
             case 200 -> {
