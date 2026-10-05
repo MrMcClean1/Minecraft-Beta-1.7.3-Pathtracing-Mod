@@ -108,6 +108,9 @@ public final class PathTracer {
     // ---- M5 denoiser ----
     /** F9 toggles the denoiser, to compare against the raw 1-sample image. */
     public boolean denoise = true;
+    /** Which denoiser when denoise is on: the original (SVGF-style) or Advanced (adds anti-lag and firefly cut, see temporal.comp). */
+    public int denoiserMode = DENOISER_ADVANCED;
+    public static final int DENOISER_STANDARD = 0, DENOISER_ADVANCED = 1;
     private int temporalProgram, atrousProgram;
     private int light, albedoTex, extraTex;              // written by the path tracer each frame
     private final int[] geom = new int[2];               // this frame's and last frame's geometry (swapped each frame)
@@ -157,16 +160,17 @@ public final class PathTracer {
      *   Realistic - real light: dark nights and caves, strong eye adjustment, strong cloud shadows
      */
     public enum Preset {
-        BETA("Beta", 0f, 1f, 0f, false, HELD_OFF, HAND_BETA, false),
-        FAITHFUL("Faithful", DEFAULT_REALISM, 1f, DEFAULT_CLOUD_SHADOWS, true, HELD_EVERYONE, HAND_BETA, true),
-        REALISTIC("Realistic", 1f, 1f, 0.85f, true, HELD_EVERYONE, HAND_TRACED, true);
+        BETA("Beta", 0f, 1f, 0f, false, HELD_OFF, HAND_BETA, false, DENOISER_STANDARD),
+        FAITHFUL("Faithful", DEFAULT_REALISM, 1f, DEFAULT_CLOUD_SHADOWS, true, HELD_EVERYONE, HAND_BETA, true, DENOISER_ADVANCED),
+        REALISTIC("Realistic", 1f, 1f, 0.85f, true, HELD_EVERYONE, HAND_TRACED, true, DENOISER_ADVANCED);
         public final String label;
         final float realism, brightness, clouds;
         final boolean tracedMobs;
         final int held, hand;
         final boolean particles;
-        Preset(String label, float realism, float brightness, float clouds, boolean tracedMobs, int held, int hand, boolean particles) {
-            this.particles = particles;
+        final int denoiser;
+        Preset(String label, float realism, float brightness, float clouds, boolean tracedMobs, int held, int hand, boolean particles, int denoiser) {
+            this.particles = particles; this.denoiser = denoiser;
             this.label = label; this.realism = realism; this.brightness = brightness; this.clouds = clouds; this.tracedMobs = tracedMobs;
             this.held = held; this.hand = hand;
         }
@@ -180,6 +184,7 @@ public final class PathTracer {
         heldLights = p.held;
         handMode = p.hand;
         particleLight = p.particles;
+        denoiserMode = p.denoiser;
         denoise = true;
     }
 
@@ -188,7 +193,7 @@ public final class PathTracer {
         for (Preset p : Preset.values())
             if (Math.abs(realism - p.realism) < 0.01f && Math.abs(brightness - p.brightness) < 0.01f
                     && Math.abs(cloudShadows - p.clouds) < 0.01f && entityShadows == p.tracedMobs && heldLights == p.held
-                    && handMode == p.hand && particleLight == p.particles && denoise) return p;
+                    && handMode == p.hand && particleLight == p.particles && denoiserMode == p.denoiser && denoise) return p;
         return null;
     }
     /**
@@ -465,6 +470,7 @@ public final class PathTracer {
             GL20.glUniform3f(loc(temporalProgram, "uEyeDelta"), (float) (cam.x - pc.x), (float) (cam.y - pc.y), (float) (cam.z - pc.z));
             GL20.glUniform1i(loc(temporalProgram, "uHistoryValid"), valid ? 1 : 0);
             GL20.glUniform1f(loc(temporalProgram, "uMaxHistory"), 24f);
+            GL20.glUniform1i(loc(temporalProgram, "uAdvanced"), denoiserMode == DENOISER_ADVANCED ? 1 : 0);
             bindImage(0, light, R);
             bindImage(1, geom[cur], R);
             bindImage(2, accum[prev], R);

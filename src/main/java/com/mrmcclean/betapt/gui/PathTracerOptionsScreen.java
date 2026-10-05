@@ -100,7 +100,10 @@ public class PathTracerOptionsScreen extends Screen {
         int u = PathTracer.INSTANCE.upscaler;
         return "Upscaler: " + (u == PathTracer.UPSCALER_FSR ? "AMD FSR 3.1" : u == PathTracer.UPSCALER_BASIC ? "Basic" : "OFF (native)");
     }
-    private String denoiseText() { return "Denoiser: " + (PathTracer.INSTANCE.denoise ? "ON" : "OFF"); }
+    private String denoiseText() {
+        PathTracer pt = PathTracer.INSTANCE;
+        return "Denoiser: " + (!pt.denoise ? "OFF" : pt.denoiserMode == PathTracer.DENOISER_ADVANCED ? "Advanced" : "Standard");
+    }
 
     @Override
     protected void buttonClicked(ButtonWidget b) {
@@ -112,7 +115,12 @@ public class PathTracerOptionsScreen extends Screen {
                 else { pt.enabled = true; pt.hardwareRt = true; }
                 b.text = enabledText();
             }
-            case 2 -> { pt.denoise = !pt.denoise; b.text = denoiseText(); }
+            case 2 -> { // Advanced -> Standard -> OFF
+                if (!pt.denoise) { pt.denoise = true; pt.denoiserMode = PathTracer.DENOISER_ADVANCED; }
+                else if (pt.denoiserMode == PathTracer.DENOISER_ADVANCED) pt.denoiserMode = PathTracer.DENOISER_STANDARD;
+                else pt.denoise = false;
+                b.text = denoiseText();
+            }
             case 8 -> { pt.entityShadows = !pt.entityShadows; b.text = mobText(); }
             case 15 -> { pt.particleLight = !pt.particleLight; b.text = particleText(); }
             case 14 -> { pt.handMode = 1 - pt.handMode; b.text = handText(); }
@@ -138,6 +146,7 @@ public class PathTracerOptionsScreen extends Screen {
                 pt.heldLights = PathTracer.HELD_EVERYONE;
                 pt.handMode = PathTracer.HAND_BETA;
                 pt.particleLight = true;
+                pt.denoiserMode = PathTracer.DENOISER_ADVANCED;
                 this.init(); // rebuild the widgets so they show the new values
             }
             case 200 -> {

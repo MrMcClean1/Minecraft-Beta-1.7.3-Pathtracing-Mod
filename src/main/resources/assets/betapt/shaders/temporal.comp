@@ -10,6 +10,14 @@
 //
 // It also tracks how much each pixel's brightness jumps around (variance), which tells
 // the spatial filter how hard to blur there: noisy pixels get more blur, settled ones less.
+//
+// "Advanced" mode (uAdvanced = 1, the menu's Denoiser: Advanced) adds what newer real-time
+// denoisers (NVIDIA's ReLAX, AMD's FidelityFX) do against lag and smearing:
+//   - a second, fast average of only the last ~4 frames (brightness and its spread, kept in the
+//     moments picture's spare z/w), and the long average is pulled back inside fast mean +- 2.5
+//     spreads. When the light really changes (torch picked up, door opened, sun behind a cloud),
+//     the long average can't trail behind; it restarts from the short one.
+//   - fireflies (one sample far brighter than its neighbours) are cut down before they're averaged in.
 
 layout(local_size_x = 8, local_size_y = 8) in;
 layout(rgba16f, binding = 0) uniform readonly image2D uLight;       // this frame's noisy light
@@ -30,6 +38,7 @@ uniform vec3  uEyeDelta;      // this frame's eye position minus last frame's
 uniform int   uHistoryValid;  // 0 after a resize, view switch, teleport...
 uniform float uMaxHistory;    // cap on frames averaged: higher = smoother, but light changes lag more
 uniform vec2  uJitter, uPrevJitter; // M8: sub-pixel camera nudge (FSR) this frame and last, pixels
+uniform int   uAdvanced;            // 1 = fast-history clamp and firefly cut (see above)
 
 vec3 octDecode(vec2 e) {
     vec3 n = vec3(e, 1.0 - abs(e.x) - abs(e.y));
@@ -62,8 +71,20 @@ void main() {
     vec3 prevPos = pos + uEyeDelta;                                                  // relative to last frame's eye
 
     // ---- find this point on last frame's screen
+    // advanced: cut fireflies, a sample over 6x its neighbours' average brightness (+ a floor)
+    if (uAdvanced != 0) {
+        float ns = 0.0, nw = 0.0;
+        for (int dy = -1; dy <= 1; dy++) for (int dx = -1; dx <= 1; dx++) {
+            if (dx == 0 && dy == 0) continue;
+            ivec2 q = clamp(px + ivec2(dx, dy), ivec2(0), uResolution - 1);
+            ns += luminance(imageLoad(uLight, q).rgb); nw += 1.0;
+        }
+        float cap = 6.0 * ns / nw + 0.3, lc = luminance(cur);
+        if (lc > cap) cur *= cap / lc;
+    }
+
     vec3 prevSum = vec3(0.0);
-    vec2 momSum = vec2(0.0);
+    vec2 momSum = vec2(0.0), fastSum = vec2(0.0);
     float lenSum = 0.0, wSum = 0.0;
     float z = dot(prevPos, uPrevForward);
     if (uHistoryValid != 0 && z > 0.05) {
@@ -87,25 +108,41 @@ void main() {
             vec4 acc = imageLoad(uPrevAccum, q);
             prevSum += acc.rgb * w;
             lenSum += acc.a * w;
-            momSum += imageLoad(uPrevMoments, q).xy * w;
+            vec4 pm = imageLoad(uPrevMoments, q);
+            momSum += pm.xy * w;
+            fastSum += pm.zw * w;
             wSum += w;
         }
     }
 
     float l = luminance(cur);
     vec3 accum;
-    vec2 mom;
+    vec2 mom, fast;
     float len;
     if (wSum > 0.01) {
-        prevSum /= wSum; momSum /= wSum; lenSum /= wSum;
+        prevSum /= wSum; momSum /= wSum; lenSum /= wSum; fastSum /= wSum;
         len = min(lenSum + 1.0, uMaxHistory);
         float a = 1.0 / len;                  // equal weight for every frame so far, then a sliding average
         accum = mix(prevSum, cur, a);
         mom = mix(momSum, vec2(l, l * l), max(a, 0.2));
+        fast = mix(fastSum, vec2(l, l * l), max(a, 0.25)); // the last ~4 frames
+        if (uAdvanced != 0 && len > 4.0) {
+            float sigma = sqrt(max(fast.y - fast.x * fast.x, 0.0));
+            float la = luminance(accum);
+            float lo = max(fast.x - 2.5 * sigma - 0.02, 0.0), hi = fast.x + 2.5 * sigma + 0.02;
+            float lt = clamp(la, lo, hi);
+            if (la > 1e-5 && lt != la) {
+                accum *= lt / la;
+                // a big pull means the light changed: let the long average start over from here
+                float r = max(lt, la) / max(min(lt, la), 1e-4);
+                if (r > 1.5) len = min(len, 4.0);
+            }
+        }
     } else {
         len = 1.0;
         accum = cur;
         mom = vec2(l, l * l);
+        fast = mom;
     }
 
     float variance = max(mom.y - mom.x * mom.x, 0.0);
@@ -126,6 +163,6 @@ void main() {
     }
 
     imageStore(outAccum, px, vec4(accum, len));
-    imageStore(outMoments, px, vec4(mom, 0.0, 0.0));
+    imageStore(outMoments, px, vec4(mom, fast));
     imageStore(outFilter, px, vec4(accum, variance));
 }
