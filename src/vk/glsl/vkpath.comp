@@ -37,6 +37,8 @@ layout(set = 0, binding = 9, std430) readonly buffer Chunks { ChunkRef chunks[];
 layout(set = 0, binding = 10) uniform sampler2D uAtlas;
 layout(set = 0, binding = 11) uniform sampler2D uClouds;
 layout(set = 0, binding = 13) uniform sampler2DArray uSkins; // every 64 x 32 mob skin, one layer each
+layout(set = 0, binding = 14) uniform sampler2D uAtlasS;     // M9: LabPBR specular map, or a 1x1 "none"
+layout(set = 0, binding = 15) uniform sampler2D uAtlasN;     // M9: LabPBR normal map, or a 1x1 "none"
 
 #define uCamFrac      P.v[0].xyz
 #define uTanHalfFov   P.v[0].w
@@ -68,6 +70,7 @@ layout(set = 0, binding = 13) uniform sampler2DArray uSkins; // every 64 x 32 mo
 #define uDebugMask    P.iv[1].w
 #define uGeomIndex    P.iv[2].x
 #define uReflections  P.iv[2].y
+#define uPbr          P.iv[2].z
 const uint MASK_SOLID = 1u, MASK_CLEAR = 2u;
 const uint KIND_CROSS = 1u, KIND_MOB = 2u;
 
@@ -99,6 +102,7 @@ struct Hit {
     vec3 transmit;                                        // colour that got through water/ice on the way
     bool water; vec3 waterColor; float waterAlpha; float waterT; // first water/ice surface (camera rays)
     uint ent;                                             // 0 = the world, else 1 + index of the mob hit (motion)
+    uint tile; vec2 uv;                                   // M9: atlas tile and position at the hit (tile >= 256: none)
 };
 
 Tri triAt(uint index, uint geometry, uint prim) {
@@ -142,7 +146,7 @@ const vec3 WATER_ABSORB = vec3(0.55, 0.32, 0.10); // per block travelled, as pat
 Hit trace(vec3 o, vec3 d, float maxT, bool anyHit, bool primary) {
     Hit h;
     h.hit = false; h.t = maxT; h.n = vec3(0, 1, 0); h.albedo = vec3(0.0); h.id = 0u; h.glow = 1.0;
-    h.transmit = vec3(1.0); h.water = false; h.waterColor = vec3(0.0); h.waterAlpha = 0.0; h.waterT = 0.0; h.ent = 0u;
+    h.transmit = vec3(1.0); h.water = false; h.waterColor = vec3(0.0); h.waterAlpha = 0.0; h.waterT = 0.0; h.ent = 0u; h.tile = 65535u; h.uv = vec2(0.0);
 
     rayQueryEXT q;
     rayQueryInitializeEXT(q, uScene, anyHit ? gl_RayFlagsTerminateOnFirstHitEXT : gl_RayFlagsNoneEXT, MASK_SOLID, o, 0.0, d, maxT);
@@ -164,6 +168,11 @@ Hit trace(vec3 o, vec3 d, float maxT, bool anyHit, bool primary) {
             h.albedo = srgbToLinear(tex.rgb);
             h.id = kindOf(t) == KIND_MOB ? 0u : t.a.x & 255u;
             h.ent = kindOf(t) == KIND_MOB ? uint(t.pad.x + 0.5) : 0u;
+            if (kindOf(t) != KIND_MOB) {
+                vec2 bc = rayQueryGetIntersectionBarycentricsEXT(q, true);
+                h.tile = (t.a.x >> 8) & 255u;
+                h.uv = t.uv0 * (1.0 - bc.x - bc.y) + t.uv1 * bc.x + t.uv2 * bc.y;
+            }
             bool flame = h.id == 50u || h.id == 51u || h.id == 76u;
             h.glow = flame ? smoothstep(0.55, 0.85, max(tex.r, max(tex.g, tex.b))) : 1.0;
         }
