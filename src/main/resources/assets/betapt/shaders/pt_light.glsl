@@ -199,6 +199,28 @@ void probeMain() {
 }
 #endif
 
+// M9: what a reflection ray sees: the sky (with the sun), or the surface it hits lit by the sun, nearby
+// torches and a rough share of sky light (no bounce of its own, to keep it cheap and steady).
+vec3 reflectedLight(vec3 p, vec3 r) {
+    Hit b = traceRay(p, r, 192.0, false);
+    if (!b.hit) return skyView(r) * b.transmit;
+    vec3 bp = p + r * b.t, bn = b.n;
+    if (dot(bn, r) > 0.0) bn = -bn;
+    vec3 sky = skyRadiance(vec3(0, 1, 0)) * (0.25 + 0.75 * uDaylight) * mix(1.0, uSkyFill, uDaylight) * 0.6;
+    vec3 L = sunAndMoon(bp, bn, 128.0) + blockLights(bp, bn) + sky + vec3(uAmbient);
+    vec3 glow = emission(b.id) * b.albedo * 1.5 * b.glow;
+    if (b.id == 10u || b.id == 11u) glow = b.albedo * uLavaGlow;
+    return (b.albedo * L + glow) * b.transmit;
+}
+
+// A direction near the mirror direction r, spread by roughness (cheap glossy lobe), kept above the surface.
+vec3 glossy(vec3 r, vec3 n, float rough) {
+    if (rough <= 0.0) return r;
+    float z = rnd() * 2.0 - 1.0, a = rnd() * 2.0 * PI, s = sqrt(max(0.0, 1.0 - z * z));
+    vec3 g = normalize(r + rough * vec3(s * cos(a), z, s * sin(a)));
+    return dot(g, n) > 0.0 ? g : r;
+}
+
 void main() {
 #ifdef PT_PROBE
     if (uProbeOnly != 0) { probeMain(); return; }
@@ -241,6 +263,21 @@ void main() {
         if (lum > 12.0) light *= 12.0 / lum;
         albedo = h.albedo * h.transmit;
         extra = emit * h.transmit;
+
+        // M9 reflections (Reflections setting: 1 = water and glass, 2 = also metals, diamond, obsidian)
+        vec4 m = material(h.id);
+        if (m.x < 0.9 && float(uReflections) >= m.w) {
+            vec3 r = glossy(reflect(d, n), n, m.x);
+            vec3 R = reflectedLight(p + n * 1e-3, r);
+            if (m.z > 0.5) {
+                // metal: mostly mirror, tinted by its own colour (albedo), so it stays in the denoised light
+                light = mix(light, R, 0.8);
+            } else {
+                float F = fresnel(m.y, dot(-d, n));
+                light *= 1.0 - F;
+                extra += F * R * h.transmit;
+            }
+        }
         geom = vec4(octEncode(n), h.t, 1.0 + float(h.ent)); // w: 0 sky, 1 world, 2+ a mob (which one: its motion)
 
         float fog = clamp((h.t - uFogStart) / (uFogEnd - uFogStart), 0.0, 1.0);
@@ -256,6 +293,16 @@ void main() {
         albedo *= 1.0 - a;
         extra = mix(extra, surf, a);
         if (!h.hit) skyFog.rgb = mix(skyFog.rgb, surf, a);
+        // M9: the water (or ice) surface reflects, a lot at a glancing angle, little straight down
+        if (uReflections >= 1 && d.y < -0.01) {
+            vec3 wn = vec3(0.0, 1.0, 0.0);
+            vec3 wp = uCamFrac + d * h.waterT + wn * 1e-3;
+            float F = fresnel(0.02, -d.y);
+            vec3 R = reflectedLight(wp, reflect(d, wn));
+            albedo *= 1.0 - F;
+            extra = extra * (1.0 - F) + F * R;
+            if (!h.hit) skyFog.rgb = skyFog.rgb * (1.0 - F) + F * R;
+        }
     }
 
     imageStore(outLight, px, vec4(max(light, vec3(0.0)), 1.0));

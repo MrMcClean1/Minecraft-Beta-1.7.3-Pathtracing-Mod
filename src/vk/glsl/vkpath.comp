@@ -67,6 +67,7 @@ layout(set = 0, binding = 13) uniform sampler2DArray uSkins; // every 64 x 32 mo
 #define uCamBlock     P.iv[1].xyz
 #define uDebugMask    P.iv[1].w
 #define uGeomIndex    P.iv[2].x
+#define uReflections  P.iv[2].y
 const uint MASK_SOLID = 1u, MASK_CLEAR = 2u;
 const uint KIND_CROSS = 1u, KIND_MOB = 2u;
 

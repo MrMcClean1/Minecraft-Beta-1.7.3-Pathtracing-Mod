@@ -30,3 +30,20 @@ vec3 emission(uint id) {
     if (id == 39u) return vec3(1.0, 0.8, 0.6) * 0.5;     // brown mushroom
     return vec3(0.0);
 }
+
+// M9: how shiny a block is (built-in table; a LabPBR pack's _s maps can override it).
+//   x: roughness, 0 = mirror .. 1 = matte (>= 0.9: no reflection at all)
+//   y: reflectance looking straight on (F0): water 2%, glass 4%, diamond 17%; metals reflect their own colour
+//   z: 1 = metal   w: the Reflections setting it needs (1 = Water & glass, 2 = All)
+vec4 material(uint id) {
+    if (id == 8u || id == 9u) return vec4(0.0, 0.02, 0.0, 1.0);   // water
+    if (id == 79u)            return vec4(0.03, 0.02, 0.0, 1.0);  // ice
+    if (id == 20u)            return vec4(0.0, 0.04, 0.0, 1.0);   // glass
+    if (id == 42u)            return vec4(0.30, 1.0, 1.0, 2.0);   // iron block
+    if (id == 41u)            return vec4(0.22, 1.0, 1.0, 2.0);   // gold block
+    if (id == 57u)            return vec4(0.06, 0.17, 0.0, 2.0);  // diamond block
+    if (id == 49u)            return vec4(0.12, 0.05, 0.0, 2.0);  // obsidian
+    return vec4(1.0, 0.0, 0.0, 9.0);
+}
+float fresnel(float f0, float cosT) { return f0 + (1.0 - f0) * pow(1.0 - clamp(cosT, 0.0, 1.0), 5.0); }
+
