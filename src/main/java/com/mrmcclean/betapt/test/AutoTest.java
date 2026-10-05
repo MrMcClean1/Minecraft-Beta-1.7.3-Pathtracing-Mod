@@ -28,7 +28,7 @@ import java.util.Arrays;
  * comparison, writes a report to .minecraft/betapt/, and quits.
  */
 public final class AutoTest {
-    private enum Stage { WAIT_TITLE, LOADING, WARMUP, SAMPLE_PT, PROBE_PT, VK_PROBE, VK_LIVE, RAW_PT, MARKER_PLACED, MARKER_RESTORED, PAN_PT, SWEEP_PT, LOOK_PT, SWITCH_VANILLA, SAMPLE_VANILLA, SWEEP_VANILLA, GALLERY_VANILLA, GALLERY_PT, FLASH_PT, FLASH_VK, FLASH_VANILLA, MENU, MP_JOIN, MP_SETTLE, MP_LEAVE, DONE }
+    private enum Stage { WAIT_TITLE, LOADING, WARMUP, SAMPLE_PT, PROBE_PT, VK_PROBE, VK_LIVE, RAW_PT, MARKER_PLACED, MARKER_RESTORED, PAN_PT, SWEEP_PT, LOOK_PT, SWITCH_VANILLA, SAMPLE_VANILLA, SWEEP_VANILLA, GALLERY_VANILLA, GALLERY_PT, FLASH_PT, FLASH_VK, LAVA_NIGHT_VK, FLASH_VANILLA, MENU, MP_JOIN, MP_SETTLE, MP_LEAVE, DONE }
 
     // Times of day photographed in both renderers: Beta time 6000 is noon, 12000 sunset, 18000 midnight.
     private static final long[] SWEEP_TIMES = {6000, 12000, 12800, 18000, 23300};
@@ -67,6 +67,7 @@ public final class AutoTest {
      */
     public static void afterTick(Minecraft mc) {
         if (!running() || stage.ordinal() <= Stage.LOADING.ordinal() || mc.player == null) return;
+        if (stage.ordinal() >= Stage.MP_JOIN.ordinal()) return; // on the server: hands off the player
         keepLooking(mc);
         // Timings and comparison shots always at noon: a run at dusk skips the sun rays entirely and looks
         // much faster than one at noon or night. (Sweeps, the look shots and the gallery set their own times.)
@@ -226,7 +227,7 @@ public final class AutoTest {
     /** Called after the world has been drawn each frame (by either renderer), before the HUD. */
     public static void afterWorld(Minecraft mc) {
         if (!BetaPTConfig.autotest || stage == Stage.DONE) return;
-        PathTracer.INSTANCE.snapExposure = stage == Stage.SWEEP_PT || stage == Stage.LOOK_PT || stage == Stage.GALLERY_PT || stage == Stage.FLASH_PT || stage == Stage.FLASH_VK;
+        PathTracer.INSTANCE.snapExposure = stage == Stage.SWEEP_PT || stage == Stage.LOOK_PT || stage == Stage.GALLERY_PT || stage == Stage.FLASH_PT || stage == Stage.FLASH_VK || stage == Stage.LAVA_NIGHT_VK;
         if (stage == Stage.MP_SETTLE) { multiplayerFrame(mc); return; }
         if (stage == Stage.MP_JOIN || stage == Stage.MP_LEAVE) return;
         if (mc.world != null && mc.world.isRemote && stage != Stage.WAIT_TITLE) {
@@ -487,9 +488,9 @@ public final class AutoTest {
                     }
                 }
             }
-            case FLASH_PT, FLASH_VK, FLASH_VANILLA -> {
+            case FLASH_PT, FLASH_VK, LAVA_NIGHT_VK, FLASH_VANILLA -> {
                 keepLooking(mc);
-                mc.world.setTime(6000);
+                mc.world.setTime(stage == Stage.LAVA_NIGHT_VK ? 18000 : 6000);
                 if (now >= stageEndNanos) {
                     if (stage == Stage.FLASH_PT) {
                         screenshot(mc, "mobs-flash-pt");
@@ -501,6 +502,9 @@ public final class AutoTest {
                             screenshot(mc, "mobs-flash-vk");
                             report.append(String.format("Vulkan mobs: %d boxes traced%n", com.mrmcclean.betapt.render.EntityCapture.lastUploadedCount()));
                         } else report.append("Vulkan mobs: failed: ").append(com.mrmcclean.betapt.render.VkBridge.liveError).append('\n');
+                        next(Stage.LAVA_NIGHT_VK, 2.0); // same scene at midnight: lava and torch light
+                    } else if (stage == Stage.LAVA_NIGHT_VK) {
+                        screenshot(mc, "lava-night-vk");
                         PathTracer.INSTANCE.view = PathTracer.View.PATH;
                         PathTracer.INSTANCE.enabled = false;
                         next(Stage.FLASH_VANILLA, 1.0);
@@ -719,6 +723,12 @@ public final class AutoTest {
         put.accept(new int[]{X.applyAsInt(8, -4), y1 + 1, Z.applyAsInt(8, -4)}, new int[]{34, 1});   // its head
         put.accept(new int[]{X.applyAsInt(6, 4), y1, Z.applyAsInt(6, 4)}, new int[]{64, 0});         // door, lower half
         put.accept(new int[]{X.applyAsInt(6, 4), y1 + 1, Z.applyAsInt(6, 4)}, new int[]{64, 8});     // upper half
+        // a small lava pool sunk into the floor (stone underneath so it can't run out of the platform)
+        for (int col = -2; col <= -1; col++) {
+            int x = X.applyAsInt(2, col), z = Z.applyAsInt(2, col);
+            put.accept(new int[]{x, gy, z}, new int[]{11, 0});
+            put.accept(new int[]{x, gy - 1, z}, new int[]{1, 0});
+        }
 
         markerUndo.clear();
         for (int[] p : place.values())
