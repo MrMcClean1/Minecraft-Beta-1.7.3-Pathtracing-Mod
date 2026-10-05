@@ -262,6 +262,24 @@ public final class PathTracer {
     /** Cost probe: draw the pre-M6 way, cancelling Beta's frame (see GameRendererMixin). */
     public boolean legacyFrame;
     private long lastFrameNanos;
+    // Every 10 s of play (not during the autotest), one line in latest.log: how fast and why, so lag can be read back
+    private long perfStart;
+    private int perfFrames, perfSlow;
+    private double perfWorst, perfSum;
+    private void perfLog(Minecraft mc, double dt, long now) {
+        if (com.mrmcclean.betapt.test.AutoTest.running()) { perfStart = 0; return; }
+        if (perfStart == 0) { perfStart = now; perfFrames = 0; perfSlow = 0; perfWorst = 0; perfSum = 0; return; }
+        perfFrames++; perfSum += dt; perfWorst = Math.max(perfWorst, dt);
+        if (dt > 33.3) perfSlow++;
+        if (now - perfStart < 10_000_000_000L) return;
+        BetaPT.LOGGER.info(String.format("Perf: %.1f fps (%.2f ms avg, %.1f worst, %d frames over 33 ms) | %s %dx%d scale %.0f%%, trace %.0f blocks, render dist %d"
+                        + " | GPU %s | Vulkan %.2f ms GPU, %.2f ms CPU, chunks %d sent / %d built | lights %d, mobs %d, bounces %d, reflect %d",
+                perfFrames / ((now - perfStart) / 1e9), perfSum / Math.max(1, perfFrames), perfWorst, perfSlow,
+                vkActive ? "Vulkan" : "OpenGL", width, height, renderScale * 100, maxDist, mc.options.viewDistance,
+                stageSummary(), VkBridge.liveGpuMs, VkBridge.liveCpuMs, VkBridge.chunksSent, VkBridge.chunksMeshed,
+                voxels.lightCount, entityCount, bounces, reflections));
+        perfStart = now; perfFrames = 0; perfSlow = 0; perfWorst = 0; perfSum = 0;
+    }
     public double frameMs;
 
     private PathTracer() {}
@@ -546,7 +564,11 @@ public final class PathTracer {
 
         int savedTex0 = GL11.glGetInteger(GL11.GL_TEXTURE_BINDING_2D); // Beta's texture on unit 0, put back at the end
         long now = System.nanoTime();
-        if (lastFrameNanos != 0) frameMs = frameMs * 0.95 + (now - lastFrameNanos) / 1.0e6 * 0.05;
+        if (lastFrameNanos != 0) {
+            double dt = (now - lastFrameNanos) / 1.0e6;
+            frameMs = frameMs * 0.95 + dt * 0.05;
+            perfLog(mc, dt, now);
+        }
         lastFrameNanos = now;
 
         // Beta has just set its camera up: use exactly that (the legacy order runs before Beta's camera exists)
