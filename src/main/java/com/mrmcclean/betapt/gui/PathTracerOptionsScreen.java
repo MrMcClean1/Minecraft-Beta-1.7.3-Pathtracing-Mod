@@ -51,7 +51,10 @@ public class PathTracerOptionsScreen extends Screen {
         this.buttons.add(new ButtonWidget(200, right, top + 144, 150, 20, "Done"));
         // below Done: newer options (the help text that used to sit here is on F3 / in the README)
         this.buttons.add(new ButtonWidget(13, left, top + 168, 150, 20, heldText()));
+        this.buttons.add(new ButtonWidget(14, right, top + 168, 150, 20, handText()));
     }
+
+    private String handText() { return "Hand: " + (PathTracer.INSTANCE.handMode == PathTracer.HAND_TRACED ? "Path traced" : "Beta, traced light"); }
 
     private String heldText() {
         int h = PathTracer.INSTANCE.heldLights;
@@ -109,6 +112,7 @@ public class PathTracerOptionsScreen extends Screen {
             }
             case 2 -> { pt.denoise = !pt.denoise; b.text = denoiseText(); }
             case 8 -> { pt.entityShadows = !pt.entityShadows; b.text = mobText(); }
+            case 14 -> { pt.handMode = 1 - pt.handMode; b.text = handText(); }
             case 13 -> { pt.heldLights = (pt.heldLights + 2) % 3; b.text = heldText(); } // Everyone -> Yours -> OFF
             case 12 -> {
                 PathTracer.Preset p = pt.preset();
@@ -129,6 +133,7 @@ public class PathTracerOptionsScreen extends Screen {
                 pt.traceDistance = 0;
                 pt.hardwareRt = true;
                 pt.heldLights = PathTracer.HELD_EVERYONE;
+                pt.handMode = PathTracer.HAND_BETA;
                 this.init(); // rebuild the widgets so they show the new values
             }
             case 200 -> {

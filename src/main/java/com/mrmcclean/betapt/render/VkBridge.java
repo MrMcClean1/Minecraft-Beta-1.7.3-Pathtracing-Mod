@@ -153,7 +153,7 @@ public final class VkBridge {
         if (liveFailed) return null;
         long t0 = System.nanoTime();
         // new mob skins are read from OpenGL here (LWJGL 2), outside the Vulkan side
-        int skins = EntityCapture.skinCount();
+        int skins = EntityCapture.skinVersion();
         int[] skinPx = live != null && skins != sentSkins ? EntityCapture.skinPixels() : null;
         try {
             return withLwjgl3(() -> {
@@ -179,7 +179,7 @@ public final class VkBridge {
                     java.util.Arrays.fill(sentVersion, -1);
                     sentSkins = 0;
                 }
-                if (skinPx != null) { mSetSkins.invoke(live, skinPx, skins); sentSkins = skins; }
+                if (skinPx != null) { if (skinPx.length > 0) mSetSkins.invoke(live, skinPx, skinPx.length / (64 * 32)); sentSkins = skins; }
                 mSetMobs.invoke(live, mobBoxes, mobCount);
                 // chunks that are new, changed or gone since we last sent them
                 int sent = 0;
