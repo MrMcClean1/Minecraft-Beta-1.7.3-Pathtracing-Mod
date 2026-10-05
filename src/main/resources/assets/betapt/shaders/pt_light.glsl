@@ -168,19 +168,33 @@ vec3 bounceLight(vec3 p, vec3 n) {
 }
 
 #ifdef PT_PROBE
-// The light reaching the player's hand (OpenGL only): 64 samples of the same light a surface there would
-// get, averaged. Beta draws the hand and held item, and uses this to colour them (PathTracer.handLight).
+// Light probes (OpenGL only), one 64-thread group each, every sample a different direction:
+//   group 0: the light reaching the player's hand (Beta draws the hand in its colour, PathTracer.handLight)
+//   groups 1..: a 16 x 8 x 16 grid of points 2 blocks apart around the camera, for particles and rain
+//   (PathTracer.lightAt). w = 1 if the point is in the open, 0 inside a solid block (ignored).
 shared vec3 probeSum[64];
 void probeMain() {
-    uint i = gl_LocalInvocationIndex;
-    rngState = pcg(i * 9781u + uint(uFrame) * 6271u) | 1u;
-    vec3 p = uCamFrac + uProbeOffset, n = uProbeNormal;
-    probeSum[i] = sunAndMoon(p, n, 256.0) + blockLights(p, n) + bounceLight(p, n) + vec3(uAmbient);
+    uint g = gl_WorkGroupID.x, i = gl_LocalInvocationIndex;
+    rngState = pcg(i * 9781u + g * 7919u + uint(uFrame) * 6271u) | 1u;
+    vec3 p, n;
+    float open = 1.0;
+    if (g == 0u) {
+        p = uCamFrac + uProbeOffset; n = uProbeNormal;
+    } else {
+        uint c = g - 1u;
+        p = uGridOrigin + (vec3(c % 16u, (c / 16u) % 8u, c / 128u) + 0.5) * 2.0;
+        // any direction: a speck of smoke or a raindrop is lit from all around
+        float z = rnd() * 2.0 - 1.0, a = rnd() * 2.0 * PI, r = sqrt(max(0.0, 1.0 - z * z));
+        n = vec3(r * cos(a), z, r * sin(a));
+        uint v = voxel(ivec3(floor(p)));
+        if ((v & 255u) != 0u && (blockInfo[((v & 255u) * 16u + ((v >> 8u) & 15u)) * 8u] & 15u) == CUBE) open = 0.0;
+    }
+    probeSum[i] = open > 0.0 ? sunAndMoon(p, n, 256.0) + blockLights(p, n) + bounceLight(p, n) + vec3(uAmbient) : vec3(0.0);
     barrier();
     if (i == 0u) {
         vec3 sum = vec3(0.0);
         for (int k = 0; k < 64; k++) sum += probeSum[k];
-        probeOut = vec4(sum / 64.0, 1.0);
+        probeOut[g] = vec4(sum / 64.0, open);
     }
 }
 #endif
@@ -209,9 +223,10 @@ void main() {
         vec3 n = h.n;
         if (dot(n, d) > 0.0) n = -n; // plants: face the camera
         vec3 emit = emission(h.id) * h.albedo * 1.5 * h.glow; // glow follows the texture: a torch's flame shines, its stick doesn't
-        // lava as seen: a quarter as bright as the light it gives off, so it stays orange instead of
-        // blowing out to white (worst at night, when the exposure opens up); the light it casts is unchanged
-        if (h.id == 10u || h.id == 11u) emit *= 0.25;
+        // lava as seen: its own texture colours, about as bright as a sunlit surface. Any brighter and the
+        // red channel overflows, the tone mapper blends it toward white, and it turns pink (worst at night,
+        // when the exposure opens up). The light it casts is unchanged.
+        if (h.id == 10u || h.id == 11u) emit = h.albedo * 1.5;
         vec3 direct = ((uDebugMask & 1) == 0 ? sunAndMoon(p, n, 256.0) : vec3(0.0))
                     + ((uDebugMask & 2) == 0 ? blockLights(p, n) : vec3(0.0));
 

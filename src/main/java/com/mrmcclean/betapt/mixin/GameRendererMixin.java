@@ -173,4 +173,15 @@ public class GameRendererMixin {
     private void betapt$hand(net.minecraft.client.render.item.HeldItemRenderer r, float tickDelta) {
         if (!PathTracer.INSTANCE.tracesHand(this.client)) r.render(tickDelta);
     }
+
+    /** Rain and snow: drawn by Beta in the brightness of the traced light where they fall. */
+    @Redirect(method = "renderSnow", at = @At(value = "INVOKE", target = "Lnet/minecraft/world/World;method_1782(III)F"))
+    private float betapt$rainLight(net.minecraft.world.World world, int x, int y, int z) {
+        PathTracer pt = PathTracer.INSTANCE;
+        if (pt.particleLightActive()) {
+            float b = pt.lightAt(x + 0.5, y + 0.5, z + 0.5);
+            if (b >= 0) return b;
+        }
+        return world.method_1782(x, y, z);
+    }
 }

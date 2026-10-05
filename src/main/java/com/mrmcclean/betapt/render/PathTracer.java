@@ -29,6 +29,28 @@ public final class PathTracer {
     public int heldLights = HELD_EVERYONE;
     /** Your first-person hand and held item: drawn by Beta in the traced light's colour, or traced as objects in the world. */
     public int handMode = HAND_BETA;
+    /** Particles and rain drawn by Beta in the brightness of the traced light where they are (a grid of light probes). */
+    public boolean particleLight = true;
+    private static final int GRID = 16 * 8 * 16;
+    private final float[] gridBright = new float[GRID], gridOpen = new float[GRID];
+    private final int[] gridOrigin = new int[3], pendingOrigin = new int[3];
+    private boolean gridValid, pendingGrid;
+    public boolean particleLightActive() { return particleLight && active() && pathView() && gridValid; }
+
+    /** Brightness Beta should draw a particle or raindrop at this world spot with (0..1), or -1 if unknown. */
+    public float lightAt(double x, double y, double z) {
+        double gx = (x - gridOrigin[0]) / 2 - 0.5, gy = (y - gridOrigin[1]) / 2 - 0.5, gz = (z - gridOrigin[2]) / 2 - 0.5;
+        int x0 = (int) Math.floor(gx), y0 = (int) Math.floor(gy), z0 = (int) Math.floor(gz);
+        double fx = gx - x0, fy = gy - y0, fz = gz - z0, sum = 0, w = 0;
+        for (int c = 0; c < 8; c++) {
+            int ix = x0 + (c & 1), iy = y0 + (c >> 1 & 1), iz = z0 + (c >> 2);
+            if (ix < 0 || iy < 0 || iz < 0 || ix >= 16 || iy >= 8 || iz >= 16) continue;
+            int k = ix + iy * 16 + iz * 128;
+            double wk = ((c & 1) != 0 ? fx : 1 - fx) * ((c >> 1 & 1) != 0 ? fy : 1 - fy) * ((c >> 2) != 0 ? fz : 1 - fz) * gridOpen[k];
+            sum += gridBright[k] * wk; w += wk;
+        }
+        return w < 1e-4 ? -1f : (float) (sum / w);
+    }
     public static final int HAND_BETA = 0, HAND_TRACED = 1;
 
     /** True when this frame's hand and held item are traced (needs traced mobs, first person, not a map). */
@@ -42,7 +64,7 @@ public final class PathTracer {
     public final float[] handLight = {1f, 1f, 1f};
     public boolean handLightValid;
     private int probeBuffer;
-    private final java.nio.FloatBuffer probeRead = org.lwjgl.BufferUtils.createFloatBuffer(4);
+    private final java.nio.FloatBuffer probeRead = org.lwjgl.BufferUtils.createFloatBuffer(4 * (1 + 16 * 8 * 16));
     public boolean broken; // set if the shader failed to load; we then fall back to vanilla
 
     /** F8 cycles: path traced, flat (M3 look), debug map (surface), debug map (cutaway at eye level). */
@@ -134,14 +156,16 @@ public final class PathTracer {
      *   Realistic - real light: dark nights and caves, strong eye adjustment, strong cloud shadows
      */
     public enum Preset {
-        BETA("Beta", 0f, 1f, 0f, false, HELD_OFF, HAND_BETA),
-        FAITHFUL("Faithful", DEFAULT_REALISM, 1f, DEFAULT_CLOUD_SHADOWS, true, HELD_EVERYONE, HAND_BETA),
-        REALISTIC("Realistic", 1f, 1f, 0.85f, true, HELD_EVERYONE, HAND_TRACED);
+        BETA("Beta", 0f, 1f, 0f, false, HELD_OFF, HAND_BETA, false),
+        FAITHFUL("Faithful", DEFAULT_REALISM, 1f, DEFAULT_CLOUD_SHADOWS, true, HELD_EVERYONE, HAND_BETA, true),
+        REALISTIC("Realistic", 1f, 1f, 0.85f, true, HELD_EVERYONE, HAND_TRACED, true);
         public final String label;
         final float realism, brightness, clouds;
         final boolean tracedMobs;
         final int held, hand;
-        Preset(String label, float realism, float brightness, float clouds, boolean tracedMobs, int held, int hand) {
+        final boolean particles;
+        Preset(String label, float realism, float brightness, float clouds, boolean tracedMobs, int held, int hand, boolean particles) {
+            this.particles = particles;
             this.label = label; this.realism = realism; this.brightness = brightness; this.clouds = clouds; this.tracedMobs = tracedMobs;
             this.held = held; this.hand = hand;
         }
@@ -154,6 +178,7 @@ public final class PathTracer {
         entityShadows = p.tracedMobs;
         heldLights = p.held;
         handMode = p.hand;
+        particleLight = p.particles;
         denoise = true;
     }
 
@@ -162,7 +187,7 @@ public final class PathTracer {
         for (Preset p : Preset.values())
             if (Math.abs(realism - p.realism) < 0.01f && Math.abs(brightness - p.brightness) < 0.01f
                     && Math.abs(cloudShadows - p.clouds) < 0.01f && entityShadows == p.tracedMobs && heldLights == p.held
-                    && handMode == p.hand && denoise) return p;
+                    && handMode == p.hand && particleLight == p.particles && denoise) return p;
         return null;
     }
     /**
@@ -795,23 +820,39 @@ public final class PathTracer {
     private void readHandProbe() {
         if (probeBuffer == 0) return;
         probeRead.clear();
+        if (!pendingGrid) probeRead.limit(4); // only the hand probe was run
         GL15.glBindBuffer(GL43.GL_SHADER_STORAGE_BUFFER, probeBuffer);
         GL15.glGetBufferSubData(GL43.GL_SHADER_STORAGE_BUFFER, 0, probeRead);
         GL15.glBindBuffer(GL43.GL_SHADER_STORAGE_BUFFER, 0);
         if (probeRead.get(3) < 0.5f) return; // not written yet
         float exposure = exposureState()[0] * brightness;
         if (!(exposure > 0)) return;
+        float[] t = new float[3];
+        toDisplay(probeRead.get(0), probeRead.get(1), probeRead.get(2), exposure, t);
+        for (int i = 0; i < 3; i++) handLight[i] = handLightValid ? handLight[i] + (t[i] - handLight[i]) * 0.2f : t[i]; // smooth the noise
+        handLightValid = true;
+        if (pendingGrid) {
+            for (int g = 0; g < GRID; g++) {
+                int o = 4 * (g + 1);
+                toDisplay(probeRead.get(o), probeRead.get(o + 1), probeRead.get(o + 2), exposure, t);
+                float b = 0.2126f * t[0] + 0.7152f * t[1] + 0.0722f * t[2];
+                boolean same = gridValid && java.util.Arrays.equals(gridOrigin, pendingOrigin);
+                gridBright[g] = same ? gridBright[g] + (b - gridBright[g]) * 0.3f : b;
+                gridOpen[g] = probeRead.get(o + 3);
+            }
+            System.arraycopy(pendingOrigin, 0, gridOrigin, 0, 3);
+            gridValid = true;
+        }
+    }
+
+    /** Traced light -> how bright Beta should draw a surface there: as the tone mapper would show a mid-grey
+     *  surface lit like that, relative to the same surface fully lit (0.04..1 per channel). */
+    private static void toDisplay(float r, float g, float b, float exposure, float[] out) {
         final float A = 0.4f, W = 6f; // reference albedo; tonemap.comp's white point
-        float[] c = new float[3];
-        for (int i = 0; i < 3; i++) c[i] = Math.max(0f, probeRead.get(i)) * exposure * A;
+        float[] c = {Math.max(0f, r) * exposure * A, Math.max(0f, g) * exposure * A, Math.max(0f, b) * exposure * A};
         float L = 0.2126f * c[0] + 0.7152f * c[1] + 0.0722f * c[2];
         float k = L <= 0 ? 0 : (L * (1 + L / (W * W)) / (1 + L)) / L;
-        for (int i = 0; i < 3; i++) {
-            float shown = (float) Math.pow(Math.min(1f, c[i] * k) / A, 1 / 2.2);
-            float target = Math.max(0.04f, Math.min(1f, shown));
-            handLight[i] = handLightValid ? handLight[i] + (target - handLight[i]) * 0.2f : target; // smooth the noise
-        }
-        handLightValid = true;
+        for (int i = 0; i < 3; i++) out[i] = Math.max(0.04f, Math.min(1f, (float) Math.pow(Math.min(1f, c[i] * k) / A, 1 / 2.2)));
     }
 
     private void dispatchHandProbe(Minecraft mc, Camera cam, float tickDelta) {
@@ -819,7 +860,7 @@ public final class PathTracer {
         if (probeBuffer == 0) {
             probeBuffer = GL15.glGenBuffers();
             GL15.glBindBuffer(GL43.GL_SHADER_STORAGE_BUFFER, probeBuffer);
-            GL15.glBufferData(GL43.GL_SHADER_STORAGE_BUFFER, 16, GL15.GL_DYNAMIC_READ);
+            GL15.glBufferData(GL43.GL_SHADER_STORAGE_BUFFER, 16L * (1 + GRID), GL15.GL_DYNAMIC_READ);
             GL15.glBindBuffer(GL43.GL_SHADER_STORAGE_BUFFER, 0);
         }
         GL20.glUseProgram(pathProgram);
@@ -829,9 +870,14 @@ public final class PathTracer {
         float nx = -cam.fx + cam.ux * 0.6f, ny = -cam.fy + cam.uy * 0.6f, nz = -cam.fz + cam.uz * 0.6f;
         float nl = (float) Math.sqrt(nx * nx + ny * ny + nz * nz);
         GL20.glUniform3f(loc(pathProgram, "uProbeNormal"), nx / nl, ny / nl, nz / nl);
+        // the particle/rain grid: 32 x 16 x 32 blocks around the camera, lined up with the world every 2 blocks
+        int bx = (int) Math.floor(cam.x), by = (int) Math.floor(cam.y), bz = (int) Math.floor(cam.z);
+        pendingOrigin[0] = Math.floorDiv(bx, 2) * 2 - 16; pendingOrigin[1] = Math.floorDiv(by, 2) * 2 - 8; pendingOrigin[2] = Math.floorDiv(bz, 2) * 2 - 16;
+        GL20.glUniform3f(loc(pathProgram, "uGridOrigin"), pendingOrigin[0] - bx, pendingOrigin[1] - by, pendingOrigin[2] - bz);
+        pendingGrid = particleLight;
         GL20.glUniform1i(loc(pathProgram, "uProbeOnly"), 1);
         GL30.glBindBufferBase(GL43.GL_SHADER_STORAGE_BUFFER, 9, probeBuffer);
-        GL43.glDispatchCompute(1, 1, 1);
+        GL43.glDispatchCompute(particleLight ? 1 + GRID : 1, 1, 1);
         GL20.glUniform1i(loc(pathProgram, "uProbeOnly"), 0);
     }
 
