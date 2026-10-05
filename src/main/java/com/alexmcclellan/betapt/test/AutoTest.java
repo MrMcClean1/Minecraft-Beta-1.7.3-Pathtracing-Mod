@@ -28,7 +28,7 @@ import java.util.Arrays;
  * comparison, writes a report to .minecraft/betapt/, and quits.
  */
 public final class AutoTest {
-    private enum Stage { WAIT_TITLE, LOADING, WARMUP, SAMPLE_PT, PROBE_PT, VK_PROBE, VK_LIVE, RAW_PT, MARKER_PLACED, MARKER_RESTORED, PAN_PT, SWEEP_PT, LOOK_PT, SWITCH_VANILLA, SAMPLE_VANILLA, SWEEP_VANILLA, GALLERY_VANILLA, GALLERY_PT, FLASH_PT, FLASH_VK, LAVA_NIGHT_VK, HAND_TRACED_VK, FLASH_VANILLA, MENU, MP_JOIN, MP_SETTLE, MP_LEAVE, DONE }
+    private enum Stage { WAIT_TITLE, LOADING, WARMUP, SAMPLE_PT, PROBE_PT, VK_PROBE, VK_LIVE, RAW_PT, MARKER_PLACED, MARKER_RESTORED, PAN_PT, SWEEP_PT, LOOK_PT, SWITCH_VANILLA, SAMPLE_VANILLA, SWEEP_VANILLA, GALLERY_VANILLA, GALLERY_PT, FLASH_PT, FLASH_VK, LAVA_NIGHT_VK, HAND_TRACED_VK, DN_SETTLE, DN_AFTER, DN_SETTLED, FLASH_VANILLA, MENU, MP_JOIN, MP_SETTLE, MP_LEAVE, DONE }
 
     // Times of day photographed in both renderers: Beta time 6000 is noon, 12000 sunset, 18000 midnight.
     private static final long[] SWEEP_TIMES = {6000, 12000, 12800, 18000, 23300};
@@ -227,7 +227,8 @@ public final class AutoTest {
     /** Called after the world has been drawn each frame (by either renderer), before the HUD. */
     public static void afterWorld(Minecraft mc) {
         if (!BetaPTConfig.autotest || stage == Stage.DONE) return;
-        PathTracer.INSTANCE.snapExposure = stage == Stage.SWEEP_PT || stage == Stage.LOOK_PT || stage == Stage.GALLERY_PT || stage == Stage.FLASH_PT || stage == Stage.FLASH_VK || stage == Stage.LAVA_NIGHT_VK || stage == Stage.HAND_TRACED_VK;
+        PathTracer.INSTANCE.snapExposure = stage == Stage.SWEEP_PT || stage == Stage.LOOK_PT || stage == Stage.GALLERY_PT || stage == Stage.FLASH_PT || stage == Stage.FLASH_VK || stage == Stage.LAVA_NIGHT_VK || stage == Stage.HAND_TRACED_VK
+                || stage == Stage.DN_SETTLE || stage == Stage.DN_AFTER || stage == Stage.DN_SETTLED;
         if (stage == Stage.MP_SETTLE) { multiplayerFrame(mc); return; }
         if (stage == Stage.MP_JOIN || stage == Stage.MP_LEAVE) return;
         if (mc.world != null && mc.world.isRemote && stage != Stage.WAIT_TITLE) {
@@ -488,9 +489,9 @@ public final class AutoTest {
                     }
                 }
             }
-            case FLASH_PT, FLASH_VK, LAVA_NIGHT_VK, HAND_TRACED_VK, FLASH_VANILLA -> {
+            case FLASH_PT, FLASH_VK, LAVA_NIGHT_VK, HAND_TRACED_VK, DN_SETTLE, DN_AFTER, DN_SETTLED, FLASH_VANILLA -> {
                 keepLooking(mc);
-                mc.world.setTime(stage == Stage.LAVA_NIGHT_VK || stage == Stage.HAND_TRACED_VK ? 18000 : 6000);
+                mc.world.setTime(stage == Stage.FLASH_PT || stage == Stage.FLASH_VK || stage == Stage.FLASH_VANILLA ? 6000 : 18000);
                 if (now >= stageEndNanos) {
                     if (stage == Stage.FLASH_PT) {
                         screenshot(mc, "mobs-flash-pt");
@@ -516,6 +517,32 @@ public final class AutoTest {
                     } else if (stage == Stage.HAND_TRACED_VK) {
                         screenshot(mc, "hand-traced-vk");
                         PathTracer.INSTANCE.handMode = savedHandMode;
+                        // denoisers compared: how fast the scene darkens after the torch leaves your hand
+                        savedDenoiser = PathTracer.INSTANCE.denoiserMode;
+                        PathTracer.INSTANCE.denoiserMode = PathTracer.DENOISER_STANDARD;
+                        report.append("Denoisers, torch taken out of your hand at midnight (centre of the screen):\n");
+                        next(Stage.DN_SETTLE, 1.5);
+                    } else if (stage == Stage.DN_SETTLE) {
+                        dnLum[0] = centreBrightness(mc);
+                        mc.player.inventory.main[mc.player.inventory.selectedSlot] = null;
+                        next(Stage.DN_AFTER, 0.25);
+                    } else if (stage == Stage.DN_AFTER) {
+                        dnLum[1] = centreBrightness(mc);
+                        screenshot(mc, PathTracer.INSTANCE.denoiserMode == PathTracer.DENOISER_ADVANCED ? "dn-advanced-0.25s" : "dn-standard-0.25s");
+                        next(Stage.DN_SETTLED, 1.5);
+                    } else if (stage == Stage.DN_SETTLED) {
+                        dnLum[2] = centreBrightness(mc);
+                        boolean adv = PathTracer.INSTANCE.denoiserMode == PathTracer.DENOISER_ADVANCED;
+                        double done = Math.abs(dnLum[0] - dnLum[2]) < 1 ? 100 : 100 * (dnLum[0] - dnLum[1]) / (dnLum[0] - dnLum[2]);
+                        report.append(String.format("  %s: brightness %.1f with torch, %.1f after 0.25 s, %.1f settled: %.0f%% of the change after 0.25 s%n",
+                                adv ? "Advanced" : "Standard", dnLum[0], dnLum[1], dnLum[2], done));
+                        if (!adv) {
+                            PathTracer.INSTANCE.denoiserMode = PathTracer.DENOISER_ADVANCED;
+                            mc.player.inventory.main[mc.player.inventory.selectedSlot] = new net.minecraft.item.ItemStack(50, 1, 0);
+                            next(Stage.DN_SETTLE, 1.5);
+                            return;
+                        }
+                        PathTracer.INSTANCE.denoiserMode = savedDenoiser;
                         mc.player.inventory.main[mc.player.inventory.selectedSlot] = savedHandStack;
                         PathTracer.INSTANCE.view = PathTracer.View.PATH;
                         PathTracer.INSTANCE.enabled = false;
@@ -1035,7 +1062,20 @@ public final class AutoTest {
     private static boolean savedMobShadows = true;
     private static boolean savedHardwareRt = true;
     private static net.minecraft.item.ItemStack savedHandStack;
-    private static int savedHandMode;
+    private static int savedHandMode, savedDenoiser;
+    private static final double[] dnLum = new double[3];
+
+    /** Average brightness (0..255) of the middle 512 x 512 pixels of what's on screen now. */
+    private static double centreBrightness(Minecraft mc) {
+        int s = Math.min(512, Math.min(mc.displayWidth, mc.displayHeight));
+        int x0 = (mc.displayWidth - s) / 2, y0 = (mc.displayHeight - s) / 2;
+        ByteBuffer b = BufferUtils.createByteBuffer(s * s * 3);
+        GL11.glPixelStorei(GL11.GL_PACK_ALIGNMENT, 1);
+        GL11.glReadPixels(x0, y0, s, s, GL11.GL_RGB, GL11.GL_UNSIGNED_BYTE, b);
+        double sum = 0;
+        for (int i = 0; i < s * s; i++) sum += 0.2126 * (b.get(i * 3) & 255) + 0.7152 * (b.get(i * 3 + 1) & 255) + 0.0722 * (b.get(i * 3 + 2) & 255);
+        return sum / (s * s);
+    }
     private static boolean savedDebugHud;
 
     private static void finish(Minecraft mc) {

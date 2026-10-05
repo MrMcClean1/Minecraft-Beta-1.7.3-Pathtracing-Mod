@@ -35,6 +35,7 @@ public final class PtSettings {
             pt.entityShadows = Boolean.parseBoolean(p.getProperty("mobShadows", Boolean.toString(pt.entityShadows)));
             pt.hardwareRt = Boolean.parseBoolean(p.getProperty("hardwareRt", Boolean.toString(pt.hardwareRt)));
             pt.handMode = "traced".equalsIgnoreCase(p.getProperty("hand", "beta").trim()) ? PathTracer.HAND_TRACED : PathTracer.HAND_BETA;
+            pt.denoiserMode = "standard".equalsIgnoreCase(p.getProperty("denoiser", "advanced").trim()) ? PathTracer.DENOISER_STANDARD : PathTracer.DENOISER_ADVANCED;
             pt.particleLight = Boolean.parseBoolean(p.getProperty("particleLight", Boolean.toString(pt.particleLight)));
             pt.heldLights = Math.max(0, Math.min(2, Integer.parseInt(p.getProperty("heldLights", Integer.toString(pt.heldLights)).trim())));
             String up = p.getProperty("upscaler", "fsr");
@@ -64,6 +65,7 @@ public final class PtSettings {
         p.setProperty("hardwareRt", Boolean.toString(pt.hardwareRt));
         p.setProperty("heldLights", Integer.toString(pt.heldLights));
         p.setProperty("particleLight", Boolean.toString(pt.particleLight));
+        p.setProperty("denoiser", pt.denoiserMode == PathTracer.DENOISER_STANDARD ? "standard" : "advanced");
         p.setProperty("hand", pt.handMode == PathTracer.HAND_TRACED ? "traced" : "beta");
         try {
             Files.createDirectories(file().getParent());
