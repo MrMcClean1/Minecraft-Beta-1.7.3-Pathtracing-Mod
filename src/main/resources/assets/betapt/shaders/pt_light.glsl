@@ -164,7 +164,10 @@ void main() {
         vec3 p = uCamFrac + d * h.t;
         vec3 n = h.n;
         if (dot(n, d) > 0.0) n = -n; // plants: face the camera
-        vec3 emit = emission(h.id) * h.albedo * 1.5 * h.glow; // glow follows the texture: a torch's flame shines, its stick doesn't
+        vec3 emit = emission(h.id) * h.albedo * 1.5 * h.glow;
+        // lava as seen: a quarter as bright as the light it gives off, so it stays orange instead of
+        // blowing out to white (worst at night, when the exposure opens up); the light it casts is unchanged
+        if (h.id == 10u || h.id == 11u) emit *= 0.25; // glow follows the texture: a torch's flame shines, its stick doesn't
         vec3 direct = ((uDebugMask & 1) == 0 ? sunAndMoon(p, n, 256.0) : vec3(0.0))
                     + ((uDebugMask & 2) == 0 ? blockLights(p, n) : vec3(0.0));
 
