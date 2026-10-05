@@ -25,6 +25,14 @@ public final class PathTracer {
     public boolean enabled = true;
     /** Trace with the GPU's ray-tracing hardware (Vulkan) when it can; OpenGL otherwise. */
     public boolean hardwareRt = true;
+    /** Torches (and glowstone, jack o'lanterns, lava buckets) carried or dropped give off light: 0 off, 1 yours, 2 everyone's. */
+    public int heldLights = HELD_EVERYONE;
+    public static final int HELD_OFF = 0, HELD_MINE = 1, HELD_EVERYONE = 2;
+    /** Colour Beta should draw the first-person hand and held item with (display units, 0..1), from the traced light there. */
+    public final float[] handLight = {1f, 1f, 1f};
+    public boolean handLightValid;
+    private int probeBuffer;
+    private final java.nio.FloatBuffer probeRead = org.lwjgl.BufferUtils.createFloatBuffer(4);
     public boolean broken; // set if the shader failed to load; we then fall back to vanilla
 
     /** F8 cycles: path traced, flat (M3 look), debug map (surface), debug map (cutaway at eye level). */
@@ -488,7 +496,8 @@ public final class PathTracer {
             stages.begin();
             // 1. trace into the HDR image
             setupScene(mc, cam, tickDelta, pathProgram);
-            voxels.gatherLights((int) Math.floor(cam.x), (int) Math.floor(cam.y), (int) Math.floor(cam.z));
+            voxels.gatherLights((int) Math.floor(cam.x), (int) Math.floor(cam.y), (int) Math.floor(cam.z), heldLightList(mc, cam, tickDelta));
+            readHandProbe();
             GL20.glUniform1i(loc(pathProgram, "uLightCount"), voxels.lightCount);
             GL20.glUniform1i(loc(pathProgram, "uFrame"), frameIndex++);
             GL20.glUniform1i(loc(pathProgram, "uDebugMask"), debugMask);
@@ -522,6 +531,7 @@ public final class PathTracer {
             vkActive = (view == View.VULKAN || (view == View.PATH && hardwareRt && !VkBridge.failed())) && vulkanTrace(mc);
             if (view == View.VULKAN && !vkActive) view = View.PATH; // couldn't run: back to this tracer (F3 shows why)
             if (!vkActive) GL43.glDispatchCompute(groupsX, groupsY, 1);
+            dispatchHandProbe(mc, cam, tickDelta);
             GL42.glMemoryBarrier(GL42.GL_TEXTURE_FETCH_BARRIER_BIT | GL42.GL_SHADER_IMAGE_ACCESS_BARRIER_BIT | GL43.GL_SHADER_STORAGE_BARRIER_BIT);
 
             stages.stamp(); // end of trace
@@ -712,6 +722,101 @@ public final class PathTracer {
         light = vkSaved[0]; skyFog = vkSaved[1]; albedoTex = vkSaved[2]; extraTex = vkSaved[3];
         geom[0] = vkSaved[4]; geom[1] = vkSaved[5]; depthTex = vkSaved[6];
         vkSaved = null;
+    }
+
+    // ---------------------------------------------------------------- carried lights and the hand
+    private static int lightIdOfItem(int itemId) {
+        return switch (itemId) {
+            case 50 -> 50;   // torch
+            case 89 -> 89;   // glowstone block
+            case 91 -> 91;   // jack o'lantern
+            case 327 -> 10;  // lava bucket
+            default -> 0;
+        };
+    }
+
+    /** A carried light's spot: right hand, a little in front of and below the eyes (yaw only). */
+    private static void handSpot(double ex, double ey, double ez, float yawDeg, java.util.List<Float> out, Camera cam, int id) {
+        double yaw = Math.toRadians(yawDeg);
+        double fx = -Math.sin(yaw), fz = Math.cos(yaw), rx = -fz, rz = fx;
+        out.add((float) (ex + fx * 0.4 + rx * 0.35 - Math.floor(cam.x)));
+        out.add((float) (ey - 0.1 - Math.floor(cam.y)));
+        out.add((float) (ez + fz * 0.4 + rz * 0.35 - Math.floor(cam.z)));
+        out.add((float) id);
+    }
+
+    /** This frame's moving lights for the light list (see heldLights). Works the same in multiplayer:
+     *  the server tells every client what the other players are holding, and dropped items are entities. */
+    private float[] heldLightList(Minecraft mc, Camera cam, float tickDelta) {
+        if (heldLights == HELD_OFF || mc.world == null || mc.player == null) return new float[0];
+        java.util.ArrayList<Float> out = new java.util.ArrayList<>();
+        for (Object o : mc.world.entities) {
+            if (!(o instanceof net.minecraft.entity.Entity e)) continue;
+            boolean mine = e == mc.player;
+            if (!mine && heldLights != HELD_EVERYONE) continue;
+            if (out.size() >= 4 * 32) break;
+            double x = e.prevX + (e.x - e.prevX) * tickDelta, y = e.prevY + (e.y - e.prevY) * tickDelta, z = e.prevZ + (e.z - e.prevZ) * tickDelta;
+            if ((x - cam.x) * (x - cam.x) + (z - cam.z) * (z - cam.z) > 64 * 64) continue;
+            if (e instanceof net.minecraft.entity.player.PlayerEntity p) {
+                net.minecraft.item.ItemStack s = p.getHand();
+                int id = s == null ? 0 : lightIdOfItem(s.itemId);
+                if (id != 0) handSpot(x, y - p.standingEyeHeight + 1.62, z, p.yaw, out, cam, id); // your y is at eye height, other players' at their feet
+            } else if (e instanceof net.minecraft.entity.ItemEntity it && it.stack != null) {
+                int id = lightIdOfItem(it.stack.itemId);
+                if (id != 0) {
+                    out.add((float) (x - Math.floor(cam.x))); out.add((float) (y + 0.25 - Math.floor(cam.y)));
+                    out.add((float) (z - Math.floor(cam.z))); out.add((float) id);
+                }
+            }
+        }
+        float[] f = new float[out.size()];
+        for (int i = 0; i < f.length; i++) f[i] = out.get(i);
+        return f;
+    }
+
+    /** Last frame's probe result -> the colour Beta draws the hand with: as the tone mapper would show
+     *  a mid-grey surface lit like that, relative to the same surface fully lit. */
+    private void readHandProbe() {
+        if (probeBuffer == 0) return;
+        probeRead.clear();
+        GL15.glBindBuffer(GL43.GL_SHADER_STORAGE_BUFFER, probeBuffer);
+        GL15.glGetBufferSubData(GL43.GL_SHADER_STORAGE_BUFFER, 0, probeRead);
+        GL15.glBindBuffer(GL43.GL_SHADER_STORAGE_BUFFER, 0);
+        if (probeRead.get(3) < 0.5f) return; // not written yet
+        float exposure = exposureState()[0] * brightness;
+        if (!(exposure > 0)) return;
+        final float A = 0.4f, W = 6f; // reference albedo; tonemap.comp's white point
+        float[] c = new float[3];
+        for (int i = 0; i < 3; i++) c[i] = Math.max(0f, probeRead.get(i)) * exposure * A;
+        float L = 0.2126f * c[0] + 0.7152f * c[1] + 0.0722f * c[2];
+        float k = L <= 0 ? 0 : (L * (1 + L / (W * W)) / (1 + L)) / L;
+        for (int i = 0; i < 3; i++) {
+            float shown = (float) Math.pow(Math.min(1f, c[i] * k) / A, 1 / 2.2);
+            float target = Math.max(0.04f, Math.min(1f, shown));
+            handLight[i] = handLightValid ? handLight[i] + (target - handLight[i]) * 0.2f : target; // smooth the noise
+        }
+        handLightValid = true;
+    }
+
+    private void dispatchHandProbe(Minecraft mc, Camera cam, float tickDelta) {
+        if (mc.player == null) return;
+        if (probeBuffer == 0) {
+            probeBuffer = GL15.glGenBuffers();
+            GL15.glBindBuffer(GL43.GL_SHADER_STORAGE_BUFFER, probeBuffer);
+            GL15.glBufferData(GL43.GL_SHADER_STORAGE_BUFFER, 16, GL15.GL_DYNAMIC_READ);
+            GL15.glBindBuffer(GL43.GL_SHADER_STORAGE_BUFFER, 0);
+        }
+        GL20.glUseProgram(pathProgram);
+        // where the hand is drawn: right of and below the view centre, a little ahead; facing back at the camera and up
+        GL20.glUniform3f(loc(pathProgram, "uProbeOffset"), cam.fx * 0.5f + cam.rx * 0.35f - cam.ux * 0.3f,
+                cam.fy * 0.5f + cam.ry * 0.35f - cam.uy * 0.3f, cam.fz * 0.5f + cam.rz * 0.35f - cam.uz * 0.3f);
+        float nx = -cam.fx + cam.ux * 0.6f, ny = -cam.fy + cam.uy * 0.6f, nz = -cam.fz + cam.uz * 0.6f;
+        float nl = (float) Math.sqrt(nx * nx + ny * ny + nz * nz);
+        GL20.glUniform3f(loc(pathProgram, "uProbeNormal"), nx / nl, ny / nl, nz / nl);
+        GL20.glUniform1i(loc(pathProgram, "uProbeOnly"), 1);
+        GL30.glBindBufferBase(GL43.GL_SHADER_STORAGE_BUFFER, 9, probeBuffer);
+        GL43.glDispatchCompute(1, 1, 1);
+        GL20.glUniform1i(loc(pathProgram, "uProbeOnly"), 0);
     }
 
     private boolean vulkanTrace(Minecraft mc) {

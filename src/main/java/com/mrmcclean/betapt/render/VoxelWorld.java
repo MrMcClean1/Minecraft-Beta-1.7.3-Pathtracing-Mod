@@ -295,9 +295,17 @@ public final class VoxelWorld {
      * nearest first, positions relative to the camera's block. The shader picks from
      * this list to aim shadow rays at torches, lava, glowstone and so on.
      */
-    public void gatherLights(int camBX, int camBY, int camBZ) {
+    public void gatherLights(int camBX, int camBY, int camBZ) { gatherLights(camBX, camBY, camBZ, new float[0]); }
+
+    /** extra: moving lights (held torches...), 4 floats each: exact position relative to the camera block, block id. */
+    public void gatherLights(int camBX, int camBY, int camBZ, float[] extra) {
         int pcx = camBX >> 4, pcz = camBZ >> 4;
         java.util.ArrayList<float[]> found = new java.util.ArrayList<>();
+        for (int i = 0; i + 3 < extra.length; i += 4) {
+            float x = extra[i], y = extra[i + 1], z = extra[i + 2];
+            // the shader spreads a block light over (0.3..0.7, 0.2..0.7, 0.3..0.7) of its cell: centre it on the point
+            found.add(new float[]{x - 0.5f, y - 0.45f, z - 0.5f, extra[i + 3], x * x + y * y + z * z});
+        }
         for (int dz = -4; dz <= 4; dz++) {
             for (int dx = -4; dx <= 4; dx++) {
                 int cx = pcx + dx, cz = pcz + dz;
