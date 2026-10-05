@@ -22,6 +22,9 @@ CLASSIC = {  # file in the archive -> sides
     "buildcraft-client-B-transport-2.1.1_b173.zip": "client",
     "RedPowerCore-1.7.1_b173.zip": "client", "RedPowerLogic-1.7.1_b173.zip": "client", "RedPowerLighting-1.7.1_b173.zip": "client",
     "RedPowerWiring-1.7.1_b173.zip": "client", "RedPowerArray-1.7.1_b173.zip": "client",
+    # Equivalent Exchange (Forge 3.55) and Twilight Forest 1.4 (needs ShockAhPI, which Apron provides).
+    # No Babric server builds: EE had none for b1.7.3, and Twilight Forest's server version edits the server jar.
+    "EquivalentExchange_Forge_3.55_b173.zip": "client", "twilightforest.1p4_b173.zip": "client",
     # RedPower's server builds exist (RedPower*-Server-1.7.1_b173.zip) but need Apron on the server, see above
 }
 
