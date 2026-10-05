@@ -130,6 +130,12 @@ public final class EntityCapture {
         if (yaw != 0) m = mul(m, rotY(yaw));
         if (pitch != 0) m = mul(m, rotX(pitch));
         m = mul(m, scaleM(scale));
+        addBox(m, x0, y0, z0, x1, y1, z1, texU, texV, sx, sy, sz, mirror, -1);
+    }
+
+    /** One box given the matrix from its own units to eye space (as OpenGL's modelview); layerOverride >= 0 forces a skin layer. */
+    private static void addBox(double[] m, double x0, double y0, double z0, double x1, double y1, double z1,
+                               int texU, int texV, int sx, int sy, int sz, boolean mirror, int layerOverride) {
         // into the world: worldRel = R^T (M q - t); A = R^T * M3 maps box directions into the world
         double[] a = new double[9];
         for (int r = 0; r < 3; r++) for (int c = 0; c < 3; c++) {
@@ -155,7 +161,9 @@ public final class EntityCapture {
         tr = Math.pow(tr, 2.2); tg = Math.pow(tg, 2.2); tb = Math.pow(tb, 2.2);
         boolean textured = GL11.glIsEnabled(GL11.GL_TEXTURE_2D);
         double layer, cr, cg, cb;
-        if (!textured) {
+        if (layerOverride >= 0) {
+            layer = layerOverride; cr = 1; cg = 1; cb = 1;
+        } else if (!textured) {
             // an untextured overlay drawn over the mob (red hurt flash, white creeper flash): a tint, not a box of its own
             layer = -2; cr = tr; cg = tg; cb = tb;
         } else {
@@ -225,17 +233,20 @@ public final class EntityCapture {
     public static float[] lastBoxes() { return lastBoxes; }
     public static int lastUploadedCount() { return lastBoxCount; }
     public static int skinCount() { return skinCount; }
+    /** Goes up whenever a skin layer changes (new mob skin, different held item). */
+    public static int skinVersion() { return skinVersion; }
+    private static int skinVersion;
 
     /** Every skin copied in so far, ARGB, 64 x 32 per layer, layers one after the other (for the Vulkan tracer). */
     public static int[] skinPixels() {
-        if (skinArray == 0 || skinCount == 0) return new int[0];
+        if (skinArray == 0 || (skinCount == 0 && !heldLayerUsed)) return new int[0];
         java.nio.ByteBuffer px = BufferUtils.createByteBuffer(SKIN_W * SKIN_H * 4 * MAX_SKINS);
         int bound = GL11.glGetInteger(org.lwjgl.opengl.GL30.GL_TEXTURE_BINDING_2D_ARRAY);
         GL11.glBindTexture(org.lwjgl.opengl.GL30.GL_TEXTURE_2D_ARRAY, skinArray);
         GL11.glPixelStorei(GL11.GL_PACK_ALIGNMENT, 1);
         GL11.glGetTexImage(org.lwjgl.opengl.GL30.GL_TEXTURE_2D_ARRAY, 0, GL11.GL_RGBA, GL11.GL_UNSIGNED_BYTE, px);
         GL11.glBindTexture(org.lwjgl.opengl.GL30.GL_TEXTURE_2D_ARRAY, bound);
-        int[] out = new int[SKIN_W * SKIN_H * skinCount];
+        int[] out = new int[SKIN_W * SKIN_H * (heldLayerUsed ? MAX_SKINS : skinCount)];
         for (int i = 0; i < out.length; i++)
             out[i] = (px.get(i * 4 + 3) & 255) << 24 | (px.get(i * 4) & 255) << 16 | (px.get(i * 4 + 1) & 255) << 8 | (px.get(i * 4 + 2) & 255);
         return out;
@@ -248,6 +259,17 @@ public final class EntityCapture {
     private static final Map<Integer, Integer> skinLayers = new HashMap<>();
 
     /** Layer of the texture Beta has bound right now (copied in the first time), or -1 if it isn't a 64 x 32 skin. */
+    private static void ensureSkinArray() {
+        if (skinArray != 0) return;
+            skinArray = GL11.glGenTextures();
+            int bound = GL11.glGetInteger(org.lwjgl.opengl.GL30.GL_TEXTURE_BINDING_2D_ARRAY);
+            GL11.glBindTexture(org.lwjgl.opengl.GL30.GL_TEXTURE_2D_ARRAY, skinArray);
+            org.lwjgl.opengl.GL42.glTexStorage3D(org.lwjgl.opengl.GL30.GL_TEXTURE_2D_ARRAY, 1, GL11.GL_RGBA8, SKIN_W, SKIN_H, MAX_SKINS);
+            GL11.glTexParameteri(org.lwjgl.opengl.GL30.GL_TEXTURE_2D_ARRAY, GL11.GL_TEXTURE_MIN_FILTER, GL11.GL_NEAREST);
+            GL11.glTexParameteri(org.lwjgl.opengl.GL30.GL_TEXTURE_2D_ARRAY, GL11.GL_TEXTURE_MAG_FILTER, GL11.GL_NEAREST);
+            GL11.glBindTexture(org.lwjgl.opengl.GL30.GL_TEXTURE_2D_ARRAY, bound);
+    }
+
     private static int skinLayerOfBoundTexture() {
         int tex = GL11.glGetInteger(GL11.GL_TEXTURE_BINDING_2D);
         Integer known = skinLayers.get(tex);
@@ -255,17 +277,10 @@ public final class EntityCapture {
         int layer = -1;
         int w = GL11.glGetTexLevelParameteri(GL11.GL_TEXTURE_2D, 0, GL11.GL_TEXTURE_WIDTH);
         int h = GL11.glGetTexLevelParameteri(GL11.GL_TEXTURE_2D, 0, GL11.GL_TEXTURE_HEIGHT);
-        if (w == SKIN_W && h == SKIN_H && skinCount < MAX_SKINS) {
-            if (skinArray == 0) {
-                skinArray = GL11.glGenTextures();
-                int bound = GL11.glGetInteger(org.lwjgl.opengl.GL30.GL_TEXTURE_BINDING_2D_ARRAY);
-                GL11.glBindTexture(org.lwjgl.opengl.GL30.GL_TEXTURE_2D_ARRAY, skinArray);
-                org.lwjgl.opengl.GL42.glTexStorage3D(org.lwjgl.opengl.GL30.GL_TEXTURE_2D_ARRAY, 1, GL11.GL_RGBA8, SKIN_W, SKIN_H, MAX_SKINS);
-                GL11.glTexParameteri(org.lwjgl.opengl.GL30.GL_TEXTURE_2D_ARRAY, GL11.GL_TEXTURE_MIN_FILTER, GL11.GL_NEAREST);
-                GL11.glTexParameteri(org.lwjgl.opengl.GL30.GL_TEXTURE_2D_ARRAY, GL11.GL_TEXTURE_MAG_FILTER, GL11.GL_NEAREST);
-                GL11.glBindTexture(org.lwjgl.opengl.GL30.GL_TEXTURE_2D_ARRAY, bound);
-            }
+        if (w == SKIN_W && h == SKIN_H && skinCount < MAX_SKINS - 1) { // the last layer is the held item's
+            ensureSkinArray();
             layer = skinCount++;
+            skinVersion++;
             org.lwjgl.opengl.GL43.glCopyImageSubData(tex, GL11.GL_TEXTURE_2D, 0, 0, 0, 0,
                     skinArray, org.lwjgl.opengl.GL30.GL_TEXTURE_2D_ARRAY, 0, 0, 0, layer, SKIN_W, SKIN_H, 1);
         }
@@ -273,6 +288,150 @@ public final class EntityCapture {
         return layer;
     }
     public static int entityBuffer() { return entityBuffer; }
+
+    // ---- M8d: the first-person hand and held item as traced boxes ----
+    /** True while the hand is being captured (HeldItemRendererMixin hands the held item over instead of drawing it). */
+    public static boolean capturingHand;
+    private static final double[] savedViewT = new double[3];
+    private static double savedCamX, savedCamY, savedCamZ;
+
+    /** The hand is drawn in eye space (modelview starts at identity): place it at the eye, same view rotation. */
+    public static void beginHand() {
+        if (!active) return;
+        double ex = camX, ey = camY, ez = camZ;
+        for (int k = 0; k < 3; k++) { // eye = camera entity - R^T t
+            ex -= viewRows[k * 3] * viewT[k]; ey -= viewRows[k * 3 + 1] * viewT[k]; ez -= viewRows[k * 3 + 2] * viewT[k];
+        }
+        System.arraycopy(viewT, 0, savedViewT, 0, 3);
+        savedCamX = camX; savedCamY = camY; savedCamZ = camZ;
+        viewT[0] = viewT[1] = viewT[2] = 0;
+        camX = ex; camY = ey; camZ = ez;
+        entityBrightness = 1f;
+        beginEntity(0, 0, 0);
+        capturingHand = true;
+    }
+
+    public static void endHand() {
+        if (!capturingHand) return;
+        capturingHand = false;
+        endEntity();
+        System.arraycopy(savedViewT, 0, viewT, 0, 3);
+        camX = savedCamX; camY = savedCamY; camZ = savedCamZ;
+    }
+
+    private static int heldKey = -1;
+    private static boolean heldLayerUsed;
+    private static int[] itemsAtlas;
+    private static int itemsAtlasW;
+
+    /**
+     * The held item, at the point Beta would draw it (HeldItemRenderer.renderItem, current modelview):
+     * one box with its own skin layer, laid out the way skins wrap boxes. A block is a cube with its
+     * six faces; anything else is Beta's flat sprite, 1/16 thick (see-through pixels let rays through).
+     */
+    public static void captureHeldItem(net.minecraft.item.ItemStack stack, net.minecraft.client.Minecraft mc) {
+        if (!inEntity || stack == null) return;
+        GL11.glGetFloat(GL11.GL_MODELVIEW_MATRIX, mvBuf);
+        double[] m = new double[16];
+        for (int i = 0; i < 16; i++) m[i] = mvBuf.get(i);
+        int id = stack.itemId;
+        net.minecraft.block.Block block = id < 256 ? net.minecraft.block.Block.BLOCKS[id] : null;
+        boolean cube = block != null && net.minecraft.client.render.block.BlockRenderManager.isSideLit(block.getRenderType());
+        int key = id * 65536 + stack.getDamage() * 2 + (cube ? 1 : 0);
+        if (key != heldKey) { buildHeldLayer(stack, block, cube, mc); heldKey = key; }
+        if (cube) {
+            addBox(m, block.minX - 0.5, block.minY - 0.5, block.minZ - 0.5, block.maxX - 0.5, block.maxY - 0.5, block.maxZ - 0.5,
+                    0, 0, 16, 16, 16, false, MAX_SKINS - 1);
+        } else {
+            // HeldItemRenderer.renderItem's transform for sprites, then the sprite spans x, y 0..1 at z -1/16..0
+            m = mul(m, translate(0, -0.3, 0));
+            m = mul(m, scaleM(1.5));
+            m = mul(m, rotY(Math.toRadians(50)));
+            m = mul(m, rotZ(Math.toRadians(335)));
+            m = mul(m, translate(-0.9375, -0.0625, 0));
+            addBox(m, 0, 0, -0.0625, 1, 1, 0, 0, 0, 16, 16, 1, false, MAX_SKINS - 1);
+        }
+    }
+
+    /** Paints the held item's skin layer: for every texel of each face's area (as MobMesher / skinTexel map
+     *  them), the colour of the item at that spot on the box. */
+    private static void buildHeldLayer(net.minecraft.item.ItemStack stack, net.minecraft.block.Block block, boolean cube,
+                                       net.minecraft.client.Minecraft mc) {
+        ensureSkinArray();
+        int dx = 16, dy = 16, dz = cube ? 16 : 1;
+        int[] px = new int[SKIN_W * SKIN_H];
+        int spriteIdx = 0;
+        int[] atlas = BlockPalette.ATLAS; int aw = BlockPalette.ATLAS_W;
+        if (!cube) {
+            spriteIdx = mc.player.getItemStackTextureId(stack);
+            if (stack.itemId >= 256) { atlas = itemsAtlas(mc); aw = itemsAtlasW; }
+        }
+        int ts = aw / 16;
+        for (int f = 0; f < 6; f++) {
+            for (int a = 0; a < 64; a++) for (int b = 0; b < 64; b++) {
+                double s = (a + 0.5) / 64, t = (b + 0.5) / 64;
+                double fx, fy, fz; double u, v;
+                switch (f) {
+                    case 0 -> { fx = 0; fz = s; fy = t; u = (1 - fz) * dz; v = dz + fy * dy; }              // -x
+                    case 1 -> { fx = 1; fz = s; fy = t; u = dz + dx + fz * dz; v = dz + fy * dy; }          // +x
+                    case 2 -> { fy = 0; fx = s; fz = t; u = dz + fx * dx; v = (1 - fz) * dz; }              // -y
+                    case 3 -> { fy = 1; fx = s; fz = t; u = dz + dx + fx * dx; v = fz * dz; }               // +y
+                    case 4 -> { fz = 0; fx = s; fy = t; u = dz + fx * dx; v = dz + fy * dy; }               // -z
+                    default -> { fz = 1; fx = s; fy = t; u = 2 * dz + dx + (1 - fx) * dx; v = dz + fy * dy; } // +z
+                }
+                int iu = (int) Math.floor(u), iv = (int) Math.floor(v);
+                if (iu < 0 || iv < 0 || iu >= SKIN_W || iv >= SKIN_H) continue;
+                int c;
+                if (cube) {
+                    // block face: Beta's sides 0 bottom, 1 top, 2..5 the four walls; texture v runs down the wall
+                    int side = f == 2 ? 0 : f == 3 ? 1 : f == 4 ? 2 : f == 5 ? 3 : f == 0 ? 4 : 5;
+                    int tile = block.getTexture(side, stack.getDamage());
+                    double tu = f <= 1 ? fz : fx, tv = f == 2 || f == 3 ? fz : 1 - fy;
+                    if (f == 1 || f == 4) tu = 1 - tu;
+                    c = tileTexel(atlas, aw, ts, tile, tu, tv);
+                } else {
+                    // the sprite: x = 0 is its right edge (Beta mirrors it), y = 0 its bottom
+                    c = tileTexel(atlas, aw, ts, spriteIdx, 1 - fx, 1 - fy);
+                }
+                px[iv * SKIN_W + iu] = c;
+            }
+        }
+        java.nio.ByteBuffer buf = BufferUtils.createByteBuffer(SKIN_W * SKIN_H * 4);
+        for (int c : px) buf.put((byte) (c >> 16)).put((byte) (c >> 8)).put((byte) c).put((byte) (c >>> 24));
+        buf.flip();
+        int bound = GL11.glGetInteger(org.lwjgl.opengl.GL30.GL_TEXTURE_BINDING_2D_ARRAY);
+        GL11.glBindTexture(org.lwjgl.opengl.GL30.GL_TEXTURE_2D_ARRAY, skinArray);
+        GL11.glPixelStorei(GL11.GL_UNPACK_ALIGNMENT, 1);
+        org.lwjgl.opengl.GL12.glTexSubImage3D(org.lwjgl.opengl.GL30.GL_TEXTURE_2D_ARRAY, 0, 0, 0, MAX_SKINS - 1, SKIN_W, SKIN_H, 1,
+                GL11.GL_RGBA, GL11.GL_UNSIGNED_BYTE, buf);
+        GL11.glBindTexture(org.lwjgl.opengl.GL30.GL_TEXTURE_2D_ARRAY, bound);
+        heldLayerUsed = true;
+        skinVersion++;
+    }
+
+    private static int tileTexel(int[] atlas, int aw, int ts, int tile, double u, double v) {
+        int x = (tile & 15) * ts + Math.min(ts - 1, (int) (u * ts)), y = (tile >> 4) * ts + Math.min(ts - 1, (int) (v * ts));
+        return atlas[y * aw + x];
+    }
+
+    /** Beta's items.png as ARGB, read once. */
+    private static int[] itemsAtlas(net.minecraft.client.Minecraft mc) {
+        if (itemsAtlas != null) return itemsAtlas;
+        int tex = mc.textureManager.getTextureId("/gui/items.png");
+        int prev = GL11.glGetInteger(GL11.GL_TEXTURE_BINDING_2D);
+        GL11.glBindTexture(GL11.GL_TEXTURE_2D, tex);
+        int w = GL11.glGetTexLevelParameteri(GL11.GL_TEXTURE_2D, 0, GL11.GL_TEXTURE_WIDTH);
+        int h = GL11.glGetTexLevelParameteri(GL11.GL_TEXTURE_2D, 0, GL11.GL_TEXTURE_HEIGHT);
+        java.nio.ByteBuffer b = BufferUtils.createByteBuffer(w * h * 4);
+        GL11.glPixelStorei(GL11.GL_PACK_ALIGNMENT, 1);
+        GL11.glGetTexImage(GL11.GL_TEXTURE_2D, 0, GL11.GL_RGBA, GL11.GL_UNSIGNED_BYTE, b);
+        GL11.glBindTexture(GL11.GL_TEXTURE_2D, prev);
+        int[] out = new int[w * h];
+        for (int i = 0; i < out.length; i++)
+            out[i] = (b.get(i * 4 + 3) & 255) << 24 | (b.get(i * 4) & 255) << 16 | (b.get(i * 4 + 1) & 255) << 8 | (b.get(i * 4 + 2) & 255);
+        itemsAtlasW = w;
+        return itemsAtlas = out;
+    }
     public static int lastBoxCount() { return readyBoxCount; }
 
     /** Smallest stretch of the inverse axes, i.e. 1 / largest world size per local unit (for a safe bounding box). */
