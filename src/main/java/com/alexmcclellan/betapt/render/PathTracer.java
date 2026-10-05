@@ -433,12 +433,14 @@ public final class PathTracer {
         GL20.glUniform1f(loc(fsrInputsProgram, "uPrevTanHalfFov"), pc == cam ? tanHalfFov : fsrPrevTan);
         GL20.glUniform3f(loc(fsrInputsProgram, "uEyeDelta"), (float) (cam.x - pc.x), (float) (cam.y - pc.y), (float) (cam.z - pc.z));
         GL20.glUniform1f(loc(fsrInputsProgram, "uNear"), FSR_NEAR);
+        entityMotion(fsrInputsProgram);
+        GL42.glBindImageTexture(3, geom[cur], 0, false, 0, GL15.GL_READ_ONLY, GL30.GL_RGBA16F);
         GL42.glBindImageTexture(0, depthTex, 0, false, 0, GL15.GL_READ_ONLY, GL30.GL_R32F);
         GL42.glBindImageTexture(1, fsrDepth, 0, false, 0, GL15.GL_WRITE_ONLY, GL30.GL_R32F);
         GL42.glBindImageTexture(2, fsrMotion, 0, false, 0, GL15.GL_WRITE_ONLY, GL30.GL_RG16F);
         GL43.glDispatchCompute((width + 7) / 8, (height + 7) / 8, 1);
         GL42.glMemoryBarrier(GL42.GL_TEXTURE_FETCH_BARRIER_BIT | GL42.GL_SHADER_IMAGE_ACCESS_BARRIER_BIT);
-        for (int u = 0; u < 3; u++) GL42.glBindImageTexture(u, 0, 0, false, 0, GL15.GL_READ_ONLY, GL11.GL_RGBA8);
+        for (int u = 0; u < 4; u++) GL42.glBindImageTexture(u, 0, 0, false, 0, GL15.GL_READ_ONLY, GL11.GL_RGBA8);
         boolean ran = fsr.dispatch(image, fsrDepth, fsrMotion, width, height, outW, outH, jitX, jitY, tanHalfFov, FSR_NEAR,
                 (float) (frameMs / 1000.0), sharpen, reset);
         fsrPrevCam = cam;
@@ -471,6 +473,7 @@ public final class PathTracer {
             GL20.glUniform1i(loc(temporalProgram, "uHistoryValid"), valid ? 1 : 0);
             GL20.glUniform1f(loc(temporalProgram, "uMaxHistory"), 24f);
             GL20.glUniform1i(loc(temporalProgram, "uAdvanced"), denoiserMode == DENOISER_ADVANCED ? 1 : 0);
+            entityMotion(temporalProgram);
             bindImage(0, light, R);
             bindImage(1, geom[cur], R);
             bindImage(2, accum[prev], R);
@@ -922,7 +925,7 @@ public final class PathTracer {
         // mobs: the boxes uploaded for this frame just above (none when traced mobs are off)
         int mobCount = entityCount > 0 ? EntityCapture.lastUploadedCount() : 0;
         int[] tex = VkBridge.liveTrace(mc, voxels, blocks.cpuInfo, blocks.cpuBoxes, width, height, f, iv, voxels.lightFloats(),
-                EntityCapture.lastBoxes(), mobCount);
+                EntityCapture.lastBoxes(), mobCount, EntityCapture.lastBoxEntity());
         if (tex == null) return false;
         // No copying: for the rest of this frame the denoiser, FSR and the screen read Vulkan's own pictures
         // (shared GPU memory). The usual textures come back at the end of the frame.
@@ -930,6 +933,13 @@ public final class PathTracer {
         light = tex[0]; skyFog = tex[1]; albedoTex = tex[2]; extraTex = tex[3];
         geom[0] = tex[4]; geom[1] = tex[6]; depthTex = tex[5];
         return true;
+    }
+
+    /** How far each traced mob moved since last frame, for the denoiser and FSR (geometry w = 2 + mob index). */
+    private void entityMotion(int program) {
+        boolean on = entityCount > 0 && EntityCapture.motionBuffer() != 0;
+        GL20.glUniform1i(loc(program, "uEntMotionCount"), on ? EntityCapture.motionCount() : 0);
+        if (on) GL30.glBindBufferBase(GL43.GL_SHADER_STORAGE_BUFFER, 0, EntityCapture.motionBuffer());
     }
 
     private static int loc(int program, String name) {

@@ -305,10 +305,10 @@ public final class VkLive extends VkBase {
     }
 
     /** This frame's mob boxes (24 floats each, positions relative to the camera's block). */
-    public void setMobs(float[] boxes, int count) {
+    public void setMobs(float[] boxes, int count, int[] boxEntity) {
         waitFrame(); // the mob buffers are rewritten below
         count = Math.min(count, MAX_MOB_BOXES);
-        MobMesher m = new MobMesher(boxes, count);
+        MobMesher m = new MobMesher(boxes, count, boxEntity);
         mobQuads = m.g.quads;
         if (mobQuads == 0) return;
         long quads = MAX_MOB_BOXES * 6L;

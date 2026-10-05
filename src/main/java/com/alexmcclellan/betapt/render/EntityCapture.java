@@ -45,6 +45,14 @@ public final class EntityCapture {
     private static final int[] entFirst = new int[MAX_ENTITIES], entCount = new int[MAX_ENTITIES];
     private static int entityCount;
     private static boolean inEntity;
+    // M8d: motion. Each mob is matched to itself last frame (by object identity; the hand is key -1),
+    // and how far the middle of its boxes moved goes to the denoiser and FSR.
+    private static final int[] entKey = new int[MAX_ENTITIES];
+    private static int nextKey;
+    private static java.util.HashMap<Integer, double[]> lastCentres = new java.util.HashMap<>();
+    private static final float[] entMotion = new float[MAX_ENTITIES * 4];
+    private static int motionCount, motionBuffer;
+    private static final int[] lastBoxEntity = new int[MAX_BOXES];
 
     // finished list from the previous frame, ready to upload
     private static final double[][] readyBoxes = new double[MAX_BOXES][];
@@ -74,6 +82,24 @@ public final class EntityCapture {
     /** End of Beta's entity pass: hand the list to the next frame. */
     public static void end() {
         active = false;
+        java.util.HashMap<Integer, double[]> centres = new java.util.HashMap<>();
+        for (int e = 0; e < entityCount; e++) {
+            double cx = 0, cy = 0, cz = 0;
+            int n = 0;
+            for (int k = entFirst[e]; k < entFirst[e] + entCount[e]; k++) {
+                if (boxes[k][18] < -1.5) continue; // flash overlays repeat a box
+                cx += boxes[k][0]; cy += boxes[k][1]; cz += boxes[k][2]; n++;
+            }
+            if (n > 0) { cx /= n; cy /= n; cz /= n; }
+            double[] was = entKey[e] != 0 ? lastCentres.get(entKey[e]) : null;
+            boolean ok = was != null && Math.abs(was[0] - cx) + Math.abs(was[1] - cy) + Math.abs(was[2] - cz) < 4; // not a teleport
+            entMotion[e * 4] = ok ? (float) (cx - was[0]) : 0f;
+            entMotion[e * 4 + 1] = ok ? (float) (cy - was[1]) : 0f;
+            entMotion[e * 4 + 2] = ok ? (float) (cz - was[2]) : 0f;
+            if (entKey[e] != 0) centres.put(entKey[e], new double[]{cx, cy, cz});
+        }
+        lastCentres = centres;
+        motionCount = entityCount;
         for (int i = 0; i < boxCount; i++) readyBoxes[i] = boxes[i];
         readyBoxCount = boxCount;
         System.arraycopy(entFirst, 0, readyFirst, 0, entityCount);
@@ -91,6 +117,7 @@ public final class EntityCapture {
      */
     public static void beginEntity(net.minecraft.entity.Entity entity, float tickDelta, double x, double y, double z) {
         entityBrightness = 1f;
+        nextKey = entity == null ? 0 : System.identityHashCode(entity);
         if (active && entity != null) {
             try { entityBrightness = Math.max(0.05f, entity.getBrightnessAtEyes(tickDelta)); } catch (Throwable ignored) {}
         }
@@ -104,6 +131,8 @@ public final class EntityCapture {
         if (x * x + y * y + z * z > MAX_DISTANCE * MAX_DISTANCE) return;
         entFirst[entityCount] = boxCount;
         entCount[entityCount] = 0;
+        entKey[entityCount] = nextKey;
+        nextKey = 0;
         inEntity = true;
     }
 
@@ -214,6 +243,14 @@ public final class EntityCapture {
         }
         b.flip();
         b.get(lastBoxes, 0, readyBoxCount * 24);
+        for (int i = 0; i < readyEntityCount; i++)
+            for (int k = readyFirst[i]; k < readyFirst[i] + readyCount[i]; k++) lastBoxEntity[k] = i;
+        if (motionBuffer == 0) motionBuffer = GL15.glGenBuffers();
+        FloatBuffer mb = BufferUtils.createFloatBuffer(Math.max(1, motionCount) * 4);
+        mb.put(entMotion, 0, Math.max(1, motionCount) * 4).flip();
+        GL15.glBindBuffer(GL43.GL_SHADER_STORAGE_BUFFER, motionBuffer);
+        GL15.glBufferData(GL43.GL_SHADER_STORAGE_BUFFER, mb, GL15.GL_STREAM_DRAW);
+        GL15.glBindBuffer(GL43.GL_SHADER_STORAGE_BUFFER, 0);
         lastBoxCount = readyBoxCount;
         b.rewind();
         e.flip();
@@ -233,6 +270,11 @@ public final class EntityCapture {
     public static float[] lastBoxes() { return lastBoxes; }
     public static int lastUploadedCount() { return lastBoxCount; }
     public static int skinCount() { return skinCount; }
+    /** Per box: which mob it belongs to (index into this frame's mob list), for the Vulkan tracer's motion. */
+    public static int[] lastBoxEntity() { return lastBoxEntity; }
+    /** How far each mob moved since last frame (vec4 per mob), and how many. */
+    public static int motionBuffer() { return motionBuffer; }
+    public static int motionCount() { return motionCount; }
     /** Goes up whenever a skin layer changes (new mob skin, different held item). */
     public static int skinVersion() { return skinVersion; }
     private static int skinVersion;
@@ -307,6 +349,7 @@ public final class EntityCapture {
         viewT[0] = viewT[1] = viewT[2] = 0;
         camX = ex; camY = ey; camZ = ez;
         entityBrightness = 1f;
+        nextKey = -1; // the hand: always the same "mob"
         beginEntity(0, 0, 0);
         capturingHand = true;
     }

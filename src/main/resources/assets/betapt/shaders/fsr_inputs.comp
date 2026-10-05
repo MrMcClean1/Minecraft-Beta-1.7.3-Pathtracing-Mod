@@ -5,13 +5,16 @@
 //                   infinitely far (the sky). FSR uses it to spot things coming out from behind
 //                   other things.
 //   motion vectors: where this pixel's point was on screen last frame, as an offset in screen
-//                   fractions (0..1). The world doesn't move, only the camera, so it is the
-//                   point seen through last frame's camera. FSR follows these to line up its
+//                   fractions (0..1): the point seen through last frame's camera, moved back
+//                   by how far its mob moved, if it's on a mob. FSR follows these to line up its
 //                   memory of earlier frames with the new one.
 layout(local_size_x = 8, local_size_y = 8) in;
 layout(r32f,  binding = 0) uniform readonly image2D uDist;      // ray distance, < 0 for sky
 layout(r32f,  binding = 1) uniform writeonly image2D outDepth;
 layout(rg16f, binding = 2) uniform writeonly image2D outMotion;
+layout(rgba16f, binding = 3) uniform readonly image2D uGeom;    // w = 2 + index of the mob seen, if any
+layout(std430, binding = 0) readonly buffer EntMotion { vec4 entMotion[]; }; // how far each mob moved since last frame
+uniform int uEntMotionCount;
 
 uniform ivec2 uResolution;
 uniform vec3  uCamForward, uCamRight, uCamUp;
@@ -38,6 +41,8 @@ void main() {
         depth = 1.0;
     } else {
         prevPos = d * t + uEyeDelta;
+        int e = int(imageLoad(uGeom, px).w + 0.5) - 2;
+        if (e >= 0 && e < uEntMotionCount) prevPos -= entMotion[e].xyz; // a mob moves on its own too
         float z = t * dot(d, uCamForward);
         depth = clamp(1.0 - uNear / max(z, uNear), 0.0, 1.0);
     }
