@@ -54,7 +54,7 @@ public abstract class InGameHudMixin extends DrawContext {
                 case VULKAN -> "path traced on RT hardware (Vulkan)";
             };
             this.drawTextWithShadow(text, "View: " + v + " (F8 to switch), " + pt.voxels.lightCount + " light blocks nearby", 2, y += 10, info);
-            this.drawTextWithShadow(text, "Denoiser: " + (pt.denoise ? "on" : "off") + " (F9 to switch), look: "
+            this.drawTextWithShadow(text, "Denoiser: " + (!pt.denoise ? "off" : pt.denoiserMode == PathTracer.DENOISER_ADVANCED ? "advanced" : "standard") + " (F9 to switch), look: "
                     + Math.round(pt.realism * 100) + "% realistic (F10), brightness " + Math.round(pt.brightness * 100) + "%", 2, y += 10, info);
             if (pt.vkActive || com.mrmcclean.betapt.render.VkBridge.liveError != null)
                 this.drawTextWithShadow(text, com.mrmcclean.betapt.render.VkBridge.liveError != null
