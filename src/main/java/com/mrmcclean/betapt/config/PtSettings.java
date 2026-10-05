@@ -37,6 +37,7 @@ public final class PtSettings {
             pt.handMode = "traced".equalsIgnoreCase(p.getProperty("hand", "beta").trim()) ? PathTracer.HAND_TRACED : PathTracer.HAND_BETA;
             pt.denoiserMode = "standard".equalsIgnoreCase(p.getProperty("denoiser", "advanced").trim()) ? PathTracer.DENOISER_STANDARD : PathTracer.DENOISER_ADVANCED;
             pt.reflections = Math.max(0, Math.min(2, Integer.parseInt(p.getProperty("reflections", Integer.toString(pt.reflections)).trim())));
+            pt.bounces = Math.max(1, Math.min(2, Integer.parseInt(p.getProperty("bounces", Integer.toString(pt.bounces)).trim())));
             pt.particleLight = Boolean.parseBoolean(p.getProperty("particleLight", Boolean.toString(pt.particleLight)));
             pt.heldLights = Math.max(0, Math.min(2, Integer.parseInt(p.getProperty("heldLights", Integer.toString(pt.heldLights)).trim())));
             String up = p.getProperty("upscaler", "fsr");
@@ -67,6 +68,7 @@ public final class PtSettings {
         p.setProperty("heldLights", Integer.toString(pt.heldLights));
         p.setProperty("particleLight", Boolean.toString(pt.particleLight));
         p.setProperty("reflections", Integer.toString(pt.reflections));
+        p.setProperty("bounces", Integer.toString(pt.bounces));
         p.setProperty("denoiser", pt.denoiserMode == PathTracer.DENOISER_STANDARD ? "standard" : "advanced");
         p.setProperty("hand", pt.handMode == PathTracer.HAND_TRACED ? "traced" : "beta");
         try {
