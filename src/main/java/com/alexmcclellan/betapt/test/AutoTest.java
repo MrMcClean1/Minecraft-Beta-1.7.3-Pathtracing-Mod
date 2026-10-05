@@ -28,7 +28,7 @@ import java.util.Arrays;
  * comparison, writes a report to .minecraft/betapt/, and quits.
  */
 public final class AutoTest {
-    private enum Stage { WAIT_TITLE, LOADING, WARMUP, SAMPLE_PT, PROBE_PT, VK_PROBE, VK_LIVE, RAW_PT, MARKER_PLACED, MARKER_RESTORED, PAN_PT, SWEEP_PT, LOOK_PT, SWITCH_VANILLA, SAMPLE_VANILLA, SWEEP_VANILLA, GALLERY_VANILLA, GALLERY_PT, FLASH_PT, FLASH_VK, LAVA_NIGHT_VK, FLASH_VANILLA, MENU, MP_JOIN, MP_SETTLE, MP_LEAVE, DONE }
+    private enum Stage { WAIT_TITLE, LOADING, WARMUP, SAMPLE_PT, PROBE_PT, VK_PROBE, VK_LIVE, RAW_PT, MARKER_PLACED, MARKER_RESTORED, PAN_PT, SWEEP_PT, LOOK_PT, SWITCH_VANILLA, SAMPLE_VANILLA, SWEEP_VANILLA, GALLERY_VANILLA, GALLERY_PT, FLASH_PT, FLASH_VK, LAVA_NIGHT_VK, HAND_TRACED_VK, FLASH_VANILLA, MENU, MP_JOIN, MP_SETTLE, MP_LEAVE, DONE }
 
     // Times of day photographed in both renderers: Beta time 6000 is noon, 12000 sunset, 18000 midnight.
     private static final long[] SWEEP_TIMES = {6000, 12000, 12800, 18000, 23300};
@@ -227,7 +227,7 @@ public final class AutoTest {
     /** Called after the world has been drawn each frame (by either renderer), before the HUD. */
     public static void afterWorld(Minecraft mc) {
         if (!BetaPTConfig.autotest || stage == Stage.DONE) return;
-        PathTracer.INSTANCE.snapExposure = stage == Stage.SWEEP_PT || stage == Stage.LOOK_PT || stage == Stage.GALLERY_PT || stage == Stage.FLASH_PT || stage == Stage.FLASH_VK || stage == Stage.LAVA_NIGHT_VK;
+        PathTracer.INSTANCE.snapExposure = stage == Stage.SWEEP_PT || stage == Stage.LOOK_PT || stage == Stage.GALLERY_PT || stage == Stage.FLASH_PT || stage == Stage.FLASH_VK || stage == Stage.LAVA_NIGHT_VK || stage == Stage.HAND_TRACED_VK;
         if (stage == Stage.MP_SETTLE) { multiplayerFrame(mc); return; }
         if (stage == Stage.MP_JOIN || stage == Stage.MP_LEAVE) return;
         if (mc.world != null && mc.world.isRemote && stage != Stage.WAIT_TITLE) {
@@ -488,9 +488,9 @@ public final class AutoTest {
                     }
                 }
             }
-            case FLASH_PT, FLASH_VK, LAVA_NIGHT_VK, FLASH_VANILLA -> {
+            case FLASH_PT, FLASH_VK, LAVA_NIGHT_VK, HAND_TRACED_VK, FLASH_VANILLA -> {
                 keepLooking(mc);
-                mc.world.setTime(stage == Stage.LAVA_NIGHT_VK ? 18000 : 6000);
+                mc.world.setTime(stage == Stage.LAVA_NIGHT_VK || stage == Stage.HAND_TRACED_VK ? 18000 : 6000);
                 if (now >= stageEndNanos) {
                     if (stage == Stage.FLASH_PT) {
                         screenshot(mc, "mobs-flash-pt");
@@ -510,6 +510,12 @@ public final class AutoTest {
                         screenshot(mc, "lava-night-vk");
                         float[] hl = PathTracer.INSTANCE.handLight;
                         report.append(String.format("Torch in hand at midnight: hand drawn at %.2f %.2f %.2f of full brightness (traced light)%n", hl[0], hl[1], hl[2]));
+                        savedHandMode = PathTracer.INSTANCE.handMode;
+                        PathTracer.INSTANCE.handMode = PathTracer.HAND_TRACED; // the same, with the hand and torch traced
+                        next(Stage.HAND_TRACED_VK, 1.5);
+                    } else if (stage == Stage.HAND_TRACED_VK) {
+                        screenshot(mc, "hand-traced-vk");
+                        PathTracer.INSTANCE.handMode = savedHandMode;
                         mc.player.inventory.main[mc.player.inventory.selectedSlot] = savedHandStack;
                         PathTracer.INSTANCE.view = PathTracer.View.PATH;
                         PathTracer.INSTANCE.enabled = false;
@@ -1029,6 +1035,7 @@ public final class AutoTest {
     private static boolean savedMobShadows = true;
     private static boolean savedHardwareRt = true;
     private static net.minecraft.item.ItemStack savedHandStack;
+    private static int savedHandMode;
     private static boolean savedDebugHud;
 
     private static void finish(Minecraft mc) {

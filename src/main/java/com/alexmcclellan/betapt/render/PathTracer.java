@@ -27,6 +27,16 @@ public final class PathTracer {
     public boolean hardwareRt = true;
     /** Torches (and glowstone, jack o'lanterns, lava buckets) carried or dropped give off light: 0 off, 1 yours, 2 everyone's. */
     public int heldLights = HELD_EVERYONE;
+    /** Your first-person hand and held item: drawn by Beta in the traced light's colour, or traced as objects in the world. */
+    public int handMode = HAND_BETA;
+    public static final int HAND_BETA = 0, HAND_TRACED = 1;
+
+    /** True when this frame's hand and held item are traced (needs traced mobs, first person, not a map). */
+    public boolean tracesHand(Minecraft mc) {
+        if (handMode != HAND_TRACED || !active() || !pathView() || !tracesMobs() || mc.player == null || mc.options.thirdPerson) return false;
+        net.minecraft.item.ItemStack s = mc.player.getHand();
+        return s == null || s.itemId != 358; // a map in hand stays Beta's
+    }
     public static final int HELD_OFF = 0, HELD_MINE = 1, HELD_EVERYONE = 2;
     /** Colour Beta should draw the first-person hand and held item with (display units, 0..1), from the traced light there. */
     public final float[] handLight = {1f, 1f, 1f};
@@ -124,13 +134,16 @@ public final class PathTracer {
      *   Realistic - real light: dark nights and caves, strong eye adjustment, strong cloud shadows
      */
     public enum Preset {
-        BETA("Beta", 0f, 1f, 0f, false), FAITHFUL("Faithful", DEFAULT_REALISM, 1f, DEFAULT_CLOUD_SHADOWS, true),
-        REALISTIC("Realistic", 1f, 1f, 0.85f, true);
+        BETA("Beta", 0f, 1f, 0f, false, HELD_OFF, HAND_BETA),
+        FAITHFUL("Faithful", DEFAULT_REALISM, 1f, DEFAULT_CLOUD_SHADOWS, true, HELD_EVERYONE, HAND_BETA),
+        REALISTIC("Realistic", 1f, 1f, 0.85f, true, HELD_EVERYONE, HAND_TRACED);
         public final String label;
         final float realism, brightness, clouds;
         final boolean tracedMobs;
-        Preset(String label, float realism, float brightness, float clouds, boolean tracedMobs) {
+        final int held, hand;
+        Preset(String label, float realism, float brightness, float clouds, boolean tracedMobs, int held, int hand) {
             this.label = label; this.realism = realism; this.brightness = brightness; this.clouds = clouds; this.tracedMobs = tracedMobs;
+            this.held = held; this.hand = hand;
         }
     }
 
@@ -139,6 +152,8 @@ public final class PathTracer {
         brightness = p.brightness;
         cloudShadows = p.clouds;
         entityShadows = p.tracedMobs;
+        heldLights = p.held;
+        handMode = p.hand;
         denoise = true;
     }
 
@@ -146,7 +161,8 @@ public final class PathTracer {
     public Preset preset() {
         for (Preset p : Preset.values())
             if (Math.abs(realism - p.realism) < 0.01f && Math.abs(brightness - p.brightness) < 0.01f
-                    && Math.abs(cloudShadows - p.clouds) < 0.01f && entityShadows == p.tracedMobs && denoise) return p;
+                    && Math.abs(cloudShadows - p.clouds) < 0.01f && entityShadows == p.tracedMobs && heldLights == p.held
+                    && handMode == p.hand && denoise) return p;
         return null;
     }
     /**

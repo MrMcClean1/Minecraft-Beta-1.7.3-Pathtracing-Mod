@@ -65,6 +65,19 @@ public class GameRendererMixin {
             GL11.glColorMask(false, false, false, false);
             GL11.glDepthMask(false);
             this.client.worldRenderer.renderEntities(this.client.camera.getPosition(tickDelta), betapt$ALL, tickDelta);
+            if (PathTracer.INSTANCE.tracesHand(this.client)) {
+                // your hand and held item, recorded the same way (eye space: modelview from identity, as Beta draws them)
+                com.alexmcclellan.betapt.render.EntityCapture.beginHand();
+                GL11.glMatrixMode(GL11.GL_MODELVIEW);
+                GL11.glPushMatrix();
+                GL11.glLoadIdentity();
+                try {
+                    ((net.minecraft.client.render.GameRenderer) (Object) this).heldItemRenderer.render(tickDelta);
+                } finally {
+                    GL11.glPopMatrix();
+                    com.alexmcclellan.betapt.render.EntityCapture.endHand();
+                }
+            }
             GL11.glPopAttrib();
             com.alexmcclellan.betapt.render.EntityCapture.end();
         }
@@ -153,5 +166,11 @@ public class GameRendererMixin {
     private void betapt$afterHud(float tickDelta, CallbackInfo ci) {
         AutoTest.afterHud(this.client);
         PathTracer.INSTANCE.endFrame();
+    }
+
+    /** Hand traced: Beta doesn't draw it on top (its screen overlays, like being underwater, still draw). */
+    @Redirect(method = "renderFirstPersonHand", at = @At(value = "INVOKE", target = "Lnet/minecraft/client/render/item/HeldItemRenderer;render(F)V"))
+    private void betapt$hand(net.minecraft.client.render.item.HeldItemRenderer r, float tickDelta) {
+        if (!PathTracer.INSTANCE.tracesHand(this.client)) r.render(tickDelta);
     }
 }
