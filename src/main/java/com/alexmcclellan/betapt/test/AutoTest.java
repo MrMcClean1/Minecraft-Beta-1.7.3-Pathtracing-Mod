@@ -195,6 +195,7 @@ public final class AutoTest {
             if (mc.world != null && mc.world.isRemote && mc.player != null) {
                 PathTracer.INSTANCE.enabled = true;
                 PathTracer.INSTANCE.view = PathTracer.View.VULKAN;
+                mc.player.pitch = 12f; // look a little down at the ground, not wherever the player last faced
                 mpSamples.clear();
                 stage = Stage.MP_SETTLE;
                 stageEndNanos = now + 10_000_000_000L; // chunks arrive, Vulkan gets them, the denoiser settles
@@ -1041,7 +1042,6 @@ public final class AutoTest {
             report.append(String.format("  Vulkan view: frame %.2f ms average, %.2f ms GPU, over %d frames; %d players and mobs boxes traced%n",
                     frame, g / Math.max(1, n), n, com.alexmcclellan.betapt.render.EntityCapture.lastUploadedCount()));
             report.append("  ").append(com.alexmcclellan.betapt.render.VkBridge.liveInfo).append('\n');
-            report.append("Screenshot: mp-vk.png\n");
         } else {
             report.append("  Vulkan view didn't run: ").append(com.alexmcclellan.betapt.render.VkBridge.liveError).append('\n');
         }

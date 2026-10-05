@@ -1,0 +1,223 @@
+// Shared by both path tracers: sky, sun, moon, clouds, torch light, the bounce, and main().
+// The file that includes this provides how rays find things:
+//   Hit traceRay(o, d, maxT, primary)  nearest hit (primary = camera ray: also note the water surface)
+//   Hit traceShadow(o, d, maxT)        anything in the way? (may stop at the first hit)
+//   void storeGeom(px, geom)           where the geometry picture goes
+
+// ---------------------------------------------------------------- sky and sun
+// Sunlight fades and reddens as it passes through more air near the horizon.
+float sunUp() { return smoothstep(-0.03, 0.18, uSunDir.y); }
+float moonUp() { return smoothstep(-0.03, 0.30, -uSunDir.y); }
+
+vec3 sunLight() {
+    vec3 tint = mix(vec3(1.0, 0.45, 0.20), vec3(1.0, 0.92, 0.80), smoothstep(0.0, 0.25, uSunDir.y));
+    return tint * 3.0 * sunUp() * (1.0 - 0.8 * uRain);
+}
+vec3 moonLight() { return vec3(0.55, 0.65, 1.0) * uMoon * moonUp() * (1.0 - 0.8 * uRain); }
+
+vec3 skyRadiance(vec3 d) {
+    float up = clamp(d.y, 0.0, 1.0);
+    vec3 col = mix(uFogColor, uSkyColor, pow(up, 0.5));
+    // Beta's sunrise/sunset glow: strongest on the horizon toward the sun
+    float towardSun = max(dot(normalize(vec3(d.x, 0.0, d.z) + 1e-6), normalize(vec3(uSunDir.x, 0.0, uSunDir.z) + 1e-6)), 0.0);
+    float glow = uSunrise.a * pow(towardSun, 3.0) * (1.0 - smoothstep(0.0, 0.6, abs(d.y))) * 0.8;
+    col = mix(col, uSunrise.rgb, glow);
+    return srgbToLinear(col);
+}
+
+// What a camera ray sees when it misses everything: sky, Beta-sized sun, moon, stars.
+vec3 skyView(vec3 d) {
+    vec3 col = skyRadiance(d);
+    // Beta draws the sun as a square 30 units wide at 100 units away
+    vec3 s = uSunDir;
+    vec3 a = normalize(cross(abs(s.y) < 0.99 ? vec3(0, 1, 0) : vec3(1, 0, 0), s));
+    vec3 b = cross(s, a);
+    float ds = dot(d, s);
+    if (ds > 0.0) {
+        vec2 q = vec2(dot(d, a), dot(d, b)) / ds;
+        // sized and coloured to match Beta's sun texture on screen (visible core ~0.08 of the distance)
+        float core = 1.0 - smoothstep(0.075, 0.085, max(abs(q.x), abs(q.y)));
+        float halo = 1.0 - smoothstep(0.0, 0.25, max(abs(q.x), abs(q.y)));
+        float vis = smoothstep(-0.15, 0.0, s.y) * (1.0 - uRain); // drawn whenever it's above the horizon, like Beta
+        col += (core * vec3(1.0, 0.92, 0.6) * 1.2 + halo * halo * vec3(1.0, 0.8, 0.5) * 0.35) * vis;
+    } else if (ds < 0.0) {
+        vec2 q = vec2(dot(d, a), dot(d, b)) / -ds;
+        float moon = 1.0 - smoothstep(0.045, 0.055, max(abs(q.x), abs(q.y)));
+        col += moon * vec3(0.85, 0.9, 1.0) * 1.2 * smoothstep(-0.15, 0.0, -s.y) * (1.0 - uRain);
+    }
+    // stars, fading in as the daylight goes
+    if (d.y > 0.0) {
+        vec3 g = floor(d * 300.0);
+        uint hsh = pcg(uint(int(g.x) * 73856093) ^ uint(int(g.y) * 19349663) ^ uint(int(g.z) * 83492791));
+        if ((hsh & 1023u) < 2u) col += vec3(0.6) * (1.0 - uDaylight) * (1.0 - uRain);
+    }
+    return col;
+}
+
+// Direction inside a cone around 'axis' (soft shadows from a sun of non-zero size).
+vec3 coneSample(vec3 axis, float cosMax) {
+    float u = rnd(), v = rnd();
+    float cosT = mix(1.0, cosMax, u);
+    float sinT = sqrt(max(0.0, 1.0 - cosT * cosT));
+    float phi = 2.0 * PI * v;
+    vec3 a = normalize(cross(abs(axis.y) < 0.99 ? vec3(0, 1, 0) : vec3(1, 0, 0), axis));
+    vec3 b = cross(axis, a);
+    return normalize(a * cos(phi) * sinT + b * sin(phi) * sinT + axis * cosT);
+}
+vec3 cosineSample(vec3 n) {
+    float u = rnd(), v = rnd();
+    float r = sqrt(u), phi = 2.0 * PI * v;
+    vec3 a = normalize(cross(abs(n.y) < 0.99 ? vec3(0, 1, 0) : vec3(1, 0, 0), n));
+    vec3 b = cross(n, a);
+    return normalize(a * r * cos(phi) + b * r * sin(phi) + n * sqrt(max(0.0, 1.0 - u)));
+}
+
+// How much cloud is between point p (relative to uCamBlock) and the sky along direction l: 0 = clear, 1 = cloud.
+float cloudCover(vec3 p, vec3 l) {
+    if (uCloudShadow <= 0.0 || l.y < 0.02) return 0.0;
+    vec3 w = p + vec3(uCamBlock);
+    if (w.y >= uCloud.x) return 0.0;               // above the clouds
+    vec3 c = w + l * ((uCloud.x - w.y) / l.y);     // where the ray crosses the cloud sheet
+    vec2 texel = (vec2(c.x + uCloud.y, c.z)) * uCloud.z + vec2(0.0, uCloud.w);
+    ivec2 px = ivec2(floor(mod(texel, 256.0)));
+    return texelFetch(uClouds, px, 0).a > 0.5 ? 1.0 : 0.0;
+}
+
+// Direct light from the sun or moon at point p (relative to uCamBlock) with normal n.
+vec3 sunAndMoon(vec3 p, vec3 n, float maxT) {
+    vec3 result = vec3(0.0);
+    bool day = uSunDir.y > -0.1;
+    vec3 dir = day ? uSunDir : -uSunDir;
+    vec3 light = day ? sunLight() : moonLight();
+    float cosN = dot(n, dir);
+    if (cosN > 0.0 && max(light.r, light.b) > 0.0) {
+        vec3 l = coneSample(dir, 0.99985); // about 1 degree across: soft but defined shadows
+        Hit s = traceShadow(p + n * 1e-3, l, maxT);
+        // "In between" sunset look: with the sun low, a real sun barely lights flat ground
+        // (cos 78 deg = 0.2), while Beta keeps it at full daylight. Flattening the angle
+        // falloff while the sun is low lifts that 0.2 to ~0.46; at midday it's untouched.
+        float k = day ? mix(uLowSunK, 1.0, smoothstep(0.1, 0.5, uSunDir.y)) : 1.0;
+        if (!s.hit) result = light * s.transmit * pow(cosN, k) * (1.0 - uCloudShadow * cloudCover(p, l));
+    }
+    return result;
+}
+
+// Light from one torch / lava / glowstone block, picked from the light list.
+// The list is sorted nearest-first, and candidates are drawn with a strong bias toward
+// the start of it (index = N * u^3), so the torch next to you is tried far more often
+// than lava 60 blocks away. Among 8 candidates, one is kept in proportion to how much
+// light it would deliver here (resampled importance sampling), then a shadow ray checks it.
+float pickProb(int k, int n) { // probability that index k comes out of floor(n * u^3)
+    float a = pow(float(k + 1) / float(n), 1.0 / 3.0);
+    float b = pow(float(k) / float(n), 1.0 / 3.0);
+    return max(a - b, 1e-6);
+}
+
+vec3 blockLights(vec3 p, vec3 n) {
+    if (uLightCount <= 0) return vec3(0.0);
+    const int M = 8;
+    float wSum = 0.0;
+    vec3 chosenPos = vec3(0.0), chosenCol = vec3(0.0);
+    float chosenPHat = 0.0;
+    for (int i = 0; i < M; i++) {
+        float u = rnd();
+        int k = min(int(float(uLightCount) * u * u * u), uLightCount - 1);
+        vec4 L = lights[k];
+        vec3 lp = L.xyz + vec3(0.3 + 0.4 * rnd(), 0.2 + 0.5 * rnd(), 0.3 + 0.4 * rnd());
+        vec3 toL = lp - p;
+        float d2 = max(dot(toL, toL), 0.25);
+        vec3 col = emission(uint(L.w));
+        float cosN = max(dot(n, toL * inversesqrt(d2)), 0.0);
+        float pHat = dot(col, vec3(0.3, 0.6, 0.1)) * cosN / (d2 + 1.0);
+        float w = pHat / pickProb(k, uLightCount);
+        wSum += w;
+        if (w > 0.0 && rnd() * wSum < w) { chosenPos = lp; chosenCol = col; chosenPHat = pHat; }
+    }
+    if (chosenPHat <= 0.0) return vec3(0.0);
+    vec3 toL = chosenPos - p;
+    float dist = length(toL);
+    vec3 l = toL / dist;
+    vec3 contrib = chosenCol * max(dot(n, l), 0.0) / (max(dist * dist, 0.25) + 1.0);
+    Hit s = traceShadow(p + n * 1e-3, l, max(dist - 0.6, 0.0)); // stop a little short of the light block itself
+    if (s.hit) return vec3(0.0);
+    // RIS estimate: f(x) / p_hat(x) * (sum of weights / M)
+    return contrib * s.transmit * (wSum / float(M)) / chosenPHat;
+}
+
+void main() {
+    ivec2 px = ivec2(gl_GlobalInvocationID.xy);
+    if (px.x >= uResolution.x || px.y >= uResolution.y) return;
+    rngState = pcg(uint(px.x) * 1973u + uint(px.y) * 9277u + uint(uFrame) * 26699u) | 1u;
+
+    vec2 ndc = (vec2(px) + 0.5 + uJitter) / vec2(uResolution) * 2.0 - 1.0;
+    float aspect = float(uResolution.x) / float(uResolution.y);
+    vec3 d = normalize(uCamForward + ndc.x * uTanHalfFov * aspect * uCamRight + ndc.y * uTanHalfFov * uCamUp);
+
+    Hit h = traceRay(uCamFrac, d, uMaxDist, true);
+    vec3 light = vec3(0.0), albedo = vec3(0.0), extra = vec3(0.0);
+    vec4 geom = vec4(0.0, 0.0, 0.0, 0.0);
+    vec4 skyFog = vec4(0.0);
+    if (!h.hit) {
+        extra = skyView(d) * h.transmit; // kept here too so auto exposure still sees the sky
+        skyFog = vec4(extra, 1.0);
+    } else {
+        vec3 p = uCamFrac + d * h.t;
+        vec3 n = h.n;
+        if (dot(n, d) > 0.0) n = -n; // plants: face the camera
+        vec3 emit = emission(h.id) * h.albedo * 1.5 * h.glow; // glow follows the texture: a torch's flame shines, its stick doesn't
+        vec3 direct = ((uDebugMask & 1) == 0 ? sunAndMoon(p, n, 256.0) : vec3(0.0))
+                    + ((uDebugMask & 2) == 0 ? blockLights(p, n) : vec3(0.0));
+
+        // one bounce: sky light, or light reflected off whatever the bounce ray hits
+        vec3 bdir = cosineSample(n);
+        vec3 indirect = vec3(0.0);
+        Hit b;
+        if ((uDebugMask & 4) == 0) b = traceRay(p + n * 1e-3, bdir, 96.0, false);
+        if ((uDebugMask & 4) != 0) {
+        } else if (!b.hit) {
+            // Beta's sky blue is very saturated; as light on the ground it reads too blue
+            // (grey-blue sand at sunset), so the light it casts is partly desaturated.
+            vec3 sky = skyRadiance(bdir);
+            sky = mix(vec3(dot(sky, vec3(0.2126, 0.7152, 0.0722))), sky, uSkySat);
+            indirect = sky * (0.25 + 0.75 * uDaylight) * mix(1.0, uSkyFill, uDaylight) * b.transmit
+                     * (1.0 - 0.4 * uCloudShadow * cloudCover(p, bdir)); // clouds dim the sky light a little too
+        } else {
+            vec3 bp = p + n * 1e-3 + bdir * b.t;
+            vec3 bn = b.n;
+            if (dot(bn, bdir) > 0.0) bn = -bn;
+            indirect = (emission(b.id) * b.albedo * 1.5 * b.glow + b.albedo * ((uDebugMask & 8) == 0 ? sunAndMoon(bp, bn, 128.0) : vec3(0.0))) * b.transmit;
+        }
+
+        // Beta-faithful floor: a little light everywhere so caves and nights stay playable
+        vec3 ambient = vec3(uAmbient);
+        light = direct + indirect + ambient;
+        // Rare, extremely bright samples ("fireflies", e.g. a bounce ray that happens to hit
+        // lava) would take the denoiser many frames to average away. Cap them.
+        float lum = dot(light, vec3(0.2126, 0.7152, 0.0722));
+        if (lum > 12.0) light *= 12.0 / lum;
+        albedo = h.albedo * h.transmit;
+        extra = emit * h.transmit;
+        geom = vec4(octEncode(n), h.t, 1.0);
+
+        float fog = clamp((h.t - uFogStart) / (uFogEnd - uFogStart), 0.0, 1.0);
+        skyFog = vec4(skyRadiance(d), fog);
+    }
+
+    // water surface: its own colour lit by sky and sun, laid over what's beneath
+    if (h.water) {
+        float a = h.waterAlpha * 0.85;
+        vec3 surf = h.waterColor * (skyRadiance(vec3(0, 1, 0)) * (0.25 + 0.75 * uDaylight) + sunLight() * max(uSunDir.y, 0.0)) * 0.26;
+        // (Beta's water texture is nearly pure blue; any brighter and the blue channel
+        //  overflows, the tone mapper blends it toward white, and it turns lilac.)
+        albedo *= 1.0 - a;
+        extra = mix(extra, surf, a);
+        if (!h.hit) skyFog.rgb = mix(skyFog.rgb, surf, a);
+    }
+
+    imageStore(outLight, px, vec4(max(light, vec3(0.0)), 1.0));
+    imageStore(outAlbedo, px, vec4(albedo, 1.0));
+    imageStore(outExtra, px, vec4(max(extra, vec3(0.0)), 1.0));
+    storeGeom(px, geom);
+    imageStore(outDepth, px, vec4(h.water ? h.waterT : (h.hit ? h.t : -1.0)));
+    imageStore(outSkyFog, px, max(skyFog, vec4(0.0)));
+}
