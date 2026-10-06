@@ -76,12 +76,18 @@ public final class VoxelWorld {
 
     /** Called from ChunkMixin whenever a block or its metadata changes. */
     public static void markDirty(Chunk chunk) {
+        if (chunk == lastMarked) return; // world generation sets blocks one by one: skip the set for runs in one chunk
+        lastMarked = chunk;
         DIRTY.add(chunk);
     }
+    private static volatile Chunk lastMarked;
 
     /** Chunks by position (cx, cz packed): from Beta's renderer notifications, which also cover StationAPI's chunks. */
     private static final Set<Long> DIRTY_AT = Collections.synchronizedSet(new java.util.HashSet<>());
     private static long key(int cx, int cz) { return (long) cx << 32 | (cz & 0xFFFFFFFFL); }
+
+    /** One whole chunk by position (StationAPI's chunk-section packets). */
+    public static void markDirtyChunk(int cx, int cz) { DIRTY_AT.add(key(cx, cz)); }
 
     /** Called from WorldRendererMixin when blocks in this box changed (one block, or a region from the server). */
     public static void markDirty(int minX, int minZ, int maxX, int maxZ) {
@@ -153,6 +159,7 @@ public final class VoxelWorld {
             clearSlots();
             DIRTY.clear();
             DIRTY_AT.clear();
+            lastMarked = null;
             lastWorld = world;
         }
         ChunkSource source = world.getChunkSource();
@@ -190,6 +197,7 @@ public final class VoxelWorld {
                     if (stale && budget > 0 && !StationCompat.legacy(chunk) && System.nanoTime() - frameStart > 4_000_000L) budget = 0;
                     if (stale && budget > 0) {
                         DIRTY.remove(chunk);
+                        if (lastMarked == chunk) lastMarked = null;
                         DIRTY_AT.remove(key(cx, cz));
                         slotLights[slot] = upload(chunk, cx & (SLOTS - 1), cz & (SLOTS - 1));
                         slotChunk[slot] = chunk;

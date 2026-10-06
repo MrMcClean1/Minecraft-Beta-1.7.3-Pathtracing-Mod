@@ -17,6 +17,20 @@ Personal project, MIT licensed. Source only: there are no downloadable builds.
   and Intel Arc cards support the same features but haven't been tried yet.
 - Tested at 2560x1440: about 6 ms a frame with the hardware tracer, about 10 ms with the OpenGL one.
 
+## Releases
+
+Two kinds of release on the GitHub Releases page:
+
+- **Beta PT** (the mod): `betapt-<version>.jar` for any Babric Beta 1.7.3 instance, or
+  `BetaPT-<version>-MultiMC.zip`, a ready instance (MultiMC: Add Instance, Import from zip).
+- **Beta PT Modpack**: `BetaPT-Modpack-<version>-MultiMC.zip` (path tracer + StationAPI, The Aether, Apron and
+  more; needs Java 21) and `BetaPT-Modpack-Server-<version>.tar.gz` (Babric server). Only openly licensed mods
+  are bundled, with their credits; IndustrialCraft 2, BuildCraft, RedPower, Equivalent Exchange and Twilight
+  Forest are downloaded from the Internet Archive on first launch (`get-classic-mods.ps1`, run by MultiMC
+  before the game starts), and the server downloads Mojang's server jar on first start.
+
+`scripts/modpack/release.py` builds all of these.
+
 ## Building and installing
 
 ```
@@ -64,15 +78,14 @@ held torches light the world too, because the server already tells every client 
 
 - OptiFine / OptiBabric: don't run it alongside this mod; both replace Beta's world rendering.
 - Other mods that change how the world, sky or entities are drawn will likely clash the same way.
-- StationAPI and its content mods: untested. Blocks from other mods that use their own shapes or texture
-  sheets show up as missing or as plain cubes for now (see docs/FUTURE.md for the plan).
+- StationAPI (the modpack's loader): supported. Vanilla blocks trace normally; blocks from other mods that use
+  their own shapes or texture sheets show up with wrong textures or as plain cubes for now, and block IDs
+  above 255 show as stone.
 
 ## Known limits
 
-- One bounce of light and one ray per pixel each frame: caves and rooms look a little darker and flatter
-  than real light, and the image leans on the denoiser.
-- Glass reflects only on its solid frame pixels so far, not across the clear part.
-- Particles, rain and Beta's hand are drawn by Beta and lit by the tracer, not traced themselves.
+- One ray per pixel each frame (one or two bounces of light): the image leans on the denoiser.
+- Particles and rain are drawn by Beta and lit by the tracer, not traced themselves.
 - Only tested on one PC with one AMD card.
 
 ## How it works (short)
