@@ -778,7 +778,7 @@ public final class PathTracer {
         GL20.glUniform1f(loc(p, "uFogStart"), viewDist * 0.25f);
         GL20.glUniform1f(loc(p, "uFogEnd"), viewDist);
 
-        int terrain = mc.textureManager.getTextureId("/terrain.png");
+        int terrain = StationCompat.terrainTexture(mc.textureManager.getTextureId("/terrain.png"));
         bindTexture(8, GL11.GL_TEXTURE_2D, palette.pbrSpecular());
         bindTexture(9, GL11.GL_TEXTURE_2D, palette.pbrNormal());
         bindTexture(2, GL11.GL_TEXTURE_2D, terrain);
