@@ -21,7 +21,8 @@
     "HeldItemRendererMixin",
     "EntityLightMixin",
     "WorldRendererAccessor",
-    "WorldRendererMixin"
+    "WorldRendererMixin",
+    "EntityMoveMixin"
   ],
   "injectors": {
     "defaultRequire": 1
