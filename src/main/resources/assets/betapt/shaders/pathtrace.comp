@@ -79,6 +79,7 @@ const uint FLAG_TRANSLUCENT = 1u;
 const uint FLAG_BOX_UV = 2u;
 const float PI = 3.14159265;
 
+#define BLOCKLUM_DECL layout(std430, binding = 10) readonly buffer BlockLum { uint blockLum[]; };
 #include "pt_base.glsl"
 
 
@@ -119,7 +120,8 @@ vec2 faceUV(int face, vec3 p) {
     if (face == 4) return vec2(p.z, 1.0 - p.y);
     return vec2(1.0 - p.z, 1.0 - p.y);
 }
-vec3 tintFor(uint tintType, ivec3 b) {
+vec3 tintFor(uint tintType, ivec3 b, uint entry) {
+    if (tintType == 5u) { uint c = blockInfo[entry * 9u + 8u]; return vec3((c >> 16) & 255u, (c >> 8) & 255u, c & 255u) / 255.0; } // a modded block's own colour
     ivec3 w = b + uCamBlock;
     ivec2 col = ivec2(w.x & (SIZE - 1), w.z & (SIZE - 1));
     if (tintType == 1u) return texelFetch(uGrass, col, 0).rgb;
@@ -298,14 +300,14 @@ Hit trace(vec3 o, vec3 d, float maxT, bool primary) {
         }
 
         uint v = voxel(cell);
-        uint id = v & 255u;
+        uint id = v & 4095u;
         if (id == 0u) {
             insideTranslucent = 0u;
             if (waterEnter >= 0.0) { h.transmit *= exp(-WATER_ABSORB * max(t - waterEnter, 0.0)); waterEnter = -1.0; }
         }
         if (id != 0u) {
-            uint entry = id * 16u + (v >> 8);
-            uint info = blockInfo[entry * 8u];
+            uint entry = id * 16u + (v >> 12);
+            uint info = blockInfo[entry * 9u];
             uint shape = info & 15u, tintType = (info >> 4) & 15u, tintMask = (info >> 8) & 63u, flags = info >> 16;
             vec3 lo = o - vec3(cell);
             float tHit = 0.0;
@@ -325,8 +327,8 @@ Hit trace(vec3 o, vec3 d, float maxT, bool primary) {
             } else if (shape == LIQUID) {
                 // Water and lava: one box with a lowered surface. Kept separate from the multi-box
                 // code below: a ray crossing a lake visits dozens of water cells, so each must be cheap.
-                vec3 bmin = blockBox[entry * 60u].xyz, bmax = blockBox[entry * 60u + 1u].xyz;
-                uint above = voxel(cell + ivec3(0, 1, 0)) & 255u;
+                vec3 bmin = blockBox[(blockInfo[entry * 9u + 7u] >> 4) * 5u].xyz, bmax = blockBox[(blockInfo[entry * 9u + 7u] >> 4) * 5u + 1u].xyz;
+                uint above = voxel(cell + ivec3(0, 1, 0)) & 4095u;
                 bool sameLiquid = (id <= 9u) ? (above == 8u || above == 9u) : (above == 10u || above == 11u);
                 if (sameLiquid) bmax.y = 1.0;
                 if (hitBox(lo, invD, bmin, bmax, t, tExit, tHit, n)) {
@@ -342,18 +344,18 @@ Hit trace(vec3 o, vec3 d, float maxT, bool primary) {
                 // A box may be tilted (wall torch, lever handle): the ray is moved into the box's own
                 // coordinates (local = M * (p - pivot)), tested against a plain box there, and the
                 // normal is turned back with M's transpose.
-                uint nBoxes = blockInfo[entry * 8u + 7u];
+                uint boxWord = blockInfo[entry * 9u + 7u], nBoxes = boxWord & 15u, firstBox = boxWord >> 4;
                 float best = 1e30;
                 uint bestK = 0u;
                 for (uint k = 0u; k < nBoxes; k++) {
-                    uint base = (entry * 12u + k) * 5u;
+                    uint base = (firstBox + k) * 5u;
                     vec4 a = blockBox[base];
                     uint cond = uint(a.w + 0.5) & 15u;
                     if (cond != 0u) {
-                        bool w = (voxel(cell + ivec3(-1, 0, 0)) & 255u) == id, e = (voxel(cell + ivec3(1, 0, 0)) & 255u) == id;
+                        bool w = (voxel(cell + ivec3(-1, 0, 0)) & 4095u) == id, e = (voxel(cell + ivec3(1, 0, 0)) & 4095u) == id;
                         bool ok = cond == 1u ? w : cond == 2u ? e
-                                : cond == 3u ? (voxel(cell + ivec3(0, 0, -1)) & 255u) == id
-                                : cond == 4u ? (voxel(cell + ivec3(0, 0, 1)) & 255u) == id
+                                : cond == 3u ? (voxel(cell + ivec3(0, 0, -1)) & 4095u) == id
+                                : cond == 4u ? (voxel(cell + ivec3(0, 0, 1)) & 4095u) == id
                                 : cond == 5u ? (w || e) : !(w || e);
                         if (!ok) continue;
                     }
@@ -372,7 +374,7 @@ Hit trace(vec3 o, vec3 d, float maxT, bool primary) {
                 }
                 if (found) {
                     tHit = best;
-                    uint base = (entry * 12u + bestK) * 5u;
+                    uint base = (firstBox + bestK) * 5u;
                     vec4 a = blockBox[base], c = blockBox[base + 1u], m0 = blockBox[base + 2u];
                     vec3 lo3 = a.xyz, hi3 = c.xyz;
                     vec3 ro = lo, rd = d, rinv = invD;
@@ -409,23 +411,23 @@ Hit trace(vec3 o, vec3 d, float maxT, bool primary) {
                     vec3 p = lo + d * tp;
                     if (any(lessThan(p, vec3(0.0))) || any(greaterThan(p, vec3(1.0)))) continue;
                     vec2 cuv = vec2(k == 0 ? p.x : 1.0 - p.x, 1.0 - p.y);
-                    if (atlas(blockInfo[entry * 8u + 3u], cuv).a < 0.5) continue;
+                    if (atlas(blockInfo[entry * 9u + 3u], cuv).a < 0.5) continue;
                     best = tp; tHit = tp; uv = cuv; face = 2; found = true;
                     n = normalize(pn) * -sign(dot(d, pn));
                 }
             }
 
             if (found) {
-                uint tile = tileOverride >= 0 ? uint(tileOverride) : blockInfo[entry * 8u + 1u + uint(face)];
+                uint tile = tileOverride >= 0 ? uint(tileOverride) : blockInfo[entry * 9u + 1u + uint(face)];
                 if (id == 2u && face >= 2) {
-                    uint above = voxel(cell + ivec3(0, 1, 0)) & 255u;
+                    uint above = voxel(cell + ivec3(0, 1, 0)) & 4095u;
                     if (above == 78u || above == 80u) tile = 68u;
                 }
                 vec4 tex = atlas(tile, uv);
                 bool translucent = (flags & FLAG_TRANSLUCENT) != 0u;
                 if (tex.a >= 0.5 || (translucent && tex.a > 0.0)) {
                     vec3 albedo = tex.rgb;
-                    if ((tintMask & (1u << uint(face))) != 0u) albedo *= tintFor(tintType, cell);
+                    if ((tintMask & (1u << uint(face))) != 0u) albedo *= tintFor(tintType, cell, entry);
                     albedo = srgbToLinear(albedo);
                     if (translucent) {
                         if (insideTranslucent != id) {

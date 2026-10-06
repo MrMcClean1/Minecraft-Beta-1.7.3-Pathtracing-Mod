@@ -393,7 +393,7 @@ public final class EntityCapture {
         double[] m = new double[16];
         for (int i = 0; i < 16; i++) m[i] = mvBuf.get(i);
         int id = stack.itemId;
-        net.minecraft.block.Block block = id < 256 ? net.minecraft.block.Block.BLOCKS[id] : null;
+        net.minecraft.block.Block block = heldBlock(id);
         boolean cube = block != null && net.minecraft.client.render.block.BlockRenderManager.isSideLit(block.getRenderType());
         int key = id * 65536 + stack.getDamage() * 2 + (cube ? 1 : 0);
         if (key != heldKey) { buildHeldLayer(stack, block, cube, mc); heldKey = key; }
@@ -422,7 +422,11 @@ public final class EntityCapture {
         int[] atlas = BlockPalette.ATLAS; int aw = BlockPalette.ATLAS_W;
         if (!cube) {
             spriteIdx = mc.player.getItemStackTextureId(stack);
-            if (stack.itemId >= 256) { atlas = itemsAtlas(mc); aw = itemsAtlasW; }
+            if (block != null) spriteIdx = StationCompat.terrainTile(block, spriteIdx); // a block drawn flat (flowers, saplings)
+            else if (StationCompat.itemGrid != null) { // StationAPI: every item's texture, modded ones included
+                atlas = StationCompat.itemGrid; aw = StationCompat.itemGridW;
+                spriteIdx = StationCompat.itemTile(net.minecraft.item.Item.ITEMS[stack.itemId], spriteIdx);
+            } else { atlas = itemsAtlas(mc); aw = itemsAtlasW; }
         }
         int ts = aw / 16;
         for (int f = 0; f < 6; f++) {
@@ -443,7 +447,7 @@ public final class EntityCapture {
                 if (cube) {
                     // block face: Beta's sides 0 bottom, 1 top, 2..5 the four walls; texture v runs down the wall
                     int side = f == 2 ? 0 : f == 3 ? 1 : f == 4 ? 2 : f == 5 ? 3 : f == 0 ? 4 : 5;
-                    int tile = block.getTexture(side, stack.getDamage());
+                    int tile = StationCompat.terrainTile(block, block.getTexture(side, stack.getDamage()));
                     double tu = f <= 1 ? fz : fx, tv = f == 2 || f == 3 ? fz : 1 - fy;
                     if (f == 1 || f == 4) tu = 1 - tu;
                     c = tileTexel(atlas, aw, ts, tile, tu, tv);
@@ -469,7 +473,21 @@ public final class EntityCapture {
 
     private static int tileTexel(int[] atlas, int aw, int ts, int tile, double u, double v) {
         int x = (tile & 15) * ts + Math.min(ts - 1, (int) (u * ts)), y = (tile >> 4) * ts + Math.min(ts - 1, (int) (v * ts));
-        return atlas[y * aw + x];
+        int i = y * aw + x;
+        return i >= 0 && i < atlas.length ? atlas[i] : 0;
+    }
+
+    /** The block an item places, or null (Beta's blocks are their own item IDs; StationAPI's modded ones aren't). */
+    static net.minecraft.block.Block heldBlock(int itemId) {
+        if (itemId < 256) return itemId < net.minecraft.block.Block.BLOCKS.length ? net.minecraft.block.Block.BLOCKS[itemId] : null;
+        net.minecraft.item.Item item = itemId < net.minecraft.item.Item.ITEMS.length ? net.minecraft.item.Item.ITEMS[itemId] : null;
+        if (!(item instanceof net.minecraft.item.BlockItem)) return null;
+        try { // StationAPI's block items (BlockItemForm.getBlock)
+            java.lang.reflect.Method m = item.getClass().getMethod("getBlock");
+            if (m.invoke(item) instanceof net.minecraft.block.Block b) return b;
+        } catch (Throwable ignored) {
+        }
+        return null;
     }
 
     /** Beta's items.png as ARGB, read once. */

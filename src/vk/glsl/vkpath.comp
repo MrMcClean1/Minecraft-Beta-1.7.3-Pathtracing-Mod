@@ -28,7 +28,7 @@ layout(set = 0, binding = 7, std140) uniform Params {
     ivec4 iv[3];
 } P;
 layout(set = 0, binding = 8, std430) readonly buffer Lights { vec4 lights[]; };
-// per triangle (ChunkMesher): id | tile << 8 | kind << 16, tint (0xRRGGBB | 1 << 24 if tinted), packed normal, spare,
+// per triangle (ChunkMesher): id (12 bits) | kind << 12 | tile << 16, tint (0xRRGGBB | 1 << 24 if tinted), packed normal, spare,
 // then the texture position at its 3 corners (6 floats), 2 spare
 struct Tri { uvec4 a; vec2 uv0; vec2 uv1; vec2 uv2; vec2 pad; };
 layout(buffer_reference, std430, buffer_reference_align = 16) readonly buffer TriInfo { Tri tri[]; };
@@ -76,6 +76,7 @@ const uint MASK_SOLID = 1u, MASK_CLEAR = 2u;
 const uint KIND_CROSS = 1u, KIND_MOB = 2u;
 
 const float PI = 3.14159265;
+#define BLOCKLUM_DECL layout(set = 0, binding = 16, std430) readonly buffer BlockLum { uint blockLum[]; };
 #include "pt_base.glsl"
 
 const vec3 FACE_N[6] = vec3[](vec3(0, -1, 0), vec3(0, 1, 0), vec3(0, 0, -1), vec3(0, 0, 1), vec3(-1, 0, 0), vec3(1, 0, 0));
@@ -114,13 +115,13 @@ Tri triAt(uint index, uint geometry, uint prim) {
 vec3 unpackNormal(uint p) {
     return normalize(vec3(float(int(p << 24) >> 24), float(int(p << 16) >> 24), float(int(p << 8) >> 24)));
 }
-uint kindOf(Tri t) { return (t.a.x >> 16) & 255u; }
+uint kindOf(Tri t) { return (t.a.x >> 12) & 15u; }
 vec3 unpackSrgb(uint c) { return vec3((c >> 16) & 255u, (c >> 8) & 255u, c & 255u) / 255.0; }
 
 // A mob box: its skin pixel (uv in skin pixels, layer in the low 16 bits, 0 = no skin), dyed by its tint
 // (stored in display colours), then any hurt/creeper flash laid over in display colours, as Beta blends it.
 vec4 mobTexel(Tri t, vec2 uv, out vec3 linearColour) {
-    uint layer = t.a.x & 0xFFFFu;
+    uint layer = t.a.x & 4095u;
     vec3 tint = unpackSrgb(t.a.y);
     vec4 tex = vec4(1.0);
     if (layer > 0u) tex = texelFetch(uSkins, ivec3(clamp(ivec2(floor(uv)), ivec2(0), ivec2(63, 31)), int(layer) - 1), 0);
@@ -134,7 +135,7 @@ vec4 mobTexel(Tri t, vec2 uv, out vec3 linearColour) {
 vec4 texel(Tri t, vec2 bary) {
     vec2 uv = t.uv0 * (1.0 - bary.x - bary.y) + t.uv1 * bary.x + t.uv2 * bary.y;
     if (kindOf(t) == KIND_MOB) { vec3 c; vec4 m = mobTexel(t, uv, c); return vec4(pow(c, vec3(1.0 / 2.2)), m.a); }
-    vec4 tex = atlas((t.a.x >> 8) & 255u, uv);
+    vec4 tex = atlas((t.a.x >> 16), uv);
     if ((t.a.y & (1u << 24)) != 0u) tex.rgb *= vec3((t.a.y >> 16) & 255u, (t.a.y >> 8) & 255u, t.a.y & 255u) / 255.0;
     return tex;
 }
@@ -159,7 +160,7 @@ Hit trace(vec3 o, vec3 d, float maxT, bool anyHit, bool primary) {
                           rayQueryGetIntersectionPrimitiveIndexEXT(q, false));
             if (!counts(t, d)) continue;
             if (texel(t, rayQueryGetIntersectionBarycentricsEXT(q, false)).a >= 0.5) rayQueryConfirmIntersectionEXT(q);
-            else if (primary && (t.a.x & 255u) == 20u && kindOf(t) != KIND_MOB) {
+            else if (primary && (t.a.x & 4095u) == 20u && kindOf(t) != KIND_MOB) {
                 // M9: a clear glass pixel: the ray goes on, but remember the nearest one (it reflects a little)
                 float tc = rayQueryGetIntersectionTEXT(q, false);
                 if (tc < h.glassT) { h.glass = true; h.glassT = tc; h.glassN = unpackNormal(t.a.z); }
@@ -175,11 +176,11 @@ Hit trace(vec3 o, vec3 d, float maxT, bool anyHit, bool primary) {
             vec4 tex = texel(t, rayQueryGetIntersectionBarycentricsEXT(q, true));
             h.n = unpackNormal(t.a.z);
             h.albedo = srgbToLinear(tex.rgb);
-            h.id = kindOf(t) == KIND_MOB ? 0u : t.a.x & 255u;
+            h.id = kindOf(t) == KIND_MOB ? 0u : t.a.x & 4095u;
             h.ent = kindOf(t) == KIND_MOB ? uint(t.pad.x + 0.5) : 0u;
             if (kindOf(t) != KIND_MOB) {
                 vec2 bc = rayQueryGetIntersectionBarycentricsEXT(q, true);
-                h.tile = (t.a.x >> 8) & 255u;
+                h.tile = (t.a.x >> 16);
                 h.uv = t.uv0 * (1.0 - bc.x - bc.y) + t.uv1 * bc.x + t.uv2 * bc.y;
             }
             bool flame = h.id == 50u || h.id == 51u || h.id == 76u;
@@ -198,7 +199,7 @@ Hit trace(vec3 o, vec3 d, float maxT, bool anyHit, bool primary) {
         if (rayQueryGetIntersectionTypeEXT(q, false) != gl_RayQueryCandidateIntersectionTriangleEXT) continue;
         float tc = rayQueryGetIntersectionTEXT(q, false);
         Tri t = triAt(rayQueryGetIntersectionInstanceCustomIndexEXT(q, false), 0u, rayQueryGetIntersectionPrimitiveIndexEXT(q, false));
-        uint id = t.a.x & 255u;
+        uint id = t.a.x & 4095u;
         bool isWater = id == 8u || id == 9u;
         if (dot(d, unpackNormal(t.a.z)) < 0.0) {             // going in
             vec4 tex = texel(t, rayQueryGetIntersectionBarycentricsEXT(q, false));

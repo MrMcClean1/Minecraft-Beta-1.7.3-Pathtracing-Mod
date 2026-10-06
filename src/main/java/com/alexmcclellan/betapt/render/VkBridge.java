@@ -176,9 +176,10 @@ public final class VkBridge {
                     in.put("atlasN", BlockPalette.PBR_N != null ? BlockPalette.PBR_N : new int[]{0xFF8080FF});
                     in.put("blockInfo", blockInfo);
                     in.put("blockBox", blockBoxes);
+                    in.put("blockLum", blockLum());
                     live = c.getMethod("open", Map.class).invoke(null, in);
                     mTrace = c.getMethod("trace", float[].class, int[].class, float[].class);
-                    mSetChunk = c.getMethod("setChunk", int.class, int.class, int.class, byte[].class, byte[].class, int[].class, int[].class);
+                    mSetChunk = c.getMethod("setChunk", int.class, int.class, int.class, short[].class, byte[].class, int[].class, int[].class);
                     mDropChunk = c.getMethod("dropChunk", int.class);
                     mTextures = c.getMethod("glTextures");
                     mClose = c.getMethod("close");
@@ -199,7 +200,8 @@ public final class VkBridge {
                     net.minecraft.world.chunk.Chunk ch = voxels.chunkIn(s);
                     if (ch == null) mDropChunk.invoke(live, s);
                     else {
-                        byte[] ids = new byte[32768], meta = new byte[16384];
+                        short[] ids = new short[32768];
+                        byte[] meta = new byte[16384];
                         StationCompat.read(ch, ids, meta);
                         mSetChunk.invoke(live, s, ch.x, ch.z, ids, meta, voxels.slotGrass[s], voxels.slotFoliage[s]);
                     }
@@ -225,6 +227,13 @@ public final class VkBridge {
             try { closeLive(); } catch (Throwable ignored) {}
             return null;
         }
+    }
+
+    /** Each block ID's light level (0-15): modded light blocks glow by it (see emission() in pt_base.glsl). */
+    public static int[] blockLum() {
+        int[] l = new int[StationCompat.MAX_ID];
+        for (int id = 0; id < l.length; id++) l[id] = StationCompat.luminance(id);
+        return l;
     }
 
     /** Beta's clouds.png as ARGB pixels (256 x 256). */

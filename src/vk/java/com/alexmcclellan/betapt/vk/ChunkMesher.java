@@ -11,7 +11,7 @@ package com.alexmcclellan.betapt.vk;
  *              hit is handed back to the shader, which keeps it only where the texture pixel is solid;
  *   clear    - water and ice: never stop a ray, only tint and dim what's behind them.
  *
- * Per triangle, 12 ints (vkpath.comp's Tri): block id | texture tile << 8 | kind << 16, tint,
+ * Per triangle, 12 ints (vkpath.comp's Tri): block id (12 bits) | kind << 12 | texture tile << 16, tint,
  * packed normal, spare, then the texture position (0..1 inside the tile) at its three corners.
  */
 final class ChunkMesher {
@@ -41,7 +41,7 @@ final class ChunkMesher {
             int[][] corners = {{0, 1, 2}, {0, 2, 3}};
             for (int t = 0; t < 2; t++) {
                 int o = (quads * 2 + t) * INTS_PER_TRI;
-                tri[o] = id | tile << 8 | kind << 16;
+                tri[o] = id | kind << 12 | tile << 16;
                 tri[o + 1] = tint;
                 tri[o + 2] = n;
                 tri[o + 3] = 0;
@@ -58,7 +58,8 @@ final class ChunkMesher {
 
     final Group opaque = new Group(), cutout = new Group(), clear = new Group();
 
-    private final byte[] ids, meta;
+    private final short[] ids;
+    private final byte[] meta;
     private final int[] info;
     private final float[] boxes;
 
@@ -68,7 +69,7 @@ final class ChunkMesher {
 
     private int id(int x, int y, int z) {
         if (x < 0 || z < 0 || x > 15 || z > 15 || y < 0 || y > 127) return 0;
-        return ids[x << 11 | z << 7 | y] & 255;
+        return ids[x << 11 | z << 7 | y] & 0xFFFF;
     }
     private int meta(int x, int y, int z) {
         int i = x << 11 | z << 7 | y;
@@ -110,10 +111,13 @@ final class ChunkMesher {
         }
     }
 
-    private int tint(int word, int face, int x, int z, int[] grass, int[] foliage) {
+    private int tint(int word, int face, int x, int z, int[] grass, int[] foliage) { return tint(word, face, x, z, grass, foliage, -1); }
+
+    private int tint(int word, int face, int x, int z, int[] grass, int[] foliage, int entry) {
         int tintType = (word >> 4) & 15, tintMask = (word >> 8) & 63;
         if ((tintMask & (1 << face)) == 0) return 0;
         int rgb = switch (tintType) {
+            case 5 -> entry >= 0 ? info[entry * 9 + 8] : 0xFFFFFF; // a modded block's own colour
             case 1 -> grass[x * 16 + z];
             case 2 -> foliage[x * 16 + z];
             case 3 -> 0x619961;
@@ -127,7 +131,7 @@ final class ChunkMesher {
      * ids, meta: Beta's chunk arrays (index x << 11 | z << 7 | y; meta 4 bits per block). grass, foliage:
      * 0xRRGGBB per column (x * 16 + z). blockInfo, blockBoxes: BlockTable's tables.
      */
-    ChunkMesher(byte[] ids, byte[] meta, int[] grass, int[] foliage, int[] blockInfo, float[] blockBoxes) {
+    ChunkMesher(short[] ids, byte[] meta, int[] grass, int[] foliage, int[] blockInfo, float[] blockBoxes) {
         this.ids = ids;
         this.meta = meta;
         this.info = blockInfo;
@@ -136,11 +140,11 @@ final class ChunkMesher {
         for (int x = 0; x < 16; x++)
             for (int z = 0; z < 16; z++)
                 for (int y = 0; y < 128; y++) {
-                    int id = ids[x << 11 | z << 7 | y] & 255;
+                    int id = ids[x << 11 | z << 7 | y] & 0xFFFF;
                     if (id == 0) continue;
                     int m = meta(x, y, z);
                     int entry = id * 16 + m;
-                    int word = info[entry * 8];
+                    int word = info[entry * 9];
                     int shape = word & 15;
                     if (shape == CUBE) {
                         Group g = clearId(id) ? clear : holes(id) ? cutout : opaque;
@@ -149,18 +153,18 @@ final class ChunkMesher {
                             if (ny < 0) continue;
                             if (solidCube(nx, ny, nz)) continue;
                             if (clearId(id) && id(nx, ny, nz) == id) continue; // inside a run of ice: no face
-                            int tile = info[entry * 8 + 1 + f] & 255;
+                            int tile = info[entry * 9 + 1 + f] & 0xFFFF;
                             if (id == 2 && f >= 2 && (id(x, y + 1, z) == 78 || id(x, y + 1, z) == 80)) tile = 68; // snowy grass side
                             for (int c = 0; c < 4; c++) {
                                 p[c][0] = x + CORNER[f][c][0]; p[c][1] = y + CORNER[f][c][1]; p[c][2] = z + CORNER[f][c][2];
                                 uv[c] = faceUV(f, CORNER[f][c][0], CORNER[f][c][1], CORNER[f][c][2]);
                             }
-                            g.quad(p, uv, id, tile, KIND_FACE, tint(word, f, x, z, grass, foliage), N[f][0], N[f][1], N[f][2]);
+                            g.quad(p, uv, id, tile, KIND_FACE, tint(word, f, x, z, grass, foliage, entry), N[f][0], N[f][1], N[f][2]);
                         }
                     } else if (shape == LIQUID) {
                         boolean water = id == 8 || id == 9;
                         Group g = water ? clear : opaque;
-                        int b = entry * 12 * 20;
+                        int b = (info[entry * 9 + 7] >>> 4) * 20;
                         float top = blockBoxes[b + 5];
                         int above = id(x, y + 1, z);
                         boolean sameAbove = water ? (above == 8 || above == 9) : (above == 10 || above == 11);
@@ -172,17 +176,17 @@ final class ChunkMesher {
                             boolean sameLiquid = water ? (nid == 8 || nid == 9) : (nid == 10 || nid == 11);
                             if (sameLiquid && !(f == 1 && top < 1f)) continue; // inside the lake: no face (a lowered top always shows)
                             if (solidCube(nx, ny, nz) && !(f == 1 && top < 1f)) continue;
-                            int tile = info[entry * 8 + 1 + f] & 255;
+                            int tile = info[entry * 9 + 1 + f] & 0xFFFF;
                             for (int c = 0; c < 4; c++) {
                                 float cy = CORNER[f][c][1] * top;
                                 p[c][0] = x + CORNER[f][c][0]; p[c][1] = y + cy; p[c][2] = z + CORNER[f][c][2];
                                 uv[c] = faceUV(f, CORNER[f][c][0], cy, CORNER[f][c][2]);
                             }
-                            g.quad(p, uv, id, tile, KIND_FACE, tint(word, f, x, z, grass, foliage), N[f][0], N[f][1], N[f][2]);
+                            g.quad(p, uv, id, tile, KIND_FACE, tint(word, f, x, z, grass, foliage, entry), N[f][0], N[f][1], N[f][2]);
                         }
                     } else if (shape == CROSS) {
-                        int tile = info[entry * 8 + 3] & 255;
-                        int t = tint(word, 2, x, z, grass, foliage);
+                        int tile = info[entry * 9 + 3] & 0xFFFF;
+                        int t = tint(word, 2, x, z, grass, foliage, entry);
                         // two upright squares along the block's diagonals (pathtrace.comp's CROSS)
                         float[][][] diag = {{{0, 0, 0}, {1, 0, 1}, {1, 1, 1}, {0, 1, 0}}, {{0, 0, 1}, {1, 0, 0}, {1, 1, 0}, {0, 1, 1}}};
                         for (int k = 0; k < 2; k++) {
@@ -195,10 +199,10 @@ final class ChunkMesher {
                             cutout.quad(p, uv, id, tile, KIND_CROSS, t, 0, 1, 0); // lit as if facing up, like the OpenGL tracer
                         }
                     } else if (shape == BOX) {
-                        int n = info[entry * 8 + 7];
+                        int n = info[entry * 9 + 7] & 15, first = info[entry * 9 + 7] >>> 4;
                         boolean boxUvFlag = ((word >> 16) & 2) != 0;
                         for (int k = 0; k < n; k++) {
-                            int b = (entry * 12 + k) * 20;
+                            int b = (first + k) * 20;
                             int aw = Math.round(blockBoxes[b + 3]);
                             int cond = aw & 15;
                             if (cond != 0) {
@@ -217,7 +221,7 @@ final class ChunkMesher {
                             boolean stick = (aw & 16) != 0 || boxUvFlag;
                             float ccx = (lo[0] + hi[0]) * 0.5f, ccz = (lo[2] + hi[2]) * 0.5f;
                             for (int f = 0; f < 6; f++) {
-                                int tile = tileOverride >= 0 ? tileOverride : info[entry * 8 + 1 + f] & 255;
+                                int tile = tileOverride >= 0 ? tileOverride : info[entry * 9 + 1 + f] & 0xFFFF;
                                 for (int c = 0; c < 4; c++) {
                                     float lx = CORNER[f][c][0] == 0 ? lo[0] : hi[0];
                                     float ly = CORNER[f][c][1] == 0 ? lo[1] : hi[1];
@@ -239,7 +243,7 @@ final class ChunkMesher {
                                     float len = (float) Math.sqrt(tx * tx + ty * ty + tz * tz);
                                     nx = tx / len; ny = ty / len; nz = tz / len;
                                 }
-                                cutout.quad(p, uv, id, tile, KIND_FACE, tint(word, f, x, z, grass, foliage), nx, ny, nz);
+                                cutout.quad(p, uv, id, tile, KIND_FACE, tint(word, f, x, z, grass, foliage, entry), nx, ny, nz);
                             }
                         }
                     }

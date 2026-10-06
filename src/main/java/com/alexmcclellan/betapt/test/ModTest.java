@@ -169,7 +169,7 @@ public final class ModTest {
             lights = new ArrayList<>(lights.subList(0, Math.min(lights.size(), 4)));
             report.append("QUICK RUN (modtest.quick): one page, 4 lights, short waits\n");
         }
-        report.append(String.format("Modded blocks: %d (%d with IDs above 255, which the tracer can't show yet), light-giving %d, modded items %d%n",
+        report.append(String.format("Modded blocks: %d (%d with IDs above 255), light-giving %d, modded items %d%n",
                 blocks.size(), beyond, lights.size(), items.size()));
         BetaPT.LOGGER.info("Modpack test: {} blocks, {} lights, {} items", blocks.size(), lights.size(), items.size());
 
@@ -369,6 +369,16 @@ public final class ModTest {
 
     private static String galleryReport() {
         StringBuilder s = new StringBuilder("\nBlock gallery (each block's middle: traced colour against Beta's, brightness divided out)\n");
+        // how far Beta's own blocks differ (lighting tints the colour a little): the bar for the modded ones
+        List<Double> ref = new ArrayList<>();
+        for (var e : measured.entrySet()) {
+            if (!e.getKey().startsWith("B")) continue;
+            int id = Integer.parseInt(e.getKey().substring(1));
+            if (id < VANILLA_BLOCKS) { double[][] m = e.getValue(); ref.add(Math.max(chromaDistance(m[0], m[1]), chromaDistance(m[0], m[2]))); }
+        }
+        java.util.Collections.sort(ref);
+        double bar = Math.max(0.10, ref.isEmpty() ? 0.10 : ref.get((int) (ref.size() * 0.9) - (ref.size() >= 10 ? 1 : 0)) * 1.5);
+        s.append(String.format(Locale.ROOT, "  flagged when the colour differs by more than %.3f (1.5 x what 90%% of Beta's own blocks stay under)%n", bar));
         List<String> flagged = new ArrayList<>();
         List<BufferedImage[]> sheet = new ArrayList<>();
         List<String> labels = new ArrayList<>();
@@ -378,7 +388,7 @@ public final class ModTest {
             double[][] m = e.getValue();
             double dGl = chromaDistance(m[0], m[1]), dVk = chromaDistance(m[0], m[2]);
             boolean flatGl = m[0][3] > 12 && m[1][3] < m[0][3] * 0.25, flatVk = m[0][3] > 12 && m[2][3] < m[0][3] * 0.25;
-            String verdict = (dGl > 0.08 || flatGl ? "GL looks wrong " : "") + (dVk > 0.08 || flatVk ? "VK looks wrong" : "");
+            String verdict = id < VANILLA_BLOCKS ? "" : (dGl > bar || flatGl ? "GL looks wrong " : "") + (dVk > bar || flatVk ? "VK looks wrong" : "");
             s.append(String.format(Locale.ROOT, "  %4d %-45s colour diff GL %.3f VK %.3f  detail Beta %.0f GL %.0f VK %.0f  %s%n",
                     id, trim(name(id), 45), dGl, dVk, m[0][3], m[1][3], m[2][3], verdict));
             if (!verdict.isEmpty()) { flagged.add(id + " " + name(id) + ": " + verdict.trim()); sheet.add(crops.get(e.getKey())); labels.add(id + ""); }
@@ -473,15 +483,17 @@ public final class ModTest {
         net.minecraft.client.gui.screen.option.VideoOptionsScreen video = new net.minecraft.client.gui.screen.option.VideoOptionsScreen(null, mc.options);
         steps.addFirst(m -> {
             m.setScreen(null);
+            List<Step> presetSteps = new ArrayList<>();
             for (PathTracer.Preset p : PathTracer.Preset.values()) {
-                steps.add(n -> { PathTracer.INSTANCE.apply(p); PathTracer.INSTANCE.enabled = true; PathTracer.INSTANCE.view = PathTracer.View.VULKAN; wait = SETTLE + 8; });
-                steps.add(n -> {
+                presetSteps.add(n -> { PathTracer.INSTANCE.apply(p); PathTracer.INSTANCE.enabled = true; PathTracer.INSTANCE.view = PathTracer.View.VULKAN; wait = SETTLE + 8; });
+                presetSteps.add(n -> {
                     shot(n, "preset-" + p.label.toLowerCase(Locale.ROOT), List.of(), 2, false);
                     report.append("  preset ").append(p.label).append(": applied, the menu reads it back as ")
                             .append(PathTracer.INSTANCE.preset() == p ? p.label : "Custom (PROBLEM)").append('\n');
                 });
             }
-            steps.add(n -> restoreLook());
+            presetSteps.add(n -> restoreLook());
+            for (int i = presetSteps.size() - 1; i >= 0; i--) steps.addFirst(presetSteps.get(i)); // right now, before the gallery
         });
         steps.addFirst(m -> { hudShot = "menu-path-tracer"; wait = 2; });
         steps.addFirst(m -> { m.setScreen(new com.alexmcclellan.betapt.gui.PathTracerOptionsScreen(video)); wait = 4; });
@@ -557,17 +569,21 @@ public final class ModTest {
 
     private static void arrived(Minecraft mc, Object dim) {
         int x = (int) Math.floor(mc.player.x), z = (int) Math.floor(mc.player.z);
-        int top = 0;
-        // nearest column with ground within 64 blocks (the Aether is mostly sky), spiralling out in steps of 4
+        int top = 0, standX = x, standZ = z;
+        // somewhere to stand within 64 blocks (the Aether is mostly sky, the Nether has a roof): scanning down from
+        // y 120, the first spot with two air blocks over solid ground. Steps of 4, spiralling out.
         search:
         for (int r = 0; r <= 64; r += 4)
             for (int dx = -r; dx <= r; dx += 4)
                 for (int dz = -r; dz <= r; dz += 4) {
                     if (Math.max(Math.abs(dx), Math.abs(dz)) != r) continue;
-                    for (int y = 127; y > 0; y--) if (mc.world.getBlockId(x + dx, y, z + dz) != 0) { top = y; x += dx; z += dz; break search; }
+                    for (int y = 120; y > 1; y--)
+                        if (mc.world.getBlockId(x + dx, y, z + dz) == 0 && mc.world.getBlockId(x + dx, y + 1, z + dz) == 0
+                                && mc.world.getBlockId(x + dx, y - 1, z + dz) != 0) { top = y - 1; standX = x + dx; standZ = z + dz; break search; }
                 }
-        int y = Math.max(top, 40) + 12;
-        look(mc, x + 0.5, y + 1.62, z + 0.5, 30f, 25f);
+        x = standX; z = standZ;
+        int y = top > 0 ? top + 1 : 80;
+        look(mc, x + 0.5, y + 1.62 + 2, z + 0.5, 30f, 20f); // two blocks up, looking a little down
         report.append(String.format(Locale.ROOT, "  %s: arrived at %d %d %d (ground at %d)%n", dim, x, y, z, top));
         wait = BetaPTConfig.modtestQuick ? 3 : 60;
     }

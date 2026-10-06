@@ -22,7 +22,7 @@ import java.nio.FloatBuffer;
 public final class BlockPalette {
     private int buffer;
     /** M8b: each block's average colour (meta 0) as 0xRRGGBB, for the Vulkan probe. */
-    public static final int[] RGB = new int[256];
+    public static final int[] RGB = new int[StationCompat.MAX_ID];
     /**
      * M9: the texture pack's LabPBR maps for terrain.png (terrain_s.png: smoothness, F0/metal, glow;
      * terrain_n.png: bump normals), as ARGB scaled to the atlas size, or null when the pack has none.
@@ -82,7 +82,7 @@ public final class BlockPalette {
         int srcFormat = GL11.glGetTexLevelParameteri(GL11.GL_TEXTURE_2D, 0, GL11.GL_TEXTURE_INTERNAL_FORMAT);
         if (StationCompat.PRESENT) { // StationAPI packs all textures into one atlas: use our 16x16 grid copy
             ByteBuffer grid = StationCompat.buildGrid(tex, px, w, h, srcFormat);
-            if (grid != null) { px = grid; w = h = (int) Math.round(Math.sqrt(grid.capacity() / 4.0)); }
+            if (grid != null) { px = grid; w = 16 * StationCompat.gridTile; h = StationCompat.gridRows * StationCompat.gridTile; }
         }
         int tile = w / 16;
         ATLAS_W = w;
@@ -98,9 +98,9 @@ public final class BlockPalette {
         pbrNTex = PBR_N != null ? texture(pbrNTex, PBR_N, w, h) : texture(pbrNTex, new int[]{0xFF8080FF}, 1, 1);
         if (hasPbr()) BetaPT.LOGGER.info("LabPBR maps found in the texture pack: specular {}, normal {}", PBR_S != null, PBR_N != null);
 
-        FloatBuffer colors = BufferUtils.createFloatBuffer(256 * 16 * 4);
-        for (int id = 0; id < 256; id++) {
-            Block block = Block.BLOCKS[id];
+        FloatBuffer colors = BufferUtils.createFloatBuffer(StationCompat.MAX_ID * 16 * 4);
+        for (int id = 0; id < StationCompat.MAX_ID; id++) {
+            Block block = id < StationCompat.blockCount() ? Block.BLOCKS[id] : null;
             for (int meta = 0; meta < 16; meta++) {
                 float[] c = {0, 0, 0, 0};
                 if (block != null) {
@@ -110,7 +110,7 @@ public final class BlockPalette {
                     } catch (Throwable e) {
                         t = block.textureId;
                     }
-                    c = average(px, w, tile, t);
+                    c = average(px, w, tile, StationCompat.terrainTile(block, t));
                     if (id == 2 || id == 18 || id == 31) { // grass block top, leaves, tall grass
                         c[0] *= 0.55f; c[1] *= 0.85f; c[2] *= 0.40f;
                     }

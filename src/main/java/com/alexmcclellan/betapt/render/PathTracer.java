@@ -257,6 +257,7 @@ public final class PathTracer {
     // ---- autotest switches ----
     /** Exposure jumps to its target at once instead of adapting over ~1 s (lets the test move faster). */
     public boolean snapExposure;
+    private int blockLumBuffer;
     /** Cost probe: skip rays (1 sun shadow, 2 torch light, 4 bounce, 8 sun ray from the bounce). */
     public int debugMask;
     /** Cost probe: draw the pre-M6 way, cancelling Beta's frame (see GameRendererMixin). */
@@ -800,6 +801,15 @@ public final class PathTracer {
         GL30.glBindBufferBase(GL43.GL_SHADER_STORAGE_BUFFER, 2, voxels.slotBuffer());
         GL30.glBindBufferBase(GL43.GL_SHADER_STORAGE_BUFFER, 3, blocks.infoBuffer());
         GL30.glBindBufferBase(GL43.GL_SHADER_STORAGE_BUFFER, 4, blocks.boxBuffer());
+        if (blockLumBuffer == 0) { // each block ID's light level: modded light blocks glow by it (emission() in pt_base.glsl)
+            blockLumBuffer = GL15.glGenBuffers();
+            java.nio.IntBuffer lum = org.lwjgl.BufferUtils.createIntBuffer(StationCompat.MAX_ID);
+            lum.put(VkBridge.blockLum()).flip();
+            GL15.glBindBuffer(GL43.GL_SHADER_STORAGE_BUFFER, blockLumBuffer);
+            GL15.glBufferData(GL43.GL_SHADER_STORAGE_BUFFER, lum, GL15.GL_STATIC_DRAW);
+            GL15.glBindBuffer(GL43.GL_SHADER_STORAGE_BUFFER, 0);
+        }
+        GL30.glBindBufferBase(GL43.GL_SHADER_STORAGE_BUFFER, 10, blockLumBuffer);
     }
 
     private static void bindTexture(int unit, int target, int tex) {
@@ -838,7 +848,10 @@ public final class PathTracer {
             case 89 -> 89;   // glowstone block
             case 91 -> 91;   // jack o'lantern
             case 327 -> 10;  // lava bucket
-            default -> 0;
+            default -> { // a modded light block carried (StationAPI): it lights by its own level (emission() in pt_base.glsl)
+                net.minecraft.block.Block b = itemId >= 256 ? EntityCapture.heldBlock(itemId) : null;
+                yield b != null && StationCompat.luminance(b.id) > 0 ? b.id : 0;
+            }
         };
     }
 
