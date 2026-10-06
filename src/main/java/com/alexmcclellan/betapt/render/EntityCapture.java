@@ -323,12 +323,27 @@ public final class EntityCapture {
             ensureSkinArray();
             layer = skinCount++;
             skinVersion++;
-            org.lwjgl.opengl.GL43.glCopyImageSubData(tex, GL11.GL_TEXTURE_2D, 0, 0, 0, 0,
-                    skinArray, org.lwjgl.opengl.GL30.GL_TEXTURE_2D_ARRAY, 0, 0, 0, layer, SKIN_W, SKIN_H, 1);
+            copySkin(tex, layer);
         }
         skinLayers.put(tex, layer);
         return layer;
     }
+    private static int skinReadFbo, skinDrawFbo;
+
+    /** Skin texture -> array layer with a framebuffer blit (works whatever internal format the skin was loaded with). */
+    private static void copySkin(int tex, int layer) {
+        if (skinReadFbo == 0) { skinReadFbo = org.lwjgl.opengl.GL30.glGenFramebuffers(); skinDrawFbo = org.lwjgl.opengl.GL30.glGenFramebuffers(); }
+        int prevRead = GL11.glGetInteger(org.lwjgl.opengl.GL30.GL_READ_FRAMEBUFFER_BINDING);
+        int prevDraw = GL11.glGetInteger(org.lwjgl.opengl.GL30.GL_DRAW_FRAMEBUFFER_BINDING);
+        org.lwjgl.opengl.GL30.glBindFramebuffer(org.lwjgl.opengl.GL30.GL_READ_FRAMEBUFFER, skinReadFbo);
+        org.lwjgl.opengl.GL30.glFramebufferTexture2D(org.lwjgl.opengl.GL30.GL_READ_FRAMEBUFFER, org.lwjgl.opengl.GL30.GL_COLOR_ATTACHMENT0, GL11.GL_TEXTURE_2D, tex, 0);
+        org.lwjgl.opengl.GL30.glBindFramebuffer(org.lwjgl.opengl.GL30.GL_DRAW_FRAMEBUFFER, skinDrawFbo);
+        org.lwjgl.opengl.GL30.glFramebufferTextureLayer(org.lwjgl.opengl.GL30.GL_DRAW_FRAMEBUFFER, org.lwjgl.opengl.GL30.GL_COLOR_ATTACHMENT0, skinArray, 0, layer);
+        org.lwjgl.opengl.GL30.glBlitFramebuffer(0, 0, SKIN_W, SKIN_H, 0, 0, SKIN_W, SKIN_H, GL11.GL_COLOR_BUFFER_BIT, GL11.GL_NEAREST);
+        org.lwjgl.opengl.GL30.glBindFramebuffer(org.lwjgl.opengl.GL30.GL_READ_FRAMEBUFFER, prevRead);
+        org.lwjgl.opengl.GL30.glBindFramebuffer(org.lwjgl.opengl.GL30.GL_DRAW_FRAMEBUFFER, prevDraw);
+    }
+
     public static int entityBuffer() { return entityBuffer; }
 
     // ---- M8d: the first-person hand and held item as traced boxes ----

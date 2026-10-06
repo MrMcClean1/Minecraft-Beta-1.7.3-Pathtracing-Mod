@@ -194,10 +194,11 @@ public final class AutoTest {
         long now = System.nanoTime();
         if (stage == Stage.MP_JOIN) {
             if (mc.world != null && mc.world.isRemote && mc.player != null) {
-                PathTracer.INSTANCE.enabled = true;
+                PathTracer.INSTANCE.enabled = BetaPTConfig.autotestMpTracer;
                 PathTracer.INSTANCE.view = PathTracer.View.VULKAN;
                 mc.player.pitch = 12f; // look a little down at the ground, not wherever the player last faced
                 mpSamples.clear();
+                BetaPT.LOGGER.info("Autotest MP: joined at {} {} {}", mc.player.x, mc.player.y, mc.player.z);
                 stage = Stage.MP_SETTLE;
                 stageEndNanos = now + 10_000_000_000L; // chunks arrive, Vulkan gets them, the denoiser settles
             } else if (now >= stageEndNanos) {
@@ -211,6 +212,12 @@ public final class AutoTest {
             mc.setWorld(null);
             mc.setScreen(new TitleScreen());
             finish(mc);
+        }
+        if (stage == Stage.WAIT_TITLE && mc.world == null && mc.currentScreen instanceof TitleScreen
+                && BetaPTConfig.autotestMpOnly && !BetaPTConfig.autotestServer.isEmpty()) {
+            BetaPT.LOGGER.info("Autotest: multiplayer only, joining {}", BetaPTConfig.autotestServer);
+            startMultiplayer(mc);
+            return;
         }
         if (stage == Stage.WAIT_TITLE && mc.world == null && mc.currentScreen instanceof TitleScreen) {
             BetaPT.LOGGER.info("Autotest: opening world {} (seed {})", BetaPTConfig.autotestWorld, BetaPTConfig.autotestSeed);
@@ -1168,6 +1175,16 @@ public final class AutoTest {
         if (stageEndNanos - now < 2_000_000_000L && pt.vkActive)
             mpSamples.add(new double[]{now, com.alexmcclellan.betapt.render.VkBridge.liveGpuMs});
         if (now < stageEndNanos) return;
+        // does the game itself have the terrain? (tells a server/sync problem apart from a tracer one)
+        int bx = (int) Math.floor(mc.player.x), by = (int) Math.floor(mc.player.y), bz = (int) Math.floor(mc.player.z), solid = 0;
+        for (int x = -8; x < 8; x++) for (int y = -8; y < 8; y++) for (int z = -8; z < 8; z++) if (mc.world.getBlockId(bx + x, by + y, bz + z) != 0) solid++;
+        report.append(String.format("  at %d %d %d: %d of 4096 blocks around the player are not air; chunk type %s%n", bx, by, bz, solid,
+                mc.world.getChunk(bx >> 4, bz >> 4).getClass().getSimpleName()));
+        net.minecraft.world.chunk.ChunkSource cs = mc.world.getChunkSource();
+        BetaPT.LOGGER.info("Autotest MP: at {} {} {}: {} of 4096 not air; chunk {}; source {} loaded={}; tracer slots loaded {}", bx, by, bz, solid,
+                mc.world.getChunk(bx >> 4, bz >> 4).getClass().getName(), cs.getClass().getName(), cs.isChunkLoaded(bx >> 4, bz >> 4),
+                PathTracer.INSTANCE.voxels.loadedSlots);
+        if (!pt.vkActive) screenshot(mc, pt.enabled ? "mp-pt" : "mp-beta");
         if (pt.vkActive) {
             screenshot(mc, "mp-vk");
             int n = mpSamples.size();
