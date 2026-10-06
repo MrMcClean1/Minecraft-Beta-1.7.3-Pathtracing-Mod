@@ -242,7 +242,7 @@ void probeMain() {
         float z = rnd() * 2.0 - 1.0, a = rnd() * 2.0 * PI, r = sqrt(max(0.0, 1.0 - z * z));
         n = vec3(r * cos(a), z, r * sin(a));
         uint v = voxel(ivec3(floor(p)));
-        if ((v & 255u) != 0u && (blockInfo[((v & 255u) * 16u + ((v >> 8u) & 15u)) * 8u] & 15u) == CUBE) open = 0.0;
+        if ((v & 4095u) != 0u && (blockInfo[((v & 4095u) * 16u + (v >> 12u)) * 9u] & 15u) == CUBE) open = 0.0;
     }
     probeSum[i] = open > 0.0 ? sunAndMoon(p, n, 256.0) + blockLights(p, n) + bounceLight(p, n) + vec3(uAmbient) : vec3(0.0);
     barrier();

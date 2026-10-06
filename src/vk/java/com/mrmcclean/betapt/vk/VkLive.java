@@ -60,7 +60,7 @@ public final class VkLive extends VkBase {
     private final int[] glTex = new int[OUTPUTS], glMem = new int[OUTPUTS];
     private long atlasImage, atlasView, cloudImage, cloudView, sampler, pbrSImage, pbrSView, pbrNImage, pbrNView;
     private long setLayout, pipeLayout, module, pipeline, pool, set, queries;
-    private long[] params, lightBuf, chunkTable, instBuf, tlas, tlasScratch, chunkScratch;
+    private long[] params, lightBuf, lumBuf, chunkTable, instBuf, tlas, tlasScratch, chunkScratch;
     private long tlasScratchAddr, chunkScratchAddr, chunkScratchSize;
     private double nsPerTick;
     private int[] blockInfo;
@@ -200,6 +200,10 @@ public final class VkLive extends VkBase {
         // ---- buffers ----
         params = hostBuffer(256, VK_BUFFER_USAGE_UNIFORM_BUFFER_BIT);
         lightBuf = hostBuffer(256 * 16, VK_BUFFER_USAGE_STORAGE_BUFFER_BIT);
+        int[] lum = in.get("blockLum") instanceof int[] l ? l : new int[1];
+        lumBuf = hostBuffer(lum.length * 4L, VK_BUFFER_USAGE_STORAGE_BUFFER_BIT);
+        MemoryUtil.memIntBuffer(map(lumBuf), lum.length).put(lum);
+        unmap(lumBuf);
         chunkTable = fastHostBuffer((INSTANCES + 1) * 16L, VK_BUFFER_USAGE_STORAGE_BUFFER_BIT);
         MemoryUtil.memSet(map(chunkTable), 0, (INSTANCES + 1) * 16L); unmap(chunkTable);
         int asInput = VK_BUFFER_USAGE_ACCELERATION_STRUCTURE_BUILD_INPUT_READ_ONLY_BIT_KHR | VK_BUFFER_USAGE_SHADER_DEVICE_ADDRESS_BIT;
@@ -385,7 +389,8 @@ public final class VkLive extends VkBase {
                     VK_DESCRIPTOR_TYPE_STORAGE_IMAGE, VK_DESCRIPTOR_TYPE_STORAGE_IMAGE, VK_DESCRIPTOR_TYPE_STORAGE_IMAGE, VK_DESCRIPTOR_TYPE_STORAGE_IMAGE,
                     VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER,
                     VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, VK_DESCRIPTOR_TYPE_STORAGE_IMAGE,
-                    VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER};
+                    VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER,
+                    VK_DESCRIPTOR_TYPE_STORAGE_BUFFER}; // 16: block light levels
             VkDescriptorSetLayoutBinding.Buffer b = VkDescriptorSetLayoutBinding.calloc(types.length, stack);
             VkDescriptorPoolSize.Buffer sizes = VkDescriptorPoolSize.calloc(types.length, stack);
             for (int i = 0; i < types.length; i++) {
@@ -444,6 +449,8 @@ public final class VkLive extends VkBase {
                     .pImageInfo(VkDescriptorImageInfo.calloc(1, stack).sampler(sampler).imageView(pbrNView).imageLayout(VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL));
             w.get(13).sType$Default().dstSet(set).dstBinding(13).descriptorCount(1).descriptorType(types[13])
                     .pImageInfo(VkDescriptorImageInfo.calloc(1, stack).sampler(sampler).imageView(skinView).imageLayout(VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL));
+            w.get(16).sType$Default().dstSet(set).dstBinding(16).descriptorCount(1).descriptorType(types[16])
+                    .pBufferInfo(VkDescriptorBufferInfo.calloc(1, stack).buffer(lumBuf[0]).range(VK_WHOLE_SIZE));
             w.get(11).sType$Default().dstSet(set).dstBinding(11).descriptorCount(1).descriptorType(types[11])
                     .pImageInfo(VkDescriptorImageInfo.calloc(1, stack).sampler(sampler).imageView(cloudView).imageLayout(VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL));
             vkUpdateDescriptorSets(device, w, null);
@@ -469,10 +476,11 @@ public final class VkLive extends VkBase {
      * Hands over one chunk: ids and meta as Beta stores them, biome tints per column (x * 16 + z).
      * Its two search trees (solid blocks; water and ice) are built in the next frame's commands.
      */
-    public void setChunk(int s, int cx, int cz, byte[] ids, byte[] meta, int[] grass, int[] foliage) {
+    public void setChunk(int s, int cx, int cz, short[] ids, byte[] meta, int[] grass, int[] foliage) {
         int n = ++seq[s];
         // copies: the game keeps changing its own arrays while the worker reads these
-        byte[] i2 = ids.clone(), m2 = meta.clone();
+        short[] i2 = ids.clone();
+        byte[] m2 = meta.clone();
         int[] g2 = grass.clone(), f2 = foliage.clone();
         mesher.submit(() -> {
             try {

@@ -259,10 +259,12 @@ public final class VoxelWorld {
      * Copy one 16 x 128 x 16 chunk into its slot. Beta stores blocks as [x][z][y]; the
      * texture wants x fastest, then y, then z. Returns the chunk's light-emitting blocks.
      */
-    private final byte[] readIds = new byte[32768], readMeta = new byte[16384];
+    private final short[] readIds = new short[32768];
+    private final byte[] readMeta = new byte[16384];
 
     private int[] upload(Chunk chunk, int sx, int sz) {
-        byte[] ids = readIds, meta = readMeta;
+        short[] ids = readIds;
+        byte[] meta = readMeta;
         StationCompat.read(chunk, ids, meta);
         int lights = 0;
         chunkData.clear();
@@ -272,10 +274,10 @@ public final class VoxelWorld {
                 for (int x = 0; x < 16; x++) {
                     int i = x << 11 | z << 7 | y;
                     int m = (i & 1) == 0 ? meta[i >> 1] & 15 : meta[i >> 1] >> 4 & 15;
-                    int id = ids[i] & 255;
-                    chunkData.put((short) (id | m << 8));
+                    int id = ids[i] & 0xFFFF;
+                    chunkData.put((short) (id | m << 12)); // 12-bit block ID, 4-bit metadata
                     if (id != 0) brickScratch[(x >> 2) + (y >> 2) * 4 + (z >> 2) * 4 * (HEIGHT / 4)] = 1;
-                    if (net.minecraft.block.Block.BLOCKS_LIGHT_LUMINANCE[id] > 0 && exposed(ids, x, y, z, id)) {
+                    if (StationCompat.luminance(id) > 0 && exposed(ids, x, y, z, id)) {
                         lightScratch[lights++] = x | z << 4 | y << 8 | id << 16;
                     }
                 }
@@ -302,15 +304,15 @@ public final class VoxelWorld {
      * and buried lava, which otherwise flood the light list with thousands of entries.
      * Neighbours in other chunks count as exposed.
      */
-    private static boolean exposed(byte[] ids, int x, int y, int z, int id) {
+    private static boolean exposed(short[] ids, int x, int y, int z, int id) {
         int[][] dirs = {{1, 0, 0}, {-1, 0, 0}, {0, 1, 0}, {0, -1, 0}, {0, 0, 1}, {0, 0, -1}};
         for (int[] d : dirs) {
             int nx = x + d[0], ny = y + d[1], nz = z + d[2];
             if (nx < 0 || nx > 15 || nz < 0 || nz > 15) return true;
             if (ny < 0 || ny >= HEIGHT) continue;
-            int n = ids[nx << 11 | nz << 7 | ny] & 255;
+            int n = ids[nx << 11 | nz << 7 | ny] & 0xFFFF;
             boolean sameLiquid = (id == 10 || id == 11) && (n == 10 || n == 11);
-            if (n != id && !sameLiquid && !net.minecraft.block.Block.BLOCKS_OPAQUE[n]) return true;
+            if (n != id && !sameLiquid && !StationCompat.opaque(n)) return true;
         }
         return false;
     }
