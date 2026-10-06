@@ -33,12 +33,17 @@ public final class StationCompat {
     private static int gridTile;
     private static int[] copies = new int[0]; // per tile: srcX, srcY, dstX, dstY (same-size tiles only)
     private static int copyCount, frame;
+    /** The game atlas the grid was built from; StationAPI rebuilds it on resource reloads (joining a server, for one). */
+    private static int builtAtlas, builtW, builtH, readFbo, drawFbo;
+    /** Set when the game atlas changed: PathTracer then rebuilds the palette (and with it the grid). */
+    public static volatile boolean stale;
 
     /**
      * Rebuilds the grid from the game atlas pixels (RGBA, aw x ah). Returns the grid's RGBA pixels,
      * size 16*tile square, or null if StationAPI's atlas couldn't be read.
      */
-    public static ByteBuffer buildGrid(ByteBuffer atlas, int aw, int ah, int srcFormat) {
+    public static ByteBuffer buildGrid(int atlasTex, ByteBuffer atlas, int aw, int ah, int srcFormat) {
+        builtAtlas = atlasTex; builtW = aw; builtH = ah; stale = false;
         try {
             Class<?> atlases = Class.forName("net.modificationstation.stationapi.api.client.texture.atlas.Atlases", true, StationCompat.class.getClassLoader());
             Object terrain = atlases.getMethod("getTerrain").invoke(null);
@@ -71,13 +76,10 @@ public final class StationCompat {
             int prev = GL11.glGetInteger(GL11.GL_TEXTURE_BINDING_2D);
             GL11.glBindTexture(GL11.GL_TEXTURE_2D, gridTexture);
             GL11.glPixelStorei(GL11.GL_UNPACK_ALIGNMENT, 1);
-            GL11.glTexImage2D(GL11.GL_TEXTURE_2D, 0, srcFormat, size, size, 0, GL11.GL_RGBA, GL11.GL_UNSIGNED_BYTE, out);
+            GL11.glTexImage2D(GL11.GL_TEXTURE_2D, 0, GL11.GL_RGBA8, size, size, 0, GL11.GL_RGBA, GL11.GL_UNSIGNED_BYTE, out);
             GL11.glTexParameteri(GL11.GL_TEXTURE_2D, GL11.GL_TEXTURE_MIN_FILTER, GL11.GL_NEAREST);
             GL11.glTexParameteri(GL11.GL_TEXTURE_2D, GL11.GL_TEXTURE_MAG_FILTER, GL11.GL_NEAREST);
             GL11.glTexParameteri(GL11.GL_TEXTURE_2D, org.lwjgl.opengl.GL12.GL_TEXTURE_MAX_LEVEL, 0);
-            // the GPU copy needs the same internal format as the game atlas
-            int gridFormat = GL11.glGetTexLevelParameteri(GL11.GL_TEXTURE_2D, 0, GL11.GL_TEXTURE_INTERNAL_FORMAT);
-            if (gridFormat != srcFormat) { copyCount = 0; BetaPT.LOGGER.warn("StationAPI: atlas format 0x{} vs 0x{}, animated tiles stay still", Integer.toHexString(srcFormat), Integer.toHexString(gridFormat)); }
             BetaPT.LOGGER.info("StationAPI: terrain tiles rebuilt as a {}x{} grid from the {}x{} game atlas ({} tiles, {} missing)",
                     size, size, aw, ah, 256 - missing, missing);
             GL11.glBindTexture(GL11.GL_TEXTURE_2D, prev);
@@ -91,17 +93,36 @@ public final class StationCompat {
     /** The terrain texture the tracer should sample: our grid with StationAPI, Beta's terrain.png otherwise. */
     public static int terrainTexture(int betaTerrain) {
         if (gridTexture == 0) return betaTerrain;
+        if ((frame & 31) == 0 && (betaTerrain != builtAtlas
+                || org.lwjgl.opengl.GL45.glGetTextureLevelParameteri(betaTerrain, 0, GL11.GL_TEXTURE_WIDTH) != builtW
+                || org.lwjgl.opengl.GL45.glGetTextureLevelParameteri(betaTerrain, 0, GL11.GL_TEXTURE_HEIGHT) != builtH)) stale = true;
+        if (stale) { frame++; return gridTexture; } // tiles moved: no copies until the grid is rebuilt
         // animated tiles (water, lava, fire, portal) are redrawn into the game atlas: copy them over on the GPU
-        if ((frame++ & 1) == 0)
-            for (int i = 0; i < copyCount; i++)
-                GL43.glCopyImageSubData(betaTerrain, GL11.GL_TEXTURE_2D, 0, copies[i * 4], copies[i * 4 + 1], 0,
-                        gridTexture, GL11.GL_TEXTURE_2D, 0, copies[i * 4 + 2], copies[i * 4 + 3], 0, gridTile, gridTile, 1);
+        if ((frame++ & 1) == 0 && copyCount > 0) {
+            // a framebuffer blit, not glCopyImageSubData: the game atlas's internal format can differ from ours
+            if (readFbo == 0) { readFbo = org.lwjgl.opengl.GL30.glGenFramebuffers(); drawFbo = org.lwjgl.opengl.GL30.glGenFramebuffers(); }
+            int prevRead = GL11.glGetInteger(org.lwjgl.opengl.GL30.GL_READ_FRAMEBUFFER_BINDING);
+            int prevDraw = GL11.glGetInteger(org.lwjgl.opengl.GL30.GL_DRAW_FRAMEBUFFER_BINDING);
+            org.lwjgl.opengl.GL30.glBindFramebuffer(org.lwjgl.opengl.GL30.GL_READ_FRAMEBUFFER, readFbo);
+            org.lwjgl.opengl.GL30.glFramebufferTexture2D(org.lwjgl.opengl.GL30.GL_READ_FRAMEBUFFER, org.lwjgl.opengl.GL30.GL_COLOR_ATTACHMENT0, GL11.GL_TEXTURE_2D, betaTerrain, 0);
+            org.lwjgl.opengl.GL30.glBindFramebuffer(org.lwjgl.opengl.GL30.GL_DRAW_FRAMEBUFFER, drawFbo);
+            org.lwjgl.opengl.GL30.glFramebufferTexture2D(org.lwjgl.opengl.GL30.GL_DRAW_FRAMEBUFFER, org.lwjgl.opengl.GL30.GL_COLOR_ATTACHMENT0, GL11.GL_TEXTURE_2D, gridTexture, 0);
+            for (int i = 0; i < copyCount; i++) {
+                int sx = copies[i * 4], sy = copies[i * 4 + 1], dx = copies[i * 4 + 2], dy = copies[i * 4 + 3];
+                org.lwjgl.opengl.GL30.glBlitFramebuffer(sx, sy, sx + gridTile, sy + gridTile, dx, dy, dx + gridTile, dy + gridTile,
+                        GL11.GL_COLOR_BUFFER_BIT, GL11.GL_NEAREST);
+            }
+            org.lwjgl.opengl.GL30.glBindFramebuffer(org.lwjgl.opengl.GL30.GL_READ_FRAMEBUFFER, prevRead);
+            org.lwjgl.opengl.GL30.glBindFramebuffer(org.lwjgl.opengl.GL30.GL_DRAW_FRAMEBUFFER, prevDraw);
+        }
         return gridTexture;
     }
 
     // ------------------------------------------------------------------ chunks
 
     /** True when the chunk keeps Beta's own block arrays (no StationAPI). */
+    private static long readNanos; private static int reads;
+
     public static boolean legacy(Chunk c) { return c.blocks != null && c.blocks.length >= 32768 && c.meta != null && !PRESENT; }
 
     /**
@@ -114,6 +135,7 @@ public final class StationCompat {
             System.arraycopy(c.meta.bytes, 0, meta, 0, 16384);
             return;
         }
+        long t0 = System.nanoTime();
         java.util.Arrays.fill(meta, (byte) 0);
         for (int x = 0; x < 16; x++)
             for (int z = 0; z < 16; z++)
@@ -127,5 +149,7 @@ public final class StationCompat {
                         meta[i >> 1] |= (byte) ((i & 1) == 0 ? m : m << 4);
                     }
                 }
+        readNanos += System.nanoTime() - t0;
+        if (++reads == 256) BetaPT.LOGGER.info("StationAPI: reading a chunk takes {} ms on average", String.format("%.2f", readNanos / 256 / 1e6));
     }
 }
