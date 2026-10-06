@@ -35,10 +35,12 @@ public class MinecraftMixin {
     @Inject(method = "tick", at = @At("HEAD"))
     private void betapt$tick(CallbackInfo ci) {
         AutoTest.onTick((Minecraft) (Object) this);
+        com.mrmcclean.betapt.test.ModTest.onTick((Minecraft) (Object) this);
     }
 
     @Inject(method = "tick", at = @At("RETURN"))
     private void betapt$afterTick(CallbackInfo ci) {
         AutoTest.afterTick((Minecraft) (Object) this);
+        com.mrmcclean.betapt.test.ModTest.afterTick((Minecraft) (Object) this);
     }
 }
