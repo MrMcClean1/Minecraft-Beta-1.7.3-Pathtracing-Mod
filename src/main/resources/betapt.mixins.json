@@ -21,6 +21,8 @@
     "HeldItemRendererMixin",
     "EntityLightMixin",
     "WorldRendererAccessor",
+    "ScreenAccessor",
+    "GameOptionsMixin",
     "WorldRendererMixin",
     "EntityMoveMixin"
   ],
