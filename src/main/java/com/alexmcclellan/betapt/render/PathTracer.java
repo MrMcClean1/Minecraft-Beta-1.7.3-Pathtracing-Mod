@@ -267,7 +267,7 @@ public final class PathTracer {
     private int perfFrames, perfSlow;
     private double perfWorst, perfSum;
     private void perfLog(Minecraft mc, double dt, long now) {
-        if (com.alexmcclellan.betapt.test.AutoTest.running()) { perfStart = 0; return; }
+        if (com.alexmcclellan.betapt.test.AutoTest.running() || com.alexmcclellan.betapt.test.ModTest.running()) { perfStart = 0; return; }
         if (perfStart == 0) { perfStart = now; perfFrames = 0; perfSlow = 0; perfWorst = 0; perfSum = 0; return; }
         perfFrames++; perfSum += dt; perfWorst = Math.max(perfWorst, dt);
         if (dt > 33.3) perfSlow++;

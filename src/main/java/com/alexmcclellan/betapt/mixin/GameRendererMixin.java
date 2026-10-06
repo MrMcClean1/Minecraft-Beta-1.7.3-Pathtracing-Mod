@@ -127,7 +127,7 @@ public class GameRendererMixin {
     )
     private void betapt$afterWorld(float tickDelta, CallbackInfo ci) {
         // F7 switches between the path tracer and vanilla rendering.
-        boolean keysAllowed = this.client.currentScreen == null && !AutoTest.running();
+        boolean keysAllowed = this.client.currentScreen == null && !AutoTest.running() && !com.alexmcclellan.betapt.test.ModTest.running();
         boolean down = keysAllowed && Keyboard.isKeyDown(Keyboard.KEY_F7);
         if (down && !betapt$toggleHeld) PathTracer.INSTANCE.enabled = !PathTracer.INSTANCE.enabled;
         betapt$toggleHeld = down;
@@ -155,6 +155,7 @@ public class GameRendererMixin {
         betapt$lookHeld = f10;
 
         AutoTest.afterWorld(this.client);
+        com.alexmcclellan.betapt.test.ModTest.afterWorld(this.client);
     }
 
     @Inject(method = "onFrameUpdate", at = @At("HEAD"))
