@@ -166,7 +166,7 @@ public final class VoxelWorld {
 
                     // isChunkLoaded first: getChunk() on an unloaded chunk would load or generate it.
                     Chunk chunk = source.isChunkLoaded(cx, cz) ? source.getChunk(cx, cz) : null;
-                    if (chunk == null || chunk.x != cx || chunk.z != cz || chunk.blocks == null) {
+                    if (chunk == null || chunk.x != cx || chunk.z != cz) {
                         if (slotChunk[slot] != null) slotVersion[slot]++;
                         slotChunk[slot] = null;
                         slotCoords[slot * 2] = EMPTY;
@@ -236,9 +236,11 @@ public final class VoxelWorld {
      * Copy one 16 x 128 x 16 chunk into its slot. Beta stores blocks as [x][z][y]; the
      * texture wants x fastest, then y, then z. Returns the chunk's light-emitting blocks.
      */
+    private final byte[] readIds = new byte[32768], readMeta = new byte[16384];
+
     private int[] upload(Chunk chunk, int sx, int sz) {
-        byte[] ids = chunk.blocks;
-        byte[] meta = chunk.meta.bytes;
+        byte[] ids = readIds, meta = readMeta;
+        StationCompat.read(chunk, ids, meta);
         int lights = 0;
         chunkData.clear();
         java.util.Arrays.fill(brickScratch, (byte) 0);

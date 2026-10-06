@@ -79,6 +79,11 @@ public final class BlockPalette {
         ByteBuffer px = BufferUtils.createByteBuffer(w * h * 4);
         GL11.glPixelStorei(GL11.GL_PACK_ALIGNMENT, 1);
         GL11.glGetTexImage(GL11.GL_TEXTURE_2D, 0, GL11.GL_RGBA, GL11.GL_UNSIGNED_BYTE, px);
+        int srcFormat = GL11.glGetTexLevelParameteri(GL11.GL_TEXTURE_2D, 0, GL11.GL_TEXTURE_INTERNAL_FORMAT);
+        if (StationCompat.PRESENT) { // StationAPI packs all textures into one atlas: use our 16x16 grid copy
+            ByteBuffer grid = StationCompat.buildGrid(px, w, h, srcFormat);
+            if (grid != null) { px = grid; w = h = (int) Math.round(Math.sqrt(grid.capacity() / 4.0)); }
+        }
         int tile = w / 16;
         ATLAS_W = w;
         ATLAS_H = h;
@@ -124,6 +129,7 @@ public final class BlockPalette {
 
     private static float[] average(ByteBuffer px, int w, int tile, int t) {
         int ox = (t & 15) * tile, oy = (t >> 4) * tile;
+        if (t < 0 || (oy + tile) * w * 4 > px.capacity()) return new float[]{0.5f, 0.5f, 0.5f, 1}; // tile outside the atlas
         float r = 0, g = 0, b = 0;
         int n = 0;
         for (int y = 0; y < tile; y++) {

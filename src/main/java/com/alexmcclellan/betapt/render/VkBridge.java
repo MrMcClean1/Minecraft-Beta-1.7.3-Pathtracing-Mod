@@ -198,7 +198,11 @@ public final class VkBridge {
                     if (v == sentVersion[s]) continue;
                     net.minecraft.world.chunk.Chunk ch = voxels.chunkIn(s);
                     if (ch == null) mDropChunk.invoke(live, s);
-                    else mSetChunk.invoke(live, s, ch.x, ch.z, ch.blocks, ch.meta.bytes, voxels.slotGrass[s], voxels.slotFoliage[s]);
+                    else {
+                        byte[] ids = new byte[32768], meta = new byte[16384];
+                        StationCompat.read(ch, ids, meta);
+                        mSetChunk.invoke(live, s, ch.x, ch.z, ids, meta, voxels.slotGrass[s], voxels.slotFoliage[s]);
+                    }
                     sentVersion[s] = v;
                     sent++;
                 }
