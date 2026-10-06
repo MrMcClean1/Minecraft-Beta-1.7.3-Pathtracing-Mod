@@ -79,6 +79,16 @@ public final class VoxelWorld {
         DIRTY.add(chunk);
     }
 
+    /** Chunks by position (cx, cz packed): from Beta's renderer notifications, which also cover StationAPI's chunks. */
+    private static final Set<Long> DIRTY_AT = Collections.synchronizedSet(new java.util.HashSet<>());
+    private static long key(int cx, int cz) { return (long) cx << 32 | (cz & 0xFFFFFFFFL); }
+
+    /** Called from WorldRendererMixin when blocks in this box changed (one block, or a region from the server). */
+    public static void markDirty(int minX, int minZ, int maxX, int maxZ) {
+        for (int cx = (minX - 1) >> 4; cx <= (maxX + 1) >> 4; cx++)
+            for (int cz = (minZ - 1) >> 4; cz <= (maxZ + 1) >> 4; cz++) DIRTY_AT.add(key(cx, cz));
+    }
+
     public int texture() { return texture; }
     public int brickTexture() { return brickTexture; }
 
@@ -142,12 +152,14 @@ public final class VoxelWorld {
         if (world != lastWorld) {
             clearSlots();
             DIRTY.clear();
+            DIRTY_AT.clear();
             lastWorld = world;
         }
         ChunkSource source = world.getChunkSource();
         int pcx = (int) Math.floor(camX) >> 4;
         int pcz = (int) Math.floor(camZ) >> 4;
         int budget = UPLOADS_PER_FRAME;
+        long frameStart = System.nanoTime();
         uploadsLastFrame = 0;
         loadedSlots = 0;
 
@@ -173,9 +185,12 @@ public final class VoxelWorld {
                         slotCoords[slot * 2 + 1] = EMPTY;
                         continue;
                     }
-                    boolean stale = slotChunk[slot] != chunk || DIRTY.contains(chunk);
+                    boolean stale = slotChunk[slot] != chunk || DIRTY.contains(chunk) || DIRTY_AT.contains(key(cx, cz));
+                    // StationAPI chunks are read block by block: cap the time spent per frame instead of the count
+                    if (stale && budget > 0 && !StationCompat.legacy(chunk) && System.nanoTime() - frameStart > 4_000_000L) budget = 0;
                     if (stale && budget > 0) {
                         DIRTY.remove(chunk);
+                        DIRTY_AT.remove(key(cx, cz));
                         slotLights[slot] = upload(chunk, cx & (SLOTS - 1), cz & (SLOTS - 1));
                         slotChunk[slot] = chunk;
                         slotVersion[slot]++;

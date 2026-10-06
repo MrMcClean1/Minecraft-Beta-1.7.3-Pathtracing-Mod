@@ -81,7 +81,7 @@ public final class BlockPalette {
         GL11.glGetTexImage(GL11.GL_TEXTURE_2D, 0, GL11.GL_RGBA, GL11.GL_UNSIGNED_BYTE, px);
         int srcFormat = GL11.glGetTexLevelParameteri(GL11.GL_TEXTURE_2D, 0, GL11.GL_TEXTURE_INTERNAL_FORMAT);
         if (StationCompat.PRESENT) { // StationAPI packs all textures into one atlas: use our 16x16 grid copy
-            ByteBuffer grid = StationCompat.buildGrid(px, w, h, srcFormat);
+            ByteBuffer grid = StationCompat.buildGrid(tex, px, w, h, srcFormat);
             if (grid != null) { px = grid; w = h = (int) Math.round(Math.sqrt(grid.capacity() / 4.0)); }
         }
         int tile = w / 16;

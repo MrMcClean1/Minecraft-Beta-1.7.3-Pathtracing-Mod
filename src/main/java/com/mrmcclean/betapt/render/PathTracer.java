@@ -557,6 +557,10 @@ public final class PathTracer {
         }
         if (broken) return;
         // M9: a different texture pack: new block colours and LabPBR maps, and Vulkan reopens with them
+        if (StationCompat.stale) { // StationAPI rebuilt its texture atlas (resource reload): new tile positions
+            palette.build(mc);
+            VkBridge.reopen();
+        }
         if (mc.texturePacks.selected != lastPack) {
             if (lastPack != null) { palette.build(mc); VkBridge.reopen(); }
             lastPack = mc.texturePacks.selected;

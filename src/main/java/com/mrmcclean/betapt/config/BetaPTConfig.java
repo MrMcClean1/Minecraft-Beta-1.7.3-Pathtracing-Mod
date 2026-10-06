@@ -29,6 +29,10 @@ public final class BetaPTConfig {
     public static boolean autotestQuit = true;
     /** host:port of a b1.7.3 server the autotest joins at the end to check multiplayer; empty = skip. */
     public static String autotestServer = "";
+    /** Skip the singleplayer stages and only run the multiplayer check (for testing a server). */
+    public static boolean autotestMpOnly = false;
+    /** false: the multiplayer check runs with Beta's renderer (slow test machines). */
+    public static boolean autotestMpTracer = true;
     public static boolean autotestFullscreen = false; // switch to fullscreen (native monitor resolution) for the test
 
     private BetaPTConfig() {}
@@ -64,6 +68,8 @@ public final class BetaPTConfig {
         autotestSampleSeconds = Double.parseDouble(p.getProperty("autotest.sampleSeconds", Double.toString(autotestSampleSeconds)).trim());
         autotestQuit = bool(p, "autotest.quit", autotestQuit);
         autotestServer = p.getProperty("autotest.server", autotestServer).trim();
+        autotestMpOnly = bool(p, "autotest.mpOnly", autotestMpOnly);
+        autotestMpTracer = bool(p, "autotest.mpTracer", autotestMpTracer);
         autotestFullscreen = bool(p, "autotest.fullscreen", autotestFullscreen);
         BetaPT.LOGGER.info("Loaded {} (autotest={})", file, autotest);
     }
