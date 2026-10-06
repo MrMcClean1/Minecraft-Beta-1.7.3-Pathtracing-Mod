@@ -71,8 +71,8 @@ public abstract class InGameHudMixin extends DrawContext {
 
     @Inject(method = "render", at = @At("TAIL"))
     private void betapt$drawAutotestBanner(float tickDelta, boolean screenOpen, int mouseX, int mouseY, CallbackInfo ci) {
-        if (com.mrmcclean.betapt.test.AutoTest.running()) {
-            String s = com.mrmcclean.betapt.test.AutoTest.status();
+        if (com.mrmcclean.betapt.test.AutoTest.running() || com.mrmcclean.betapt.test.ModTest.running()) {
+            String s = com.mrmcclean.betapt.test.AutoTest.running() ? com.mrmcclean.betapt.test.AutoTest.status() : com.mrmcclean.betapt.test.ModTest.status();
             this.drawTextWithShadow(this.minecraft.textRenderer, s, 2, 2 + 10 * 20, 0xFFFF55);
         }
     }

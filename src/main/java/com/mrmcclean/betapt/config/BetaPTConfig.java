@@ -31,6 +31,8 @@ public final class BetaPTConfig {
     public static String autotestServer = "";
     /** Skip the singleplayer stages and only run the multiplayer check (for testing a server). */
     public static boolean autotestMpOnly = false;
+    /** The modpack test (test/ModTest): every modded block, item, light and dimension. */
+    public static boolean modtest = false, modtestQuit = false, modtestQuick = false;
     /** false: the multiplayer check runs with Beta's renderer (slow test machines). */
     public static boolean autotestMpTracer = true;
     public static boolean autotestFullscreen = false; // switch to fullscreen (native monitor resolution) for the test
@@ -69,6 +71,9 @@ public final class BetaPTConfig {
         autotestQuit = bool(p, "autotest.quit", autotestQuit);
         autotestServer = p.getProperty("autotest.server", autotestServer).trim();
         autotestMpOnly = bool(p, "autotest.mpOnly", autotestMpOnly);
+        modtest = bool(p, "modtest", modtest);
+        modtestQuit = bool(p, "modtest.quit", modtestQuit);
+        modtestQuick = bool(p, "modtest.quick", modtestQuick);
         autotestMpTracer = bool(p, "autotest.mpTracer", autotestMpTracer);
         autotestFullscreen = bool(p, "autotest.fullscreen", autotestFullscreen);
         BetaPT.LOGGER.info("Loaded {} (autotest={})", file, autotest);
