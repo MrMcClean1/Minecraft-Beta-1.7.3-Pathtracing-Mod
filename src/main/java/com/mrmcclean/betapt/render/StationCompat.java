@@ -72,6 +72,7 @@ public final class StationCompat {
                 if (sw == tile && sh == tile) { cp[n * 4] = sx; cp[n * 4 + 1] = sy; cp[n * 4 + 2] = dx; cp[n * 4 + 3] = dy; n++; }
             }
             copies = cp; copyCount = n; gridTile = tile;
+            dumpGrid(out, size);
             if (gridTexture == 0) gridTexture = GL11.glGenTextures();
             int prev = GL11.glGetInteger(GL11.GL_TEXTURE_BINDING_2D);
             GL11.glBindTexture(GL11.GL_TEXTURE_2D, gridTexture);
@@ -87,6 +88,20 @@ public final class StationCompat {
         } catch (Throwable e) {
             BetaPT.LOGGER.warn("StationAPI: could not read the terrain atlas: {}", e.toString());
             return null;
+        }
+    }
+
+    /** Saves the rebuilt grid as .minecraft/betapt/stationapi-terrain.png, to check tiles against terrain.png. */
+    private static void dumpGrid(ByteBuffer px, int size) {
+        try {
+            java.awt.image.BufferedImage img = new java.awt.image.BufferedImage(size, size, java.awt.image.BufferedImage.TYPE_INT_ARGB);
+            for (int i = 0; i < size * size; i++)
+                img.setRGB(i % size, i / size, (px.get(i * 4 + 3) & 255) << 24 | (px.get(i * 4) & 255) << 16 | (px.get(i * 4 + 1) & 255) << 8 | (px.get(i * 4 + 2) & 255));
+            java.nio.file.Path dir = com.mrmcclean.betapt.config.BetaPTConfig.gameDir().resolve("betapt");
+            java.nio.file.Files.createDirectories(dir);
+            javax.imageio.ImageIO.write(img, "png", dir.resolve("stationapi-terrain.png").toFile());
+        } catch (Throwable t) {
+            BetaPT.LOGGER.warn("StationAPI: could not save the tile grid: {}", t.toString());
         }
     }
 

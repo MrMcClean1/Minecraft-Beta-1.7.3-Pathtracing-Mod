@@ -467,7 +467,7 @@ public final class VkLive extends VkBase {
 
     /**
      * Hands over one chunk: ids and meta as Beta stores them, biome tints per column (x * 16 + z).
-     * Its two search trees (solid blocks; water and ice) are recorded now and built at the next flushChunks().
+     * Its two search trees (solid blocks; water and ice) are built in the next frame's commands.
      */
     public void setChunk(int s, int cx, int cz, byte[] ids, byte[] meta, int[] grass, int[] foliage) {
         int n = ++seq[s];
@@ -483,7 +483,7 @@ public final class VkLive extends VkBase {
         });
     }
 
-    /** Turns finished meshes into search trees (recorded; built at flushChunks). Returns how many. */
+    /** Turns finished meshes into search trees, recorded into the frame's commands (pending). Returns how many. */
     private int takeMeshes() {
         int done = 0;
         Object[] r;
@@ -596,20 +596,23 @@ public final class VkLive extends VkBase {
         }
     }
 
-    /** Builds everything setChunk recorded, waits, and frees replaced chunks. */
-    public void flushChunks() {
-        if (pending != null) { endOneShot(pending); pending = null; }
-        if (!retired.isEmpty()) {
-            vkDeviceWaitIdle(device);
-            for (long[] r : retired) {
-                if (r.length >= 6) {
-                    vkDestroyAccelerationStructureKHR(device, r[4], null);
-                    freeBuffer(new long[]{r[2], r[3]});
-                }
-                freeBuffer(new long[]{r[0], r[1]});
+    /**
+     * Frees chunk trees replaced in earlier frames. Called right after waitFrame(): the last frame that could
+     * still use them is finished, so there's no need to stop the whole GPU (vkDeviceWaitIdle) any more.
+     */
+    private void freeRetired() {
+        for (long[] r : retired) {
+            if (r.length >= 6) {
+                vkDestroyAccelerationStructureKHR(device, r[4], null);
+                freeBuffer(new long[]{r[2], r[3]});
             }
-            retired.clear();
+            freeBuffer(new long[]{r[0], r[1]});
         }
+        retired.clear();
+    }
+
+    /** The table the shader reads: where each chunk part's triangle info is. */
+    private void writeChunkTable() {
         // table the shader reads: where each chunk part's triangle info is
         ByteBuffer t = MemoryUtil.memByteBuffer(map(chunkTable), (INSTANCES + 1) * 16);
         for (int i = 0; i < INSTANCES; i++) {
@@ -636,10 +639,25 @@ public final class VkLive extends VkBase {
      */
     public double trace(float[] f, int[] iv, float[] lights) {
         waitFrame(); // last frame's Vulkan work is done: its buffers can be rewritten
-        out.put("meshedThisFrame", takeMeshes());
-        flushChunks();
+        freeRetired(); // chunk trees replaced last frame: their last user is done now
         if (glDone == 0) GL11C.glFinish(); // no semaphores: OpenGL must be done reading last frame's images
         try (MemoryStack stack = MemoryStack.stackPush()) {
+            // new and changed chunks: their trees are built at the start of this frame's own commands (no CPU wait)
+            VkCommandBuffer cb = beginOneShot();
+            vkCmdResetQueryPool(cb, queries, 0, 4);
+            vkCmdWriteTimestamp(cb, VK_PIPELINE_STAGE_TOP_OF_PIPE_BIT, queries, 0); // GPU time includes the chunk builds
+            pending = cb;
+            int meshedNow = takeMeshes();
+            pending = null;
+            out.put("meshedThisFrame", meshedNow);
+            if (meshedNow > 0) {
+                VkMemoryBarrier.Buffer built = VkMemoryBarrier.calloc(1, stack);
+                built.get(0).sType$Default().srcAccessMask(VK_ACCESS_ACCELERATION_STRUCTURE_WRITE_BIT_KHR)
+                        .dstAccessMask(VK_ACCESS_ACCELERATION_STRUCTURE_READ_BIT_KHR | VK_ACCESS_ACCELERATION_STRUCTURE_WRITE_BIT_KHR);
+                vkCmdPipelineBarrier(cb, VK_PIPELINE_STAGE_ACCELERATION_STRUCTURE_BUILD_BIT_KHR,
+                        VK_PIPELINE_STAGE_ACCELERATION_STRUCTURE_BUILD_BIT_KHR | VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT, 0, built, null, null);
+            }
+            writeChunkTable();
             ByteBuffer p = MemoryUtil.memByteBuffer(map(params), 256);
             for (int i = 0; i < 44; i++) p.putFloat(i * 4, f[i]);
             for (int i = 0; i < Math.min(iv.length, 12); i++) p.putInt(176 + i * 4, iv[i]);
@@ -675,9 +693,6 @@ public final class VkLive extends VkBase {
             }
             unmap(instBuf);
 
-            VkCommandBuffer cb = beginOneShot();
-            vkCmdResetQueryPool(cb, queries, 0, 4);
-            vkCmdWriteTimestamp(cb, VK_PIPELINE_STAGE_TOP_OF_PIPE_BIT, queries, 0);
             if (mobQuads > 0) { // this frame's mob tree, then the top tree that includes it
                 VkAccelerationStructureBuildGeometryInfoKHR.Buffer mi = VkAccelerationStructureBuildGeometryInfoKHR.calloc(1, stack);
                 mi.put(0, mobInfo(stack, mobQuads * 2));

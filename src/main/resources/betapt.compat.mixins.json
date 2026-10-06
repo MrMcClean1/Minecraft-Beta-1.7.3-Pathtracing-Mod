@@ -4,7 +4,9 @@
   "package": "com.mrmcclean.betapt.mixin.compat",
   "compatibilityLevel": "JAVA_17",
   "client": [
-    "ArsenicOverlayRendererMixin"
+    "ArsenicOverlayRendererMixin",
+    "FlattenedChunkMixin",
+    "FlattenedNetworkMixin"
   ],
   "injectors": {
     "defaultRequire": 0
