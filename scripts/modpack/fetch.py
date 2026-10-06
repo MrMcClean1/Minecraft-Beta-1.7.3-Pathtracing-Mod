@@ -4,15 +4,15 @@ SOURCES.txt there (file, size, where it came from).
   Modrinth mods: latest b1.7.3 Babric build, plus their required libraries.
   Classic mods (IndustrialCraft 2, BuildCraft, RedPower): from the Internet Archive's Beta 1.7.3 mod archive;
   they run on Babric through Apron (a ModLoader/Forge compatibility layer)."""
-import json, os, sys, urllib.request, urllib.parse
+import json, os, subprocess, sys, urllib.request, urllib.parse
 
 ROOT = os.path.abspath(os.path.join(os.path.dirname(__file__), "..", "..", "..", "modpack"))
 MODRINTH = ["stationapi", "apron", "aether-stapi", "accessory-api", "mojangfix-stationapi-edition", "modmenu-beta", "inventorytweaks",
             "block-helper", "better-world-options"]
 # Left out: better-nether-beta 1.0.0-alpha-9 calls StationAPI's old EntityRegister event, which StationAPI 2.0
-# alpha.6 removed, so the game crashes at start. Apron (and so IC2, BuildCraft, RedPower) is client only for now:
-# Apron 3.5.0 crashes a dedicated server (forge-compat mixin target ExtraBuildcraftPipes.TileExtractionPipe missing).
-SERVER_SKIP = {"apron", "mod-remapping-api"}
+# alpha.6 removed, so the game crashes at start.
+# Apron is saved patched (patch-apron.py): the original crashes at start in this pack, client and server.
+SERVER_SKIP = set()
 CLIENT_ONLY = {"modmenu-beta", "inventorytweaks", "block-helper", "mojangfix-stationapi-edition"}
 ARCH = "https://archive.org/download/minecraftbeta1.7.3modarchive/Minecraft%20Beta%201.7.3%20Mod%20Archive.zip/"
 CLASSIC = {  # file in the archive -> sides
@@ -25,7 +25,9 @@ CLASSIC = {  # file in the archive -> sides
     # Equivalent Exchange (Forge 3.55) and Twilight Forest 1.4 (needs ShockAhPI, which Apron provides).
     # No Babric server builds: EE had none for b1.7.3, and Twilight Forest's server version edits the server jar.
     "EquivalentExchange_Forge_3.55_b173.zip": "client", "twilightforest.1p4_b173.zip": "client",
-    # RedPower's server builds exist (RedPower*-Server-1.7.1_b173.zip) but need Apron on the server, see above
+    "RedPowerCore-Server-1.7.1_b173.zip": "server", "RedPowerLogic-Server-1.7.1_b173.zip": "server",
+    "RedPowerLighting-Server-1.7.1_b173.zip": "server", "RedPowerWiring-Server-1.7.1_b173.zip": "server",
+    "RedPowerArray-Server-1.7.1_b173.zip": "server",
 }
 
 def get(url):
@@ -45,6 +47,16 @@ def save(side, name, data, source, log):
         log.append(f"{s}\t{name}\t{len(data)}\t{source}")
     print(f"  {side:6} {name} ({len(data) // 1024} KB)")
 
+def save_apron(name, data, source, log):
+    keep = os.path.join(ROOT, "excluded"); os.makedirs(keep, exist_ok=True)
+    orig = os.path.join(keep, name.replace(".jar", "-original.jar"))
+    with open(orig, "wb") as f: f.write(data)
+    patch = os.path.join(os.path.dirname(__file__), "patch-apron.py")
+    for side, extra in (("client", []), ("server", ["--server"])):
+        out = os.path.join(ROOT, side, "mods", name.replace(".jar", "-betapt.jar")); os.makedirs(os.path.dirname(out), exist_ok=True)
+        subprocess.run([sys.executable, patch, orig, out] + extra, check=True)
+        log.append(f"{side}\t{os.path.basename(out)}\t{os.path.getsize(out)}\t{source} (patched by patch-apron.py)")
+
 def main():
     log, seen = [], set()
     todo = [(p, "client" if p in CLIENT_ONLY or p in SERVER_SKIP else "both") for p in MODRINTH]
@@ -54,7 +66,9 @@ def main():
         seen.add(p)
         v = modrinth_version(p)
         f = next(x for x in v["files"] if x.get("primary")) if any(x.get("primary") for x in v["files"]) else v["files"][0]
-        save(side, f["filename"], get(f["url"]), f"modrinth:{p} {v['version_number']} {f['url']}", log)
+        src = f"modrinth:{p} {v['version_number']} {f['url']}"
+        if p == "apron": save_apron(f["filename"], get(f["url"]), src, log)
+        else: save(side, f["filename"], get(f["url"]), src, log)
         for dep in v.get("dependencies", []):
             if dep.get("dependency_type") == "required" and dep.get("project_id"):
                 slug = json.loads(get("https://api.modrinth.com/v2/project/" + dep["project_id"]))["slug"]
