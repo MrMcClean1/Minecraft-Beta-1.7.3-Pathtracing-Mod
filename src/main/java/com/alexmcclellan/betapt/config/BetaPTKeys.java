@@ -1,0 +1,52 @@
+package com.alexmcclellan.betapt.config;
+
+import net.minecraft.client.option.KeyBinding;
+import org.lwjgl.input.Keyboard;
+
+/**
+ * The path tracer's keys, listed in Options, Controls so they can be changed there (and saved in options.txt).
+ * Defaults F7-F10. If another mod already uses one of them (in the modpack, Block Helper takes F7 and F9),
+ * ours moves to a free key (F6, F12, then Home, End) and the log says which.
+ */
+public final class BetaPTKeys {
+    private BetaPTKeys() {}
+
+    public static final KeyBinding TOGGLE = new KeyBinding("Path tracer on/off", Keyboard.KEY_F7);
+    public static final KeyBinding VIEW = new KeyBinding("Path tracer view", Keyboard.KEY_F8);
+    public static final KeyBinding DENOISER = new KeyBinding("Path tracer denoiser", Keyboard.KEY_F9);
+    public static final KeyBinding LOOK = new KeyBinding("Path tracer look", Keyboard.KEY_F10);
+    public static final KeyBinding[] ALL = {TOGGLE, VIEW, DENOISER, LOOK};
+    private static final int[] SPARE = {Keyboard.KEY_F6, Keyboard.KEY_F12, Keyboard.KEY_HOME, Keyboard.KEY_END};
+
+    private static boolean ours(KeyBinding k) {
+        for (KeyBinding o : ALL) if (o == k) return true;
+        return false;
+    }
+
+    /** Adds ours to the option list (before options.txt is read, so saved keys apply). */
+    public static KeyBinding[] withOurs(KeyBinding[] keys) {
+        for (KeyBinding k : keys) if (ours(k)) return keys;
+        KeyBinding[] out = java.util.Arrays.copyOf(keys, keys.length + ALL.length);
+        System.arraycopy(ALL, 0, out, keys.length, ALL.length);
+        return out;
+    }
+
+    /** After options.txt is read: move any of ours that clashes with another mod's key. */
+    public static void resolveClashes(KeyBinding[] keys) {
+        for (KeyBinding mine : ALL) {
+            if (!taken(keys, mine, mine.code)) continue;
+            for (int spare : SPARE) {
+                if (taken(keys, mine, spare)) continue;
+                com.alexmcclellan.betapt.BetaPT.LOGGER.info("Key {} is used by another mod: \"{}\" moved to {}",
+                        Keyboard.getKeyName(mine.code), mine.translationKey, Keyboard.getKeyName(spare));
+                mine.code = spare;
+                break;
+            }
+        }
+    }
+
+    private static boolean taken(KeyBinding[] keys, KeyBinding mine, int code) {
+        for (KeyBinding k : keys) if (k != mine && k.code == code) return true;
+        return false;
+    }
+}

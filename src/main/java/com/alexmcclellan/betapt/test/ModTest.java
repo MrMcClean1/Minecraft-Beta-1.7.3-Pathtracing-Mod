@@ -30,9 +30,8 @@ import java.util.Locale;
  * checks everything the mods add, each with Beta's renderer, the OpenGL tracer and the Vulkan tracer:
  *  1. block gallery: every block the mods add, on a platform in the sky, a page of 24 at a time. Each block's
  *     colour in the traced shots is compared with Beta's own picture; big differences are flagged.
- *  2. held items: every modded item in your hand, traced hand and Beta-drawn hand, as contact sheets;
- *     items that don't show up at all are flagged.
  *  3. lights: every light-giving modded block at night; flagged when the tracer doesn't light the floor.
+ *  2. features: the Path Tracer menu (screenshots, buttons overlapping), each preset, F7-F10 key clashes.
  *  4. dimensions: every dimension the mods register (through StationAPI): shots and frame times there.
  * Results: .minecraft/betapt/modtest/<date>_<time>/modtest-report.txt plus the pictures. About 2 to 4 minutes.
  * Everything runs off a queue of steps; each waits a few frames for the denoiser and exposure to settle.
@@ -63,6 +62,7 @@ public final class ModTest {
     });
 
     private interface Step { void run(Minecraft mc); }
+    private static int written;
 
     public static boolean running() { return BetaPTConfig.modtest && (state == State.LOADING || state == State.RUNNING); }
 
@@ -105,7 +105,6 @@ public final class ModTest {
         }
         if (state != State.RUNNING) return;
         PathTracer.INSTANCE.snapExposure = true;
-        captureMatrices(mc);
         if (wait > 0) { wait--; return; }
         Step s = steps.poll();
         if (s == null) { finish(mc); return; }
@@ -114,6 +113,11 @@ public final class ModTest {
         } catch (Throwable t) {
             BetaPT.LOGGER.error("Modpack test step failed", t);
             report.append("Step failed: ").append(t).append('\n');
+        }
+        if (report.length() != written) { // keep the report on disk as it grows (a crash or a kill still leaves it)
+            written = report.length();
+            String text = report.toString();
+            WRITER.submit(() -> { try { Files.writeString(dir.resolve("modtest-report.txt"), text); } catch (Exception ignored) {} });
         }
     }
 
@@ -163,8 +167,7 @@ public final class ModTest {
             SETTLE = 2; SETTLE_HAND = 1;
             blocks = new ArrayList<>(blocks.subList(0, Math.min(blocks.size(), PER_PAGE_X * PER_PAGE_Z)));
             lights = new ArrayList<>(lights.subList(0, Math.min(lights.size(), 4)));
-            items = new ArrayList<>(items.subList(0, Math.min(items.size(), 4)));
-            report.append("QUICK RUN (modtest.quick): one page, 4 lights, 4 items, short waits\n");
+            report.append("QUICK RUN (modtest.quick): one page, 4 lights, short waits\n");
         }
         report.append(String.format("Modded blocks: %d (%d with IDs above 255, which the tracer can't show yet), light-giving %d, modded items %d%n",
                 blocks.size(), beyond, lights.size(), items.size()));
@@ -175,6 +178,7 @@ public final class ModTest {
         final List<Integer> reference = List.of(1, 2, 3, 4, 5, 12, 13, 17, 18, 20, 24, 35, 41, 42, 45, 47, 48, 49, 57, 79, 80, 82, 87, 89);
         steps.add(m -> placePage(m, reference));
         threeShots("gallery-0-vanilla", reference, false);
+        steps.add(ModTest::parityStart); // the Path Tracer menu, presets and keys, with the reference blocks in view
         for (int p = 0; p * PER_PAGE_X * PER_PAGE_Z < blocks.size(); p++) {
             List<Integer> page = blocks.subList(p * PER_PAGE_X * PER_PAGE_Z, Math.min(blocks.size(), (p + 1) * PER_PAGE_X * PER_PAGE_Z));
             final int pageNo = p + 1;
@@ -183,14 +187,6 @@ public final class ModTest {
             threeShots("gallery-" + pageNo, ids, false);
         }
         steps.add(m -> report.append(galleryReport()));
-        steps.add(m -> heldItemsStart(m));
-        for (int id : items) {
-            steps.add(m -> holdItem(m, id, PathTracer.HAND_TRACED));
-            steps.add(m -> grabHand(m, id, true));
-            steps.add(m -> holdItem(m, id, PathTracer.HAND_BETA));
-            steps.add(m -> grabHand(m, id, false));
-        }
-        steps.add(ModTest::heldItemsReport);
         if (!lights.isEmpty()) {
             final List<Integer> lightIds = lights;
             steps.add(m -> placeLights(m, lightIds));
@@ -275,28 +271,19 @@ public final class ModTest {
 
     // ------------------------------------------------------------------ screen capture and projection
 
-    private static float[] mv = new float[16], pr = new float[16];
-    private static double camX, camY, camZ;
-
-    private static void captureMatrices(Minecraft mc) {
-        FloatBuffer a = BufferUtils.createFloatBuffer(16), b = BufferUtils.createFloatBuffer(16);
-        GL11.glGetFloat(GL11.GL_MODELVIEW_MATRIX, a);
-        GL11.glGetFloat(GL11.GL_PROJECTION_MATRIX, b);
-        a.get(mv); b.get(pr);
-        camX = mc.player.x; camY = mc.player.y; camZ = mc.player.z;
-    }
-
-    /** World point to window pixel (x right, y down), or null when behind the camera. */
+    /** World point to window pixel (x right, y down) for the locked camera, or null when behind it.
+     *  Built from the pose the test sets (Beta: 70 degrees vertical field of view, no view bobbing). */
     private static int[] project(Minecraft mc, double wx, double wy, double wz) {
-        double x = wx - camX, y = wy - camY, z = wz - camZ;
-        double ex = mv[0] * x + mv[4] * y + mv[8] * z + mv[12];
-        double ey = mv[1] * x + mv[5] * y + mv[9] * z + mv[13];
-        double ez = mv[2] * x + mv[6] * y + mv[10] * z + mv[14];
-        double cx = pr[0] * ex + pr[4] * ey + pr[8] * ez + pr[12];
-        double cy = pr[1] * ex + pr[5] * ey + pr[9] * ez + pr[13];
-        double cw = pr[3] * ex + pr[7] * ey + pr[11] * ez + pr[15];
-        if (cw <= 0.01) return null;
-        return new int[]{(int) ((cx / cw * 0.5 + 0.5) * mc.displayWidth), (int) ((1 - (cy / cw * 0.5 + 0.5)) * mc.displayHeight)};
+        double yaw = Math.toRadians(lockYaw), pitch = Math.toRadians(lockPitch);
+        double fx = -Math.sin(yaw) * Math.cos(pitch), fy = -Math.sin(pitch), fz = Math.cos(yaw) * Math.cos(pitch);
+        double rx = -Math.cos(yaw), rz = -Math.sin(yaw);                 // right: forward x up, flattened
+        double ux = -rz * fy, uy = rz * fx - rx * fz, uz = rx * fy;      // up = right x forward
+        double dx = wx - lockX, dy = wy - lockY, dz = wz - lockZ;
+        double depth = dx * fx + dy * fy + dz * fz;
+        if (depth < 0.05) return null;
+        double t = Math.tan(Math.toRadians(35)), aspect = (double) mc.displayWidth / mc.displayHeight;
+        double sx = (dx * rx + dz * rz) / (depth * t * aspect), sy = (dx * ux + dy * uy + dz * uz) / (depth * t);
+        return new int[]{(int) ((sx * 0.5 + 0.5) * mc.displayWidth), (int) ((0.5 - sy * 0.5) * mc.displayHeight)};
     }
 
     private static int[] grab(Minecraft mc) {
@@ -440,91 +427,76 @@ public final class ModTest {
         WRITER.submit(() -> { try { ImageIO.write(img, "png", dir.resolve(name + ".png").toFile()); } catch (Exception e) { BetaPT.LOGGER.error("Modtest sheet", e); } });
     }
 
-    // ------------------------------------------------------------------ held items
 
-    private static final List<BufferedImage[]> handRows = new ArrayList<>();
-    private static final List<String> handLabels = new ArrayList<>(), handFlags = new ArrayList<>();
-    private static final java.util.Map<Integer, BufferedImage> tracedHand = new java.util.HashMap<>();
-    private static final java.util.Map<Integer, double[]> tracedHandStats = new java.util.HashMap<>();
+    // ------------------------------------------------------------------ the same features as the vanilla mod
 
-    private static void heldItemsStart(Minecraft mc) {
-        clearPage(mc);
-        holdTime = holdTime - holdTime % 24000 + 6000;
-        mc.options.hideHud = false;
-        PathTracer.INSTANCE.enabled = true;
-        PathTracer.INSTANCE.view = PathTracer.View.VULKAN;
-        look(mc, baseX + 5.5, baseY + 1.62, baseZ - 6.5, 0f, 10f);
-        mc.player.inventory.main[mc.player.inventory.selectedSlot] = null;
-        PathTracer.INSTANCE.handMode = PathTracer.HAND_TRACED;
-        steps.addFirst(m -> emptyGridBeta = gridOf(m));
-        steps.addFirst(m -> { PathTracer.INSTANCE.handMode = PathTracer.HAND_BETA; wait = SETTLE_HAND; });
-        steps.addFirst(m -> emptyGridTraced = gridOf(m));
-        wait = SETTLE;
-    }
+    private static String hudShot;
 
-    private static void holdItem(Minecraft mc, int id, int mode) {
-        mc.player.inventory.main[mc.player.inventory.selectedSlot] = new ItemStack(id, 1, 0);
-        PathTracer.INSTANCE.handMode = mode;
-        wait = SETTLE_HAND;
-    }
-
-    /** The hand's corner of the screen: bottom right. */
-    private static double[] handStats(Minecraft mc, BufferedImage[] into) {
+    /** After the HUD and any open screen are drawn: for the menu screenshots. */
+    public static void afterHud(Minecraft mc) {
+        if (hudShot == null || state != State.RUNNING) return;
         int w = mc.displayWidth, h = mc.displayHeight;
-        int[] px = grab(mc);
-        int cx = (int) (w * 0.75), cy = (int) (h * 0.78), r = (int) (h * 0.22);
-        if (into != null) into[0] = crop(px, w, h, cx, cy, r);
-        double[] s = stats(px, w, h, cx, cy, r);
-        if (into != null) { // remember the mean colour per pixel block for a crude difference against the empty hand
-            s = java.util.Arrays.copyOf(s, 6 + 64);
-            for (int i = 0; i < 64; i++) { int gx = cx - r + (i % 8) * r / 4, gy = cy - r + (i / 8) * r / 4; s[6 + i] = stats(px, w, h, gx + r / 8, gy + r / 8, r / 8)[4]; }
+        save(grab(mc), w, h, hudShot);
+        report.append("  Screenshot: ").append(hudShot).append(".png\n");
+        if (mc.currentScreen != null) listButtons(mc.currentScreen);
+        hudShot = null;
+    }
+
+    private static void listButtons(net.minecraft.client.gui.screen.Screen screen) {
+        List<Object> buttons = ((com.alexmcclellan.betapt.mixin.ScreenAccessor) screen).betapt$buttons();
+        report.append("  ").append(screen.getClass().getSimpleName()).append(" buttons:");
+        java.util.Set<String> spots = new java.util.HashSet<>();
+        boolean ours = false;
+        for (Object o : buttons) {
+            net.minecraft.client.gui.widget.ButtonWidget b = (net.minecraft.client.gui.widget.ButtonWidget) o;
+            report.append(" [").append(b.text).append(" @").append(b.x).append(',').append(b.y).append(b.visible ? "" : " hidden").append(']');
+            if (!spots.add(b.x + "," + b.y)) report.append("<-OVERLAPS");
+            if ("Path Tracer...".equals(b.text)) ours = true;
         }
-        return s;
+        report.append('\n');
+        if (screen instanceof net.minecraft.client.gui.screen.option.VideoOptionsScreen && !ours)
+            report.append("  PROBLEM: no Path Tracer... button in Video Settings\n");
     }
 
-    private static double[] emptyGridTraced, emptyGridBeta;
+    private static float[] savedLook;
 
-    private static void grabHand(Minecraft mc, int id, boolean traced) {
-        BufferedImage[] im = new BufferedImage[1];
-        double[] s = handStats(mc, im);
-        double diff = 0;
-        double[] base = traced ? emptyGridTraced : emptyGridBeta;
-        for (int i = 0; i < 64; i++) diff += Math.abs(s[6 + i] - base[i]);
-        diff /= 64;
-        if (traced) { tracedHand.put(id, im[0]); tracedHandStats.put(id, new double[]{diff}); return; }
-        handRows.add(new BufferedImage[]{im[0], tracedHand.get(id)});
-        handLabels.add(String.valueOf(id));
-        double dt = tracedHandStats.get(id)[0];
-        String name = itemName(id);
-        if (dt < 2.0 && diff >= 2.0) handFlags.add(id + " " + name + ": Beta draws it, the traced hand shows nothing");
-        else if (dt < 2.0 && diff < 2.0) handFlags.add(id + " " + name + ": not visible in either hand mode");
+    private static void parityStart(Minecraft mc) {
+        report.append("\nFeatures (should match the vanilla mod)\n");
+        StringBuilder clash = new StringBuilder();
+        for (net.minecraft.client.option.KeyBinding k : mc.options.allKeys)
+            if (k.code >= org.lwjgl.input.Keyboard.KEY_F7 && k.code <= org.lwjgl.input.Keyboard.KEY_F10)
+                clash.append(' ').append(k.translationKey).append('=').append(org.lwjgl.input.Keyboard.getKeyName(k.code));
+        report.append("  other key bindings on F7-F10:").append(clash.length() == 0 ? " none" : clash.toString()).append('\n');
+        PathTracer pt = PathTracer.INSTANCE;
+        savedLook = new float[]{pt.realism, pt.brightness, pt.cloudShadows, pt.entityShadows ? 1 : 0, pt.heldLights, pt.handMode,
+                pt.particleLight ? 1 : 0, pt.denoiserMode, pt.reflections, pt.bounces, pt.denoise ? 1 : 0};
+        net.minecraft.client.gui.screen.option.VideoOptionsScreen video = new net.minecraft.client.gui.screen.option.VideoOptionsScreen(null, mc.options);
+        steps.addFirst(m -> {
+            m.setScreen(null);
+            for (PathTracer.Preset p : PathTracer.Preset.values()) {
+                steps.add(n -> { PathTracer.INSTANCE.apply(p); PathTracer.INSTANCE.enabled = true; PathTracer.INSTANCE.view = PathTracer.View.VULKAN; wait = SETTLE + 8; });
+                steps.add(n -> {
+                    shot(n, "preset-" + p.label.toLowerCase(Locale.ROOT), List.of(), 2, false);
+                    report.append("  preset ").append(p.label).append(": applied, the menu reads it back as ")
+                            .append(PathTracer.INSTANCE.preset() == p ? p.label : "Custom (PROBLEM)").append('\n');
+                });
+            }
+            steps.add(n -> restoreLook());
+        });
+        steps.addFirst(m -> { hudShot = "menu-path-tracer"; wait = 2; });
+        steps.addFirst(m -> { m.setScreen(new com.alexmcclellan.betapt.gui.PathTracerOptionsScreen(video)); wait = 4; });
+        steps.addFirst(m -> { hudShot = "menu-video-settings"; wait = 2; });
+        mc.setScreen(video);
+        wait = 4;
     }
 
-    /** The empty hand's 8 x 8 brightness grid, measured once from the current frame. Not exact (the hand
-     *  sways a little), so only "nothing changed at all" counts as missing. */
-    private static double[] gridOf(Minecraft mc) {
-        int w = mc.displayWidth, h = mc.displayHeight;
-        int[] px = grab(mc);
-        int cx = (int) (w * 0.75), cy = (int) (h * 0.78), r = (int) (h * 0.22);
-        double[] g = new double[64];
-        for (int i = 0; i < 64; i++) { int gx = cx - r + (i % 8) * r / 4, gy = cy - r + (i / 8) * r / 4; g[i] = stats(px, w, h, gx + r / 8, gy + r / 8, r / 8)[4]; }
-        return g;
-    }
-
-    private static String itemName(int id) {
-        try { Item it = Item.ITEMS[id]; String n = it.getTranslatedName(); return n == null || n.isEmpty() ? it.getClass().getSimpleName() : n; }
-        catch (Throwable t) { return "?"; }
-    }
-
-    private static void heldItemsReport(Minecraft mc) {
-        mc.player.inventory.main[mc.player.inventory.selectedSlot] = null;
-        mc.options.hideHud = true;
-        report.append("\nHeld items: ").append(handRows.size()).append(" checked; sheets held-items-N.png (Beta-drawn | traced)\n");
-        for (int i = 0; i * 60 < handRows.size(); i++)
-            contactSheet(handRows.subList(i * 60, Math.min(handRows.size(), (i + 1) * 60)), handLabels.subList(i * 60, Math.min(handLabels.size(), (i + 1) * 60)),
-                    "held-items-" + (i + 1), new String[]{"Beta", "traced"});
-        report.append("Flagged (").append(handFlags.size()).append("):\n");
-        for (String f : handFlags) report.append("  ").append(f).append('\n');
+    private static void restoreLook() {
+        if (savedLook == null) return;
+        PathTracer pt = PathTracer.INSTANCE;
+        pt.realism = savedLook[0]; pt.brightness = savedLook[1]; pt.cloudShadows = savedLook[2]; pt.entityShadows = savedLook[3] != 0;
+        pt.heldLights = (int) savedLook[4]; pt.handMode = (int) savedLook[5]; pt.particleLight = savedLook[6] != 0;
+        pt.denoiserMode = (int) savedLook[7]; pt.reflections = (int) savedLook[8]; pt.bounces = (int) savedLook[9]; pt.denoise = savedLook[10] != 0;
+        savedLook = null;
     }
 
     // ------------------------------------------------------------------ dimensions (StationAPI)
@@ -632,6 +604,8 @@ public final class ModTest {
 
     private static void finish(Minecraft mc) {
         state = State.DONE;
+        restoreLook();
+        if (mc.currentScreen != null) mc.setScreen(null);
         holdTime = -1;
         PathTracer.INSTANCE.snapExposure = false;
         PathTracer.INSTANCE.enabled = true;

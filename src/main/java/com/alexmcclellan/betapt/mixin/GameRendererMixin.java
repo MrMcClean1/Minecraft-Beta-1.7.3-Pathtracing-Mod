@@ -128,12 +128,12 @@ public class GameRendererMixin {
     private void betapt$afterWorld(float tickDelta, CallbackInfo ci) {
         // F7 switches between the path tracer and vanilla rendering.
         boolean keysAllowed = this.client.currentScreen == null && !AutoTest.running() && !com.alexmcclellan.betapt.test.ModTest.running();
-        boolean down = keysAllowed && Keyboard.isKeyDown(Keyboard.KEY_F7);
+        boolean down = keysAllowed && Keyboard.isKeyDown(com.alexmcclellan.betapt.config.BetaPTKeys.TOGGLE.code);
         if (down && !betapt$toggleHeld) PathTracer.INSTANCE.enabled = !PathTracer.INSTANCE.enabled;
         betapt$toggleHeld = down;
 
         // F8 cycles the traced view and the two debug maps.
-        boolean f8 = keysAllowed && Keyboard.isKeyDown(Keyboard.KEY_F8);
+        boolean f8 = keysAllowed && Keyboard.isKeyDown(com.alexmcclellan.betapt.config.BetaPTKeys.VIEW.code);
         if (f8 && !betapt$cutawayHeld) {
             PathTracer.View[] views = PathTracer.View.values();
             PathTracer.INSTANCE.view = views[(PathTracer.INSTANCE.view.ordinal() + 1) % views.length];
@@ -141,12 +141,12 @@ public class GameRendererMixin {
         betapt$cutawayHeld = f8;
 
         // F9 turns the denoiser on and off (to compare with the raw grainy image).
-        boolean f9 = keysAllowed && Keyboard.isKeyDown(Keyboard.KEY_F9);
+        boolean f9 = keysAllowed && Keyboard.isKeyDown(com.alexmcclellan.betapt.config.BetaPTKeys.DENOISER.code);
         if (f9 && !betapt$denoiseHeld) PathTracer.INSTANCE.denoise = !PathTracer.INSTANCE.denoise;
         betapt$denoiseHeld = f9;
 
         // F10 steps the look slider: 0% (Beta) -> 25% (default) -> 50% -> 75% -> 100% (realistic) -> 0%.
-        boolean f10 = keysAllowed && Keyboard.isKeyDown(Keyboard.KEY_F10);
+        boolean f10 = keysAllowed && Keyboard.isKeyDown(com.alexmcclellan.betapt.config.BetaPTKeys.LOOK.code);
         if (f10 && !betapt$lookHeld) {
             float r = Math.round(PathTracer.INSTANCE.realism * 4f) / 4f + 0.25f;
             PathTracer.INSTANCE.realism = r > 1.001f ? 0f : r;
@@ -166,6 +166,7 @@ public class GameRendererMixin {
     @Inject(method = "onFrameUpdate", at = @At("RETURN"))
     private void betapt$afterHud(float tickDelta, CallbackInfo ci) {
         AutoTest.afterHud(this.client);
+        com.alexmcclellan.betapt.test.ModTest.afterHud(this.client);
         PathTracer.INSTANCE.endFrame();
     }
 

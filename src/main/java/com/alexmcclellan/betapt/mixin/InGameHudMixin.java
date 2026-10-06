@@ -40,7 +40,7 @@ public abstract class InGameHudMixin extends DrawContext {
                 2, y += 10, GlProbe.computeOk ? ok : bad);
         PathTracer pt = PathTracer.INSTANCE;
         String mode = pt.broken ? "path tracer FAILED, see log" : pt.enabled ? "path tracer" : "vanilla";
-        this.drawTextWithShadow(text, "Renderer: " + mode + " (F7 to switch)", 2, y += 10, pt.broken ? bad : info);
+        this.drawTextWithShadow(text, "Renderer: " + mode + " (" + org.lwjgl.input.Keyboard.getKeyName(com.alexmcclellan.betapt.config.BetaPTKeys.TOGGLE.code) + " to switch)", 2, y += 10, pt.broken ? bad : info);
         if (pt.active()) {
             this.drawTextWithShadow(text, String.format("Frame %.2f ms, our GPU pass %.3f ms, %dx%d, waited %.2f ms for GPU",
                     pt.frameMs, pt.gpuMs(), this.minecraft.displayWidth, this.minecraft.displayHeight, pt.fenceWaitMs), 2, y += 10, info);
@@ -53,9 +53,9 @@ public abstract class InGameHudMixin extends DrawContext {
                 case MAP_CUTAWAY -> "debug map, cutaway at eye level";
                 case VULKAN -> "path traced on RT hardware (Vulkan)";
             };
-            this.drawTextWithShadow(text, "View: " + v + " (F8 to switch), " + pt.voxels.lightCount + " light blocks nearby", 2, y += 10, info);
-            this.drawTextWithShadow(text, "Denoiser: " + (!pt.denoise ? "off" : pt.denoiserMode == PathTracer.DENOISER_ADVANCED ? "advanced" : "standard") + " (F9 to switch), look: "
-                    + Math.round(pt.realism * 100) + "% realistic (F10), brightness " + Math.round(pt.brightness * 100) + "%", 2, y += 10, info);
+            this.drawTextWithShadow(text, "View: " + v + " (" + org.lwjgl.input.Keyboard.getKeyName(com.alexmcclellan.betapt.config.BetaPTKeys.VIEW.code) + " to switch), " + pt.voxels.lightCount + " light blocks nearby", 2, y += 10, info);
+            this.drawTextWithShadow(text, "Denoiser: " + (!pt.denoise ? "off" : pt.denoiserMode == PathTracer.DENOISER_ADVANCED ? "advanced" : "standard") + " (" + org.lwjgl.input.Keyboard.getKeyName(com.alexmcclellan.betapt.config.BetaPTKeys.DENOISER.code) + " to switch), look: "
+                    + Math.round(pt.realism * 100) + "% realistic (" + org.lwjgl.input.Keyboard.getKeyName(com.alexmcclellan.betapt.config.BetaPTKeys.LOOK.code) + "), brightness " + Math.round(pt.brightness * 100) + "%", 2, y += 10, info);
             if (pt.vkActive || com.alexmcclellan.betapt.render.VkBridge.liveError != null)
                 this.drawTextWithShadow(text, com.alexmcclellan.betapt.render.VkBridge.liveError != null
                         ? "Vulkan: " + com.alexmcclellan.betapt.render.VkBridge.liveError
