@@ -60,7 +60,7 @@ Options > Video Settings > Path Tracer... Changes show straight away and are sav
 | Reflect | OFF, Water (water, ice, glass), or All (also iron, gold, diamond blocks and obsidian) |
 | Preset | Beta, Faithful or Realistic sets all of the look-related settings at once; "Custom" once you change one |
 
-Hotkeys: F7 path tracer on/off, F8 cycles the view (traced, debug maps), F9 denoiser, F10 look, F3 shows timings.
+Hotkeys (change them in Options, Controls): F7 path tracer on/off, F8 cycles the view (traced, debug maps), F9 denoiser, F10 look, F3 shows timings. If another mod already uses one of these keys, the path tracer's key moves to F6, F12, Home or End (the log says which); in the modpack, Block Helper takes F7 and F9.
 
 ## Texture packs and LabPBR
 
