@@ -1,0 +1,12 @@
+{
+  "required": false,
+  "minVersion": "0.8",
+  "package": "com.mrmcclean.betapt.mixin.compat",
+  "compatibilityLevel": "JAVA_17",
+  "client": [
+    "ArsenicOverlayRendererMixin"
+  ],
+  "injectors": {
+    "defaultRequire": 0
+  }
+}

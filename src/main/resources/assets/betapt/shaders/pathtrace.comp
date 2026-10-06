@@ -175,8 +175,8 @@ bool hitBox(vec3 o, vec3 invD, vec3 bmin, vec3 bmax, float tMin, float tMaxV, ou
 vec4 skinTexel(vec4 meta, float layer, vec3 f, vec3 ln) {
     float u0 = meta.x, v0 = meta.y;
     bool mir = meta.z > 0.5;
-    int packed = int(meta.w + 0.5);
-    float dx = float(packed & 255), dy = float((packed >> 8) & 255), dz = float(packed >> 16);
+    int pk = int(meta.w + 0.5);
+    float dx = float(pk & 255), dy = float((pk >> 8) & 255), dz = float(pk >> 16);
     float gx = mir ? 1.0 - f.x : f.x;               // mirrored parts swap left and right
     vec2 uv;
     if (ln.x != 0.0) {

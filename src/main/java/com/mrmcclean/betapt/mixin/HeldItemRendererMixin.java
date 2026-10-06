@@ -1,9 +1,8 @@
 package com.mrmcclean.betapt.mixin;
 
-import com.mrmcclean.betapt.render.PathTracer;
+import com.mrmcclean.betapt.render.HeldLight;
 import net.minecraft.client.render.item.HeldItemRenderer;
 import net.minecraft.world.World;
-import org.lwjgl.opengl.GL11;
 import org.spongepowered.asm.mixin.Mixin;
 import org.spongepowered.asm.mixin.injection.At;
 import org.spongepowered.asm.mixin.injection.Redirect;
@@ -12,8 +11,10 @@ import org.spongepowered.asm.mixin.injection.Redirect;
  * Beta still draws your first-person hand and held item (sharp, and never poking into walls),
  * but with the path tracer on, their brightness and colour come from the traced light where the
  * hand is (PathTracer.handLight): dark in shadow, warm next to lava, bright with a torch in hand.
+ * StationAPI replaces render() with its own renderer (see compat.ArsenicOverlayRendererMixin), so the
+ * redirects here are optional, and the priority is above StationAPI's so the HEAD hook still applies.
  */
-@Mixin(HeldItemRenderer.class)
+@Mixin(value = HeldItemRenderer.class, priority = 1100)
 public abstract class HeldItemRendererMixin {
     @org.spongepowered.asm.mixin.Shadow private net.minecraft.client.Minecraft minecraft;
 
@@ -26,22 +27,13 @@ public abstract class HeldItemRendererMixin {
         ci.cancel();
     }
 
-    private static boolean traced() {
-        PathTracer pt = PathTracer.INSTANCE;
-        return pt.active() && pt.pathView() && pt.handLightValid;
-    }
-
-    // Beta's own light level at your feet: replaced by 1, the traced colour is applied below instead
-    @Redirect(method = "render", at = @At(value = "INVOKE", target = "Lnet/minecraft/world/World;method_1782(III)F"))
+    @Redirect(method = "render", at = @At(value = "INVOKE", target = "Lnet/minecraft/world/World;method_1782(III)F"), require = 0)
     private float betapt$brightness(World world, int x, int y, int z) {
-        return traced() || com.mrmcclean.betapt.render.EntityCapture.active ? 1f : world.method_1782(x, y, z);
+        return HeldLight.brightness(world, x, y, z);
     }
 
-    @Redirect(method = "render", at = @At(value = "INVOKE", target = "Lorg/lwjgl/opengl/GL11;glColor4f(FFFF)V", remap = false))
+    @Redirect(method = "render", at = @At(value = "INVOKE", target = "Lorg/lwjgl/opengl/GL11;glColor4f(FFFF)V", remap = false), require = 0)
     private void betapt$colour(float r, float g, float b, float a) {
-        if (traced() && !com.mrmcclean.betapt.render.EntityCapture.active) {
-            float[] l = PathTracer.INSTANCE.handLight;
-            GL11.glColor4f(r * l[0], g * l[1], b * l[2], a);
-        } else GL11.glColor4f(r, g, b, a);
+        HeldLight.colour(r, g, b, a);
     }
 }

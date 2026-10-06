@@ -19,7 +19,8 @@
     ]
   },
   "mixins": [
-    "betapt.mixins.json"
+    "betapt.mixins.json",
+    "betapt.compat.mixins.json"
   ],
 
   "depends": {
