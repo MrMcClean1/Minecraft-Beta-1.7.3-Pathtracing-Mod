@@ -17,7 +17,16 @@ float rnd() { rngState = pcg(rngState); return float(rngState) * (1.0 / 42949672
 vec3 srgbToLinear(vec3 c) { return pow(c, vec3(2.2)); }
 
 // Light given off by a block, in the same units as sunlight (sun = 3).
+// Each block ID's light level (0-15), for modded light blocks (IDs 97 and up), when the backend provides the table.
+#ifdef BLOCKLUM_DECL
+BLOCKLUM_DECL
+float modLum(uint id) { return id < uint(blockLum.length()) ? float(blockLum[id]) : 0.0; }
+#else
+float modLum(uint id) { return 0.0; }
+#endif
+
 vec3 emission(uint id) {
+    if (id >= 97u) { float l = modLum(id); return l > 0.0 ? vec3(1.0, 0.85, 0.65) * (l / 15.0) * 5.0 : vec3(0.0); }
     if (id == 50u) return vec3(1.0, 0.76, 0.50) * 6.0;   // torch
     if (id == 51u) return vec3(1.0, 0.62, 0.30) * 6.0;   // fire
     if (id == 10u || id == 11u) return vec3(1.0, 0.45, 0.12) * 5.0; // lava

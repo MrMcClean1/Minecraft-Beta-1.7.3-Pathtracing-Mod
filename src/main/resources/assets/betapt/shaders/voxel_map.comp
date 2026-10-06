@@ -46,9 +46,9 @@ void main() {
         float waterDepth = 0.0;
         for (int y = uStartY; y >= 0; y--) {
             uint v = blockAt(bx, y, bz);
-            uint id = v & 255u;
+            uint id = v & 4095u;
             if (id == 0u) continue;
-            vec4 c = palette[id * 16u + (v >> 8)];
+            vec4 c = palette[id * 16u + (v >> 12)];
             if (id == 8u || id == 9u) { // water: tint what's underneath, show depth
                 waterDepth += 1.0;
                 if (waterDepth > 12.0) { col = c.rgb * 0.5; break; }
@@ -58,7 +58,7 @@ void main() {
             float height = float(y) / 127.0;
             col = c.rgb * (0.55 + 0.6 * height);
             // simple relief: darker if the block to the north-west is taller
-            uint nw = blockAt(bx - 1, y + 1, bz - 1) & 255u;
+            uint nw = blockAt(bx - 1, y + 1, bz - 1) & 4095u;
             if (nw != 0u && nw != 8u && nw != 9u) col *= 0.8;
             break;
         }

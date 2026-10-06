@@ -31,13 +31,13 @@ import java.nio.IntBuffer;
 public final class BlockTable {
     public static final int AIR = 0, CUBE = 1, CROSS = 2, BOX = 3, LIQUID = 4, SKIP = 5;
     // tint types: which biome colour multiplies the tinted faces
-    public static final int TINT_NONE = 0, TINT_GRASS = 1, TINT_FOLIAGE = 2, TINT_SPRUCE = 3, TINT_BIRCH = 4;
+    public static final int TINT_NONE = 0, TINT_GRASS = 1, TINT_FOLIAGE = 2, TINT_SPRUCE = 3, TINT_BIRCH = 4, TINT_CONSTANT = 5;
     // flags
     public static final int FLAG_TRANSLUCENT = 1; // blend and keep going (water, ice)
     public static final int FLAG_BOX_UV = 2;      // texture follows the box, not the block (torches)
 
-    private static final int ENTRIES = 256 * 16;
-    private static final int INTS = 8; // info, 6 face textures, box count
+    private static final int ENTRIES = StationCompat.MAX_ID * 16; // 4096 IDs (StationAPI's modded blocks are 256 and up) x 16 metadata
+    private static final int INTS = 9; // info, 6 face textures, box count + first box, a constant tint colour
     public static final int MAX_BOXES = 12;
 
     // box conditions (see class comment)
@@ -92,12 +92,13 @@ public final class BlockTable {
     public void build() {
         SingleBlockView view = new SingleBlockView();
         IntBuffer info = BufferUtils.createIntBuffer(ENTRIES * INTS);
-        FloatBuffer boxes = BufferUtils.createFloatBuffer(ENTRIES * MAX_BOXES * 20);
-        int counted = 0, multi = 0;
-        for (int id = 0; id < 256; id++) {
-            Block b = Block.BLOCKS[id];
+        // boxes are stored one after another; each entry's info word 7 says where its run starts (see below)
+        java.util.ArrayList<float[]> boxList = new java.util.ArrayList<>();
+        int counted = 0, multi = 0, nBlocks = StationCompat.blockCount();
+        for (int id = 0; id < StationCompat.MAX_ID; id++) {
+            Block b = id < nBlocks ? Block.BLOCKS[id] : null;
             for (int meta = 0; meta < 16; meta++) {
-                int shape = AIR, tint = TINT_NONE, tintMask = 0, flags = 0;
+                int shape = AIR, tint = TINT_NONE, tintMask = 0, flags = 0, constTint = 0xFFFFFF;
                 int[] tex = new int[6];
                 java.util.List<Part> parts = java.util.List.of(new Part(0, 0, 0, 1, 1, 1));
                 if (b != null && id != 0) {
@@ -107,7 +108,8 @@ public final class BlockTable {
                         case 0, 13, 14, 15, 16, 17, 10, 7, 8, 9, 2, 5, 11, 12 -> CUBE;
                         case 1, 3, 6 -> CROSS;
                         case 4 -> LIQUID;
-                        default -> SKIP;
+                        // a modded block drawn by its own renderer: its bounds as a box (better than leaving a hole)
+                        default -> render < 0 ? SKIP : CUBE;
                     };
                     view.id = id;
                     view.meta = meta;
@@ -115,14 +117,16 @@ public final class BlockTable {
                         // Prefer the world-aware lookup: grass, furnaces, dispensers, chests and stairs
                         // only give the right face textures that way.
                         try {
-                            tex[side] = Math.abs(b.getTextureId(view, 0, 64, 0, side)) & 255; // doors return a negative tile to mean "mirrored"
+                            tex[side] = Math.abs(b.getTextureId(view, 0, 64, 0, side)); // doors return a negative tile to mean "mirrored"
                         } catch (Throwable t) {
                             try {
-                                tex[side] = b.getTexture(side, meta) & 255;
+                                tex[side] = b.getTexture(side, meta);
                             } catch (Throwable t2) {
-                                tex[side] = b.textureId & 255;
+                                tex[side] = b.textureId;
                             }
                         }
+                        // modded blocks: their own texture sheet's index -> the tile in our grid (StationCompat)
+                        tex[side] = StationCompat.terrainTile(b, tex[side]) & 0xFFFF;
                     }
                     if (shape == CUBE) {
                         parts = partsFor(b, id, meta, render, view);
@@ -135,6 +139,9 @@ public final class BlockTable {
                         if (id == 8 || id == 9) flags |= FLAG_TRANSLUCENT;
                     }
                     if (id == 79) flags |= FLAG_TRANSLUCENT; // ice
+                    if (id >= 97 && shape == CUBE) { // a modded see-through block Beta blends (Aether's quicksoil glass, aerogel)
+                        try { if (b.getRenderLayer() == 1) flags |= FLAG_TRANSLUCENT; } catch (Throwable ignored) {}
+                    }
                     if (render == 2) flags |= FLAG_BOX_UV;   // torches: texture centred on the stick
 
                     if (id == 2) { tint = TINT_GRASS; tintMask = 1 << 1; }                      // grass block, top only
@@ -147,23 +154,32 @@ public final class BlockTable {
                         java.util.Arrays.fill(tex, (meta & 3) == 1 ? 132 : 52);
                     }
                     if (id == 31 && meta != 0) { tint = TINT_GRASS; tintMask = 63; }          // tall grass and fern
+                    if (id >= 97 && tint == TINT_NONE) { // a modded block Beta draws in a colour (Aether clouds, coloured lamps)
+                        int c = 0xFFFFFF;
+                        try { c = b.getColor(meta); } catch (Throwable ignored) {}
+                        if ((c & 0xFFFFFF) == 0xFFFFFF) try { c = b.getColorMultiplier(view, 0, 64, 0); } catch (Throwable ignored) {}
+                        if ((c & 0xFFFFFF) != 0xFFFFFF) { tint = TINT_CONSTANT; tintMask = 63; constTint = c & 0xFFFFFF; }
+                    }
                 }
+                if (shape == AIR || shape == SKIP) parts = java.util.List.of();
+                if (parts.size() > MAX_BOXES) parts = parts.subList(0, MAX_BOXES);
                 info.put(shape | tint << 4 | tintMask << 8 | flags << 16);
                 info.put(tex);
-                info.put(parts.size());
-                for (int k = 0; k < MAX_BOXES; k++) {
-                    if (k < parts.size()) {
-                        Part p = parts.get(k);
-                        // min.w = condition (+16 if the texture follows the box), max.w = texture tile + 1 (0 = the
-                        // block's own faces), then the tilt matrix rows with the pivot in .w (all zero = no tilt)
-                        boxes.put(new float[]{p.x0, p.y0, p.z0, p.cond + (p.boxUv ? 16 : 0), p.x1, p.y1, p.z1, p.tile + 1});
-                        boxes.put(p.m != null ? p.m : new float[12]);
-                    } else {
-                        boxes.put(new float[20]);
-                    }
+                info.put(parts.size() | boxList.size() << 4); // box count (up to 12), and the first box's index
+                info.put(constTint);
+                for (Part p : parts) {
+                    // min.w = condition (+16 if the texture follows the box), max.w = texture tile + 1 (0 = the
+                    // block's own faces), then the tilt matrix rows with the pivot in .w (all zero = no tilt)
+                    float[] box = new float[20];
+                    System.arraycopy(new float[]{p.x0, p.y0, p.z0, p.cond + (p.boxUv ? 16 : 0), p.x1, p.y1, p.z1, p.tile + 1}, 0, box, 0, 8);
+                    if (p.m != null) System.arraycopy(p.m, 0, box, 8, 12);
+                    boxList.add(box);
                 }
             }
         }
+        FloatBuffer boxes = BufferUtils.createFloatBuffer(Math.max(1, boxList.size()) * 20);
+        for (float[] box : boxList) boxes.put(box);
+        if (boxList.isEmpty()) boxes.put(new float[20]);
         info.flip();
         boxes.flip();
         cpuInfo = new int[info.remaining()];
@@ -174,7 +190,7 @@ public final class BlockTable {
         boxes.rewind();
         infoBuffer = upload(info, null);
         boxBuffer = upload(null, boxes);
-        BetaPT.LOGGER.info("Block table built for {} block types ({} multi-box shapes)", counted / 16, multi);
+        BetaPT.LOGGER.info("Block table built for {} block types ({} multi-box shapes, {} boxes)", counted / 16, multi, boxList.size());
     }
 
     /** The boxes that make up a block's shape. Multi-part shapes are built here; single boxes come from boundsFor. */
