@@ -548,7 +548,13 @@ public final class PathTracer {
 
     /** Called from GameRendererMixin in place of Beta's world rendering. */
     public void renderFrame(Minecraft mc, float tickDelta) {
-        if (program == 0 && !broken) init(mc);
+        if (program == 0 && !broken) {
+            try { init(mc); }
+            catch (Throwable t) { // a start-up failure turns the tracer off instead of stopping the game
+                broken = true;
+                com.alexmcclellan.betapt.BetaPT.LOGGER.error("Path tracer could not start, using Beta's renderer", t);
+            }
+        }
         if (broken) return;
         // M9: a different texture pack: new block colours and LabPBR maps, and Vulkan reopens with them
         if (mc.texturePacks.selected != lastPack) {
