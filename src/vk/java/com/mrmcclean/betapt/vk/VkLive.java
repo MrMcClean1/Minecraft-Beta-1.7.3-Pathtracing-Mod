@@ -301,7 +301,8 @@ public final class VkLive extends VkBase {
         for (int c : argb) px.put((byte) (c >> 16)).put((byte) (c >> 8)).put((byte) c).put((byte) (c >>> 24));
         unmap(tileStaging);
         int n = rects.length / 4;
-        VkBufferImageCopy.Buffer regions = VkBufferImageCopy.calloc(n, stack);
+        // on the heap: a modpack can have hundreds of animated tiles, more than the small per-call stack holds
+        VkBufferImageCopy.Buffer regions = VkBufferImageCopy.calloc(n);
         long off = 0;
         for (int i = 0; i < n; i++) {
             int x = rects[i * 4], y = rects[i * 4 + 1], w = rects[i * 4 + 2], h = rects[i * 4 + 3];
@@ -312,6 +313,7 @@ public final class VkLive extends VkBase {
         imageBarrier(cb, atlasImage, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, VK_ACCESS_SHADER_READ_BIT,
                 VK_ACCESS_TRANSFER_WRITE_BIT, VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT, VK_PIPELINE_STAGE_TRANSFER_BIT);
         vkCmdCopyBufferToImage(cb, tileStaging[0], atlasImage, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, regions);
+        regions.free(); // recorded: the command buffer keeps its own copy
         imageBarrier(cb, atlasImage, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL, VK_ACCESS_TRANSFER_WRITE_BIT,
                 VK_ACCESS_SHADER_READ_BIT, VK_PIPELINE_STAGE_TRANSFER_BIT, VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT);
     }

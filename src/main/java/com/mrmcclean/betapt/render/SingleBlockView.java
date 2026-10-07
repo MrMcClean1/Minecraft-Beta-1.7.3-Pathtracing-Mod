@@ -19,7 +19,35 @@ final class SingleBlockView implements BlockView {
     }
 
     @Override public int getBlockId(int x, int y, int z) { return isTheBlock(x, y, z) ? id : 0; }
-    @Override public BlockEntity getBlockEntity(int x, int y, int z) { return null; }
+    private final java.util.Map<Integer, BlockEntity> entities = new java.util.HashMap<>();
+
+    /**
+     * Modded machines keep their facing and on/off state in a block entity and their renderers expect one:
+     * a fresh one with default settings, made by the block itself, one per block type.
+     */
+    @Override public BlockEntity getBlockEntity(int x, int y, int z) {
+        if (!isTheBlock(x, y, z) || id <= 0 || id >= net.minecraft.block.Block.BLOCKS.length) return null;
+        net.minecraft.block.Block b = net.minecraft.block.Block.BLOCKS[id];
+        if (!(b instanceof net.minecraft.block.BlockWithEntity bwe)) return null;
+        return entities.computeIfAbsent(id << 4 | meta, k -> {
+            // Forge's blocks make theirs per metadata (getBlockEntity(int)); Beta's with no arguments
+            BlockEntity e = null;
+            try {
+                for (int args = 1; args >= 0 && e == null; args--)
+                    for (Class<?> c = bwe.getClass(); c != null && e == null; c = c.getSuperclass())
+                        for (java.lang.reflect.Method m : c.getDeclaredMethods()) {
+                            if (m.getParameterCount() != args || !BlockEntity.class.isAssignableFrom(m.getReturnType())) continue;
+                            if (args == 1 && m.getParameterTypes()[0] != int.class) continue;
+                            if (java.lang.reflect.Modifier.isAbstract(m.getModifiers())) continue;
+                            m.setAccessible(true);
+                            try { e = (BlockEntity) (args == 1 ? m.invoke(bwe, meta) : m.invoke(bwe)); } catch (Throwable ignored) {}
+                            if (e != null) break;
+                        }
+            } catch (Throwable ignored) {}
+            if (e != null) { e.x = 0; e.y = 64; e.z = 0; }
+            return e;
+        });
+    }
     @Override public float getNaturalBrightness(int x, int y, int z, int blockLight) { return 1f; }
     @Override public float method_1782(int x, int y, int z) { return 1f; }
     @Override public int getBlockMeta(int x, int y, int z) { return isTheBlock(x, y, z) ? meta : 0; }
