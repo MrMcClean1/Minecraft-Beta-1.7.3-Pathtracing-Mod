@@ -78,7 +78,13 @@ final class ChunkMesher {
     private int shapeAt(int x, int y, int z) {
         int id = id(x, y, z);
         if (id == 0) return 0;
-        return info[(id * 16 + meta(x, y, z)) * 8] & 15;
+        return info[(id * 16 + meta(x, y, z)) * 9] & 15;
+    }
+    /** Pipes and cables: an arm toward a neighbour it would join (same as armOk in the OpenGL shaders). */
+    private boolean armOk(int cond, int x, int y, int z, int id) {
+        int n = cond == 7 ? id(x - 1, y, z) : cond == 8 ? id(x + 1, y, z) : cond == 9 ? id(x, y, z - 1)
+                : cond == 10 ? id(x, y, z + 1) : cond == 11 ? id(x, y - 1, z) : id(x, y + 1, z);
+        return n != 0 && (n == id || n >= 97 || n == 23 || n == 54 || n == 61 || n == 62);
     }
     private static boolean clearId(int id) { return id == 8 || id == 9 || id == 79; }
     static boolean holes(int id) { return id == 18 || id == 20 || id == 52; } // leaves, glass, spawner: see-through pixels
@@ -208,7 +214,7 @@ final class ChunkMesher {
                             if (cond != 0) {
                                 boolean w = id(x - 1, y, z) == id, e = id(x + 1, y, z) == id;
                                 boolean ok = cond == 1 ? w : cond == 2 ? e : cond == 3 ? id(x, y, z - 1) == id : cond == 4 ? id(x, y, z + 1) == id
-                                        : cond == 5 ? (w || e) : !(w || e);
+                                        : cond == 5 ? (w || e) : cond == 6 ? !(w || e) : armOk(cond, x, y, z, id);
                                 if (!ok) continue;
                             }
                             float[] lo = {blockBoxes[b], blockBoxes[b + 1], blockBoxes[b + 2]}, hi = {blockBoxes[b + 4], blockBoxes[b + 5], blockBoxes[b + 6]};
