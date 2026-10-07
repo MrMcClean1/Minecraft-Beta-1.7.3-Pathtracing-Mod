@@ -72,6 +72,9 @@ public final class StationCompat {
         Method get = atl.getClass().getMethod("getTexture", int.class);
         int n = 0, missing = 0, w = tile * 16;
         Method gx = null, gy = null, gw = null, gh = null;
+        int[] cells = null;
+        int cw = aw / tile, ch = ah / tile;
+        if (copiesOut != null) { cells = new int[cw * ch]; java.util.Arrays.fill(cells, -1); }
         for (int t = 0; t < rows * 16; t++) {
             Object s;
             try { s = get.invoke(atl, t); } catch (Throwable e) { s = null; }
@@ -80,6 +83,9 @@ public final class StationCompat {
             int sx = (Integer) gx.invoke(s), sy = (Integer) gy.invoke(s), sw = (Integer) gw.invoke(s), sh = (Integer) gh.invoke(s);
             if (sw <= 0 || sh <= 0 || sx < 0 || sy < 0 || sx + sw > aw || sy + sh > ah) { missing++; continue; }
             int dx = (t & 15) * tile, dy = (t >> 4) * tile;
+            if (cells != null) // which grid tile each spot of the game atlas belongs to (BlockCapture's texture lookups)
+                for (int cy = sy / tile; cy < Math.min(ch, (sy + sh + tile - 1) / tile); cy++)
+                    for (int cx = sx / tile; cx < Math.min(cw, (sx + sw + tile - 1) / tile); cx++) cells[cy * cw + cx] = t;
             for (int y = 0; y < tile; y++)
                 for (int x = 0; x < tile; x++) {
                     int src = ((sy + y * sh / tile) * aw + sx + x * sw / tile) * 4, dst = ((dy + y) * w + dx + x) * 4;
@@ -89,6 +95,7 @@ public final class StationCompat {
                 copiesOut[n * 4] = sx; copiesOut[n * 4 + 1] = sy; copiesOut[n * 4 + 2] = dx; copiesOut[n * 4 + 3] = dy; n++;
             }
         }
+        if (cells != null) { atlasCells = cells; atlasCellsW = cw; atlasCellsH = ch; }
         countOut[0] = n; countOut[1] = missing;
         return new int[]{w, rows * tile, tile};
     }
@@ -111,6 +118,10 @@ public final class StationCompat {
             int[] cp = new int[rows * 16 * 4], cnt = new int[2];
             int[] dims = gridFrom(terrain, atlasPx, aw, ah, out, tile, rows, cp, cnt);
             copies = cp; copyCount = cnt[0]; gridTile = tile; gridRows = rows;
+            // which tiles actually animate is found by watching the game atlas for a moment (startAnimationScan)
+            ByteBuffer base = BufferUtils.createByteBuffer(atlasPx.capacity());
+            base.put(atlasPx.duplicate().clear()).flip();
+            scanBase = base; scanFrame = 0; scanChanged = new boolean[copyCount];
             int w = dims[0], h = dims[1];
             dumpGrid(out, w, h, "stationapi-terrain.png");
             if (gridTexture == 0) gridTexture = GL11.glGenTextures();
@@ -220,9 +231,78 @@ public final class StationCompat {
         }
     }
 
+    // Finding the animated tiles: a modpack atlas holds thousands of tiles, but only a few dozen move (water, lava,
+    // fire, portals, a mod's machines). Re-copying all of them every other frame cost several milliseconds and the
+    // Vulkan copy overflowed, so after a rebuild the game atlas is read twice and compared with the first copy.
+    private static ByteBuffer scanBase;
+    // frames after a rebuild at which the game atlas is compared (about 0.5 and 2 s at 60 fps; betapt.animScan=a,b)
+    private static final int SCAN_FIRST, SCAN_LAST;
+    static {
+        int a = 30, b = 120;
+        try { String[] v = System.getProperty("betapt.animScan", "").split(","); if (v.length == 2) { a = Integer.parseInt(v[0].trim()); b = Integer.parseInt(v[1].trim()); } } catch (Exception ignored) {}
+        SCAN_FIRST = a; SCAN_LAST = Math.max(a + 1, b);
+    }
+    private static int scanFrame;
+    private static boolean[] scanChanged;
+
+    private static void scanAnimations(int betaTerrain) {
+        scanFrame++;
+        if (scanFrame != SCAN_FIRST && scanFrame != SCAN_LAST) return;
+        int w = builtW, h = builtH;
+        ByteBuffer now = BufferUtils.createByteBuffer(w * h * 4);
+        int prev = GL11.glGetInteger(GL11.GL_TEXTURE_BINDING_2D);
+        GL11.glBindTexture(GL11.GL_TEXTURE_2D, betaTerrain);
+        GL11.glPixelStorei(GL11.GL_PACK_ALIGNMENT, 1);
+        GL11.glGetTexImage(GL11.GL_TEXTURE_2D, 0, GL11.GL_RGBA, GL11.GL_UNSIGNED_BYTE, now);
+        GL11.glBindTexture(GL11.GL_TEXTURE_2D, prev);
+        int t = gridTile;
+        if (Boolean.getBoolean("betapt.debugAnimScan")) {
+            int diff = 0, firstX = -1, firstY = -1;
+            for (int i = 0; i < w * h; i++) if (now.getInt(i * 4) != scanBase.getInt(i * 4)) { if (diff++ == 0) { firstX = i % w; firstY = i / w; } }
+            BetaPT.LOGGER.info("anim scan frame {}: {} pixels differ in the {}x{} atlas, first at {} {}; texture {} built from {}", scanFrame, diff, w, h, firstX, firstY, betaTerrain, builtAtlas);
+        }
+        for (int i = 0; i < copyCount; i++) {
+            if (scanChanged[i]) continue;
+            int sx = copies[i * 4], sy = copies[i * 4 + 1];
+            search:
+            for (int y = 0; y < t; y++)
+                for (int x = 0; x < t; x++) {
+                    int o = ((sy + y) * w + sx + x) * 4;
+                    if (now.getInt(o) != scanBase.getInt(o)) { scanChanged[i] = true; break search; }
+                }
+        }
+        if (scanFrame < SCAN_LAST) return;
+        int n = 0;
+        for (boolean c : scanChanged) if (c) n++;
+        if (n == 0) { // nothing moved: the game was paused (water and lava always animate). Look again later.
+            scanBase = now; scanFrame = 0;
+            return;
+        }
+        n = 0;
+        int[] kept = new int[copyCount * 4];
+        for (int i = 0; i < copyCount; i++)
+            if (scanChanged[i]) { System.arraycopy(copies, i * 4, kept, n * 4, 4); n++; }
+        BetaPT.LOGGER.info("StationAPI: {} of {} tiles animate; only those are copied each frame", n, copyCount);
+        copies = kept; copyCount = n; scanBase = null; scanChanged = null;
+    }
+
+    private static int[] atlasCells;
+    private static int atlasCellsW, atlasCellsH;
+
+    /**
+     * The terrain tile under a texture coordinate as a block renderer gives it to the Tessellator: the game atlas
+     * with StationAPI, terrain.png's 16 x 16 tiles without. -1 if it isn't on a known tile.
+     */
+    public static int tileAtUV(double u, double v) {
+        if (u < 0 || v < 0 || u >= 1 || v >= 1) return -1;
+        if (!PRESENT) return (int) (u * 16) + 16 * (int) (v * 16);
+        if (atlasCells == null) return -1;
+        return atlasCells[(int) (v * atlasCellsH) * atlasCellsW + (int) (u * atlasCellsW)];
+    }
+
     /** The animated tiles in our grid (water, lava, fire, portals, modded ones): x, y per tile, gridTile pixels square. */
     public static int[] animatedTiles() {
-        if (gridTexture == 0 || stale) return new int[0];
+        if (gridTexture == 0 || stale || scanBase != null) return new int[0]; // still finding out which ones move
         int[] out = new int[copyCount * 2];
         for (int i = 0; i < copyCount; i++) { out[i * 2] = copies[i * 4 + 2]; out[i * 2 + 1] = copies[i * 4 + 3]; }
         return out;
@@ -235,8 +315,10 @@ public final class StationCompat {
                 || org.lwjgl.opengl.GL45.glGetTextureLevelParameteri(betaTerrain, 0, GL11.GL_TEXTURE_WIDTH) != builtW
                 || org.lwjgl.opengl.GL45.glGetTextureLevelParameteri(betaTerrain, 0, GL11.GL_TEXTURE_HEIGHT) != builtH)) stale = true;
         if (stale) { frame++; return gridTexture; } // tiles moved: no copies until the grid is rebuilt
+        if (scanBase != null) scanAnimations(betaTerrain);
         // animated tiles (water, lava, fire, portal) are redrawn into the game atlas: copy them over on the GPU
-        if ((frame++ & 1) == 0 && copyCount > 0) {
+        // (every other frame; every 8th while it's still unknown which of the thousands of tiles animate)
+        if ((frame++ & (scanBase != null ? 7 : 1)) == 0 && copyCount > 0) {
             // a framebuffer blit, not glCopyImageSubData: the game atlas's internal format can differ from ours
             if (readFbo == 0) { readFbo = org.lwjgl.opengl.GL30.glGenFramebuffers(); drawFbo = org.lwjgl.opengl.GL30.glGenFramebuffers(); }
             int prevRead = GL11.glGetInteger(org.lwjgl.opengl.GL30.GL_READ_FRAMEBUFFER_BINDING);

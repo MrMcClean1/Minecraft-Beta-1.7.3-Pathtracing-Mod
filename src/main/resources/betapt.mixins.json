@@ -24,7 +24,9 @@
     "ScreenAccessor",
     "GameOptionsMixin",
     "WorldRendererMixin",
-    "EntityMoveMixin"
+    "EntityMoveMixin",
+    "TessellatorCaptureMixin",
+    "TessellatorAccessor"
   ],
   "injectors": {
     "defaultRequire": 1

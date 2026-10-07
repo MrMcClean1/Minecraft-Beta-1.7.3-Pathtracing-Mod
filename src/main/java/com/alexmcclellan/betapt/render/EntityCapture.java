@@ -99,6 +99,9 @@ public final class EntityCapture {
             if (entKey[e] != 0) centres.put(entKey[e], new double[]{cx, cy, cz});
         }
         lastCentres = centres;
+        java.util.HashMap<Integer, Integer> per = new java.util.HashMap<>();
+        for (int e = 0; e < entityCount; e++) if (entKey[e] != 0) per.merge(entKey[e], entCount[e], Integer::sum);
+        lastPerEntity = per;
         motionCount = entityCount;
         for (int i = 0; i < boxCount; i++) readyBoxes[i] = boxes[i];
         readyBoxCount = boxCount;
@@ -269,6 +272,9 @@ public final class EntityCapture {
     private static int lastBoxCount;
     public static float[] lastBoxes() { return lastBoxes; }
     public static int lastUploadedCount() { return lastBoxCount; }
+    private static java.util.Map<Integer, Integer> lastPerEntity = java.util.Map.of();
+    /** How many model boxes this entity gave the tracer in the last frame (0: not traced, Beta drew it). */
+    public static int boxesFor(net.minecraft.entity.Entity e) { return e == null ? 0 : lastPerEntity.getOrDefault(System.identityHashCode(e), 0); }
     public static int skinCount() { return skinCount; }
     /** Per box: which mob it belongs to (index into this frame's mob list), for the Vulkan tracer's motion. */
     public static int[] lastBoxEntity() { return lastBoxEntity; }
@@ -319,7 +325,9 @@ public final class EntityCapture {
         int layer = -1;
         int w = GL11.glGetTexLevelParameteri(GL11.GL_TEXTURE_2D, 0, GL11.GL_TEXTURE_WIDTH);
         int h = GL11.glGetTexLevelParameteri(GL11.GL_TEXTURE_2D, 0, GL11.GL_TEXTURE_HEIGHT);
-        if (w == SKIN_W && h == SKIN_H && skinCount < MAX_SKINS - 1) { // the last layer is the held item's
+        // any size: Beta maps a model's texture coordinates onto the whole texture, so a bigger one (an HD pack, the
+        // Aether's whale) is the same layout scaled up, and copySkin scales it back down to a layer
+        if (w > 0 && h > 0 && w <= 1024 && h <= 1024 && skinCount < MAX_SKINS - 1) { // the last layer is the held item's
             ensureSkinArray();
             layer = skinCount++;
             skinVersion++;
@@ -339,7 +347,12 @@ public final class EntityCapture {
         org.lwjgl.opengl.GL30.glFramebufferTexture2D(org.lwjgl.opengl.GL30.GL_READ_FRAMEBUFFER, org.lwjgl.opengl.GL30.GL_COLOR_ATTACHMENT0, GL11.GL_TEXTURE_2D, tex, 0);
         org.lwjgl.opengl.GL30.glBindFramebuffer(org.lwjgl.opengl.GL30.GL_DRAW_FRAMEBUFFER, skinDrawFbo);
         org.lwjgl.opengl.GL30.glFramebufferTextureLayer(org.lwjgl.opengl.GL30.GL_DRAW_FRAMEBUFFER, org.lwjgl.opengl.GL30.GL_COLOR_ATTACHMENT0, skinArray, 0, layer);
-        org.lwjgl.opengl.GL30.glBlitFramebuffer(0, 0, SKIN_W, SKIN_H, 0, 0, SKIN_W, SKIN_H, GL11.GL_COLOR_BUFFER_BIT, GL11.GL_NEAREST);
+        // the whole texture, scaled to a skin layer: HD packs and mods with bigger mob textures (the Aether's whale)
+        // keep the same layout at a higher resolution
+        int[] size = {org.lwjgl.opengl.GL45.glGetTextureLevelParameteri(tex, 0, GL11.GL_TEXTURE_WIDTH),
+                org.lwjgl.opengl.GL45.glGetTextureLevelParameteri(tex, 0, GL11.GL_TEXTURE_HEIGHT)};
+        int sw = size[0] > 0 ? size[0] : SKIN_W, sh = size[1] > 0 ? size[1] : SKIN_H;
+        org.lwjgl.opengl.GL30.glBlitFramebuffer(0, 0, sw, sh, 0, 0, SKIN_W, SKIN_H, GL11.GL_COLOR_BUFFER_BIT, GL11.GL_NEAREST);
         org.lwjgl.opengl.GL30.glBindFramebuffer(org.lwjgl.opengl.GL30.GL_READ_FRAMEBUFFER, prevRead);
         org.lwjgl.opengl.GL30.glBindFramebuffer(org.lwjgl.opengl.GL30.GL_DRAW_FRAMEBUFFER, prevDraw);
     }

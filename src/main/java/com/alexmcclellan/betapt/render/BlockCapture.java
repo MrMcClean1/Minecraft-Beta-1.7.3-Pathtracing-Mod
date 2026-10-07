@@ -1,0 +1,161 @@
+package com.alexmcclellan.betapt.render;
+
+import com.alexmcclellan.betapt.BetaPT;
+import com.alexmcclellan.betapt.mixin.TessellatorAccessor;
+import net.minecraft.block.Block;
+import net.minecraft.client.render.Tessellator;
+import net.minecraft.client.render.block.BlockRenderManager;
+
+import java.util.ArrayList;
+import java.util.List;
+
+/**
+ * Asks Beta's own block renderer to draw one block (at 0, 64, 0 in a pretend world, nothing around it) and listens
+ * to what it hands the Tessellator. Modded blocks with their own renderers (RedPower gates and lamps, IC2 resin,
+ * BuildCraft landmarks...) and blocks whose face textures only the renderer knows (Equivalent Exchange's Nova
+ * Catalyst) then trace as they look in Beta: each face's texture from the texture coordinates actually drawn, and
+ * the shape from pairs of opposite faces (a box is the space between a face and the one looking the other way).
+ * Nothing is drawn: the Tessellator's buffer is thrown away afterwards.
+ */
+public final class BlockCapture {
+    private BlockCapture() {}
+
+    /** Set while a block is being captured; TessellatorCaptureMixin then calls vertex(). */
+    public static boolean listening;
+    static String lastFailure = "";
+    private static float[] verts = new float[5 * 4096];
+    private static int count;
+
+    public static void vertex(double x, double y, double z, double u, double v) {
+        if (count * 5 + 5 > verts.length) { if (verts.length >= 5 * 65536) return; verts = java.util.Arrays.copyOf(verts, verts.length * 2); }
+        int o = count * 5;
+        verts[o] = (float) x; verts[o + 1] = (float) (y - 64); verts[o + 2] = (float) z; verts[o + 3] = (float) u; verts[o + 4] = (float) v;
+        count++;
+    }
+
+    /** What a capture found: a tile per Beta face (0 down, 1 up, 2 north, 3 south, 4 west, 5 east; -1 none) and boxes. */
+    public record Result(int[] faceTile, List<float[]> boxes, int quads) {}
+
+    /** Renders block b with metadata meta through Beta's renderer. Null if nothing came out or rendering failed. */
+    static Result capture(Block b, SingleBlockView view) {
+        Tessellator t = Tessellator.INSTANCE;
+        TessellatorAccessor acc = (TessellatorAccessor) t;
+        if (acc.betapt$isDrawing()) { lastFailure = "tessellator busy"; return null; } // someone is mid-draw: not now
+        count = 0;
+        lastFailure = "no vertices";
+        double[] bounds = {b.minX, b.minY, b.minZ, b.maxX, b.maxY, b.maxZ};
+        try {
+            t.startQuads();
+            listening = true;
+            new BlockRenderManager(worldFor(view)).render(b, 0, 64, 0);
+        } catch (Throwable e) {
+            lastFailure = e.toString() + " after " + count + " vertices";
+            count = 0; // a renderer that needs a real world (tile entities etc.): no capture
+        } finally {
+            listening = false;
+            try { acc.betapt$reset(); acc.betapt$setDrawing(false); } catch (Throwable ignored) {}
+            b.setBoundingBox((float) bounds[0], (float) bounds[1], (float) bounds[2], (float) bounds[3], (float) bounds[4], (float) bounds[5]);
+        }
+        int quads = count / 4;
+        if (quads == 0) return null;
+        int[] tile = {-1, -1, -1, -1, -1, -1};
+        float[] best = new float[6];
+        // axis-aligned quads by axis and direction: plane position and rectangle on the other two axes
+        List<float[]> faces = new ArrayList<>(); // {axis, dir(+1/-1), plane, a0, b0, a1, b1}
+        for (int q = 0; q < quads; q++) {
+            int o = q * 20;
+            float ax = verts[o + 5] - verts[o], ay = verts[o + 6] - verts[o + 1], az = verts[o + 7] - verts[o + 2];
+            float bx = verts[o + 15] - verts[o], by = verts[o + 16] - verts[o + 1], bz = verts[o + 17] - verts[o + 2];
+            float nx = ay * bz - az * by, ny = az * bx - ax * bz, nz = ax * by - ay * bx;
+            float len = (float) Math.sqrt(nx * nx + ny * ny + nz * nz);
+            if (len < 1e-6f) continue;
+            nx /= len; ny /= len; nz /= len;
+            int axis = Math.abs(nx) > 0.99f ? 0 : Math.abs(ny) > 0.99f ? 1 : Math.abs(nz) > 0.99f ? 2 : -1;
+            float n = axis == 0 ? nx : axis == 1 ? ny : nz;
+            int dir = n > 0 ? 1 : -1; // Beta winds its faces so this normal points out of the block
+            float u = 0, v = 0, lo0 = 1e9f, lo1 = 1e9f, hi0 = -1e9f, hi1 = -1e9f, plane = 0;
+            for (int k = 0; k < 4; k++) {
+                int p = o + k * 5;
+                u += verts[p + 3] / 4; v += verts[p + 4] / 4;
+                if (axis < 0) continue;
+                float c0 = verts[p + (axis == 0 ? 1 : 0)], c1 = verts[p + (axis == 2 ? 1 : 2)];
+                lo0 = Math.min(lo0, c0); hi0 = Math.max(hi0, c0); lo1 = Math.min(lo1, c1); hi1 = Math.max(hi1, c1);
+                plane = verts[p + axis];
+            }
+            if (axis < 0) continue;
+            int side = axis == 1 ? (dir < 0 ? 0 : 1) : axis == 2 ? (dir < 0 ? 2 : 3) : (dir < 0 ? 4 : 5);
+            float area = (hi0 - lo0) * (hi1 - lo1);
+            int tl = StationCompat.tileAtUV(u, v);
+            if (tl >= 0 && area > best[side]) { best[side] = area; tile[side] = tl; }
+            faces.add(new float[]{axis, dir, plane, lo0, lo1, hi0, hi1});
+        }
+        return new Result(tile, boxes(faces), quads);
+    }
+
+    private static net.minecraft.world.BlockView proxy;
+    private static boolean proxyTried;
+
+    /**
+     * StationAPI's renderer reads block states, not just IDs: the pretend world must also be one of its
+     * BlockStateViews. Built as a proxy so the mod still runs without StationAPI.
+     */
+    private static net.minecraft.world.BlockView worldFor(SingleBlockView view) {
+        if (!StationCompat.PRESENT) return view;
+        if (!proxyTried) {
+            proxyTried = true;
+            try {
+                Class<?> stateView = Class.forName("net.modificationstation.stationapi.api.world.BlockStateView");
+                Object air = ((java.util.function.Supplier<?>) Class.forName("net.modificationstation.stationapi.api.block.States").getField("AIR").get(null)).get();
+                proxy = (net.minecraft.world.BlockView) java.lang.reflect.Proxy.newProxyInstance(BlockCapture.class.getClassLoader(),
+                        new Class<?>[]{net.minecraft.world.BlockView.class, stateView}, (self, m, args) -> {
+                            if (m.getName().equals("getBlockState") && args != null && args.length == 3) {
+                                int x = (Integer) args[0], y = (Integer) args[1], z = (Integer) args[2];
+                                if (x != 0 || y != 64 || z != 0) return air;
+                                Block blk = view.id > 0 && view.id < Block.BLOCKS.length ? Block.BLOCKS[view.id] : null;
+                                return blk == null ? air : blk.getClass().getMethod("getDefaultState").invoke(blk);
+                            }
+                            if (m.isDefault()) return java.lang.reflect.InvocationHandler.invokeDefault(self, m, args);
+                            if (m.getDeclaringClass() == Object.class) return m.getName().equals("hashCode") ? System.identityHashCode(self) : m.getName().equals("equals") ? self == args[0] : "BlockCapture view";
+                            return m.invoke(view, args);
+                        });
+            } catch (Throwable t) {
+                BetaPT.LOGGER.warn("Block capture: no StationAPI block-state view ({})", t.toString());
+            }
+        }
+        return proxy != null ? proxy : view;
+    }
+
+    /** A box between each face and the nearest face looking the other way over the same rectangle. */
+    private static List<float[]> boxes(List<float[]> faces) {
+        List<float[]> out = new ArrayList<>();
+        for (float[] f : faces) {
+            if (f[1] < 0) continue; // start from the faces looking towards +axis (the box's far side)
+            float[] near = null;
+            for (float[] g : faces)
+                if (g[0] == f[0] && g[1] < 0 && g[2] < f[2] - 1e-4f && same(g, f) && (near == null || g[2] > near[2])) near = g;
+            if (near == null) continue;
+            int axis = (int) f[0];
+            float[] lo = new float[3], hi = new float[3];
+            lo[axis] = near[2]; hi[axis] = f[2];
+            int a0 = axis == 0 ? 1 : 0, a1 = axis == 2 ? 1 : 2;
+            lo[a0] = f[3]; hi[a0] = f[5]; lo[a1] = f[4]; hi[a1] = f[6];
+            float[] box = {lo[0], lo[1], lo[2], hi[0], hi[1], hi[2]};
+            boolean dup = false;
+            for (float[] b : out) { boolean eq = true; for (int i = 0; i < 6; i++) if (Math.abs(b[i] - box[i]) > 1e-3f) eq = false; if (eq) { dup = true; break; } }
+            if (!dup) out.add(box);
+        }
+        return out;
+    }
+
+    private static boolean same(float[] a, float[] b) {
+        for (int i = 3; i < 7; i++) if (Math.abs(a[i] - b[i]) > 1e-3f) return false;
+        return true;
+    }
+
+    static void log(int id, int meta, Block b, Result r) {
+        StringBuilder s = new StringBuilder();
+        if (r != null) for (float[] x : r.boxes) s.append(java.util.Arrays.toString(x));
+        BetaPT.LOGGER.info("capture {}:{} {} render {} -> {}", id, meta, b.getClass().getSimpleName(), b.getRenderType(),
+                r == null ? "nothing (" + lastFailure + ")" : r.quads + " quads, tiles " + java.util.Arrays.toString(r.faceTile) + ", boxes " + s);
+    }
+}

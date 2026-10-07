@@ -40,6 +40,10 @@ public final class BlockTable {
     private static final int INTS = 9; // info, 6 face textures, box count + first box, a constant tint colour
     public static final int MAX_BOXES = 12;
     private static final boolean DEBUG_TEXTURES = Boolean.getBoolean("betapt.debugTextures");
+    private static final boolean DEBUG_CAPTURE = Boolean.getBoolean("betapt.debugCapture");
+    /** betapt.captureBlocks=false turns BlockCapture off (falls back to texture numbers and class-name shapes). */
+    private static final boolean CAPTURE = !"false".equals(System.getProperty("betapt.captureBlocks"));
+    private static BlockCapture.Result captured; // the current block's capture, for partsFor
 
     // box conditions (see class comment)
     public static final int IF_ALWAYS = 0, IF_SAME_WEST = 1, IF_SAME_EAST = 2, IF_SAME_NORTH = 3, IF_SAME_SOUTH = 4,
@@ -132,6 +136,14 @@ public final class BlockTable {
                         raw[side] = tex[side];
                         tex[side] = StationCompat.terrainTile(b, tex[side]) & 0xFFFF;
                     }
+                    // modded blocks: what Beta's own renderer actually draws (BlockCapture) beats the texture numbers
+                    BlockCapture.Result cap = null;
+                    if ((id >= 97 || (DEBUG_CAPTURE && id == 1)) && CAPTURE) {
+                        cap = BlockCapture.capture(b, view);
+                        if (DEBUG_CAPTURE && meta == 0) BlockCapture.log(id, meta, b, cap);
+                        if (cap != null) for (int side = 0; side < 6; side++) if (cap.faceTile()[side] >= 0) tex[side] = cap.faceTile()[side] & 0xFFFF;
+                    }
+                    captured = cap;
                     if (DEBUG_TEXTURES && id >= 97 && meta == 0) {
                         String file = null;
                         try { file = String.valueOf(b.getClass().getMethod("getTextureFile").invoke(b)); } catch (Throwable ignored) {}
@@ -291,7 +303,29 @@ public final class BlockTable {
                 p.add(new Part(lo, hi, lo, hi, 1, hi, IF_JOINS_UP, -1));
                 return p;
             }
+            // the boxes Beta's renderer drew (opposite faces paired up), when there are a few and they aren't one full cube
+            java.util.List<float[]> solid = new java.util.ArrayList<>();
+            if (captured != null) for (float[] q : captured.boxes()) if (!billboard(q)) solid.add(q);
+            if (!solid.isEmpty()) {
+                java.util.List<float[]> bx = solid;
+                if (bx.size() > MAX_BOXES) { // too many parts: their outline instead
+                    float[] u = {1, 1, 1, 0, 0, 0};
+                    for (float[] q : bx) for (int i = 0; i < 3; i++) { u[i] = Math.min(u[i], q[i]); u[i + 3] = Math.max(u[i + 3], q[i + 3]); }
+                    bx = java.util.List.of(u);
+                }
+                for (float[] q : bx) p.add(new Part(clamp01(q[0]), clamp01(q[1]), clamp01(q[2]), clamp01(q[3]), clamp01(q[4]), clamp01(q[5])));
+                return p;
+            }
             if (cn.contains("Logic")) { p.add(new Part(0, 0, 0, 1, 2 / 16f, 1)); return p; } // RedPower gates: a flat plate
+            if (cn.equals("BlockEngine")) {
+                // BuildCraft engines are drawn by a model with its own texture files, nothing a block capture can see:
+                // base plate, trunk and piston plate in the engine's material (planks, cobblestone, iron)
+                int mat = meta == 1 ? 16 : meta == 2 ? 22 : 4;
+                p.add(new Part(0, 0, 0, 1, 0.25f, 1, IF_ALWAYS, mat));
+                p.add(new Part(0.3125f, 0.25f, 0.3125f, 0.6875f, 1, 0.6875f, IF_ALWAYS, 1));
+                p.add(new Part(0.0625f, 0.5f, 0.0625f, 0.9375f, 0.75f, 0.9375f, IF_ALWAYS, mat));
+                return p;
+            }
         }
         if (id == 90 || (id >= 97 && b instanceof net.minecraft.block.NetherPortalBlock) || (id >= 97 && b.getClass().getSimpleName().contains("Portal"))) {
             // nether portal (and modded portals like the Aether's): a thin pane, turned to match the frame it sits in (NetherPortalBlock)
@@ -301,6 +335,21 @@ public final class BlockTable {
         }
         p.add(new Part(boundsFor(b, id, meta, render, view)));
         return p;
+    }
+
+    private static float clamp01(float v) { return Math.max(0, Math.min(1, v)); }
+
+    /**
+     * Torch-like renderers draw flat pictures through the block (crossed planes with see-through pixels); paired up
+     * they look like thin slabs spanning the block. Such a slab: thin along x or z without touching the block's
+     * side, and running the block's full width the other way. Those are dropped; real plates and doors stay.
+     */
+    private static boolean billboard(float[] b) {
+        for (int thin = 0; thin <= 2; thin += 2) {
+            int other = 2 - thin;
+            if (b[thin + 3] - b[thin] < 0.2f && b[thin] > 0.01f && b[thin + 3] < 0.99f && b[other + 3] - b[other] > 0.99f) return true;
+        }
+        return false;
     }
 
     /** Half the width of an IC2 cable (BlockCable.getCableThickness when it has one), else 3/16. */
