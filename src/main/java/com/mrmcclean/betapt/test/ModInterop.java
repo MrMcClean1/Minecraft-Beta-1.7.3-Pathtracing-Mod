@@ -113,9 +113,21 @@ final class ModInterop {
         r.append("  block entity types: ").append(classToId.size()).append(", names claimed twice:").append(b.length() == 0 ? " none\n" : "\n" + b);
     }
 
+    /**
+     * A recipe's inputs and grid size. The game runs with obfuscation-neutral field names, so the fields are found by
+     * type: a shaped recipe has an ItemStack[] and its width and height as the first two ints; a shapeless one a List.
+     */
     private static Object field(Object o, String name) throws Exception {
-        for (Class<?> c = o.getClass(); c != null; c = c.getSuperclass())
-            try { Field f = c.getDeclaredField(name); f.setAccessible(true); return f.get(o); } catch (NoSuchFieldException ignored) {}
+        java.util.List<Field> ints = new java.util.ArrayList<>();
+        for (Class<?> c = o.getClass(); c != null && c != Object.class; c = c.getSuperclass())
+            for (Field f : c.getDeclaredFields()) {
+                if (java.lang.reflect.Modifier.isStatic(f.getModifiers())) continue;
+                f.setAccessible(true);
+                if (name.equals("input") && (f.getType() == ItemStack[].class || List.class.isAssignableFrom(f.getType()))) return f.get(o);
+                if (f.getType() == int.class) ints.add(f);
+            }
+        if (name.equals("width") && ints.size() >= 2) return ints.get(0).get(o);
+        if (name.equals("height") && ints.size() >= 2) return ints.get(1).get(o);
         return null;
     }
 
@@ -182,6 +194,25 @@ final class ModInterop {
                             .append(stack(po)).append(" (").append(prev[1]).append(")\n");
                 }
             } else seen.put(key, new Object[]{out, mod});
+        }
+        String dump = System.getProperty("betapt.dumpRecipes");
+        if (dump != null) { // -Dbetapt.dumpRecipes=<part of a mod file name>: every recipe that uses or makes that mod's items
+            StringBuilder d = new StringBuilder();
+            for (Object rec : list) {
+                ItemStack out = ((net.minecraft.recipe.CraftingRecipe) rec).getOutput();
+                Object in = field(rec, "input");
+                List<ItemStack> ins = new ArrayList<>();
+                if (in instanceof ItemStack[] a) { for (ItemStack s : a) ins.add(s); }
+                else if (in instanceof List<?> l) for (Object o : l) if (o instanceof ItemStack s) ins.add(s);
+                boolean hit = out != null && Item.ITEMS[out.itemId] != null && modOf(owner(Item.ITEMS[out.itemId])).contains(dump);
+                for (ItemStack s : ins) if (s != null && Item.ITEMS[s.itemId] != null && modOf(owner(Item.ITEMS[s.itemId])).contains(dump)) hit = true;
+                if (!hit) continue;
+                d.append(out == null ? "-" : out.count + "x " + stack(out)).append("  <=  ");
+                if (in instanceof ItemStack[]) d.append(field(rec, "width")).append('x').append(field(rec, "height")).append(' ');
+                for (ItemStack s : ins) d.append(stack(s)).append(" | ");
+                d.append('\n');
+            }
+            try { java.nio.file.Files.writeString(com.mrmcclean.betapt.config.BetaPTConfig.gameDir().resolve("betapt").resolve("recipes-" + dump + ".txt"), d.toString()); } catch (Exception ignored) {}
         }
         r.append("  crafting recipes: ").append(list.size()).append(' ').append(perMod).append('\n');
         r.append("  BuildCraft recipes by part: ").append(perPkg).append('\n');
