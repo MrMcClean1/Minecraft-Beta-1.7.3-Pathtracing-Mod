@@ -202,6 +202,7 @@ public final class ModTest {
             threeShots("lights-night", lightIds, true);
             steps.add(m -> report.append(lightsReport()));
         }
+        if (part("interop")) steps.add(m -> report.append(ModInterop.report(m))); // do the mods get in each other's way?
         if (part("dims")) steps.add(ModTest::dimensionsStart);
     }
 
