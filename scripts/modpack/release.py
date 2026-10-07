@@ -33,7 +33,8 @@ for line in open(os.path.join(PACK, "SOURCES.txt"), encoding="utf-8").read().spl
     SOURCES[name] = src
 LICENCES = {"StationAPI": "MIT", "apron": "MIT (patched copy, see below)", "aether": "MIT", "accessoryapi": "CC0-1.0",
             "mojangfixstationapi": "LGPL-3.0", "modmenu": "MIT", "InventoryTweaks": "MIT", "BlockHelper": "CC-BY-NC-SA-4.0",
-            "betterworldoptions": "MIT", "GlassConfigAPI": "CC0-1.0", "glass-networking": "MIT", "mod-remapping-api": "CC0-1.0"}
+            "betterworldoptions": "MIT", "GlassConfigAPI": "CC0-1.0", "glass-networking": "MIT", "mod-remapping-api": "CC0-1.0",
+            "Buildcraft": "MMPL-1.0.1", "NyaLib": "MIT", "UniWrench": "MIT", "ee-balance": "MIT (Beta PT Modpack)"}
 
 def licence(name):
     return next((v for k, v in LICENCES.items() if name.startswith(k)), "see the jar")
@@ -59,8 +60,8 @@ def credits(mod_files, title):
         out.append(f"| {name} | {v} | {authors} | {licence(base)} | {src} |")
     out += ["", "Apron is a modified copy (apron-3.5.0-betapt.jar): its compatibility fixes for mods that aren't in this pack",
             "are made optional so the game starts (patch-apron.py in the Beta PT source). Apron's MIT licence: licenses/Apron-LICENSE.txt.",
-            "", "Not included, downloaded on first launch (no clear licence to re-share): IndustrialCraft 2, BuildCraft,",
-            "RedPower, Equivalent Exchange and Twilight Forest, from the Internet Archive's Minecraft Beta 1.7.3 Mod Archive."]
+            "", "Not included, downloaded on first launch (no clear licence to re-share): IndustrialCraft 2, RedPower,",
+            "Equivalent Exchange and Twilight Forest, from the Internet Archive's Minecraft Beta 1.7.3 Mod Archive."]
     return "\n".join(out) + "\n"
 
 def instance_cfg(name, notes, mem, prelaunch=None):

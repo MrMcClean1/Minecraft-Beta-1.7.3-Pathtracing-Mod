@@ -2,13 +2,16 @@
 """Downloads the Beta PT modpack's mods (not kept in git) into ../../../modpack/<side>/ and writes
 SOURCES.txt there (file, size, where it came from).
   Modrinth mods: latest b1.7.3 Babric build, plus their required libraries.
-  Classic mods (IndustrialCraft 2, BuildCraft, RedPower): from the Internet Archive's Beta 1.7.3 mod archive;
+  Classic mods (IndustrialCraft 2, RedPower, Equivalent Exchange, Twilight Forest): from the Internet Archive's Beta 1.7.3 mod archive;
   they run on Babric through Apron (a ModLoader/Forge compatibility layer)."""
 import json, os, subprocess, sys, urllib.request, urllib.parse
 
 ROOT = os.path.abspath(os.path.join(os.path.dirname(__file__), "..", "..", "..", "modpack"))
 MODRINTH = ["stationapi", "apron", "aether-stapi", "accessory-api", "mojangfix-stationapi-edition", "modmenu-beta", "inventorytweaks",
-            "block-helper", "better-world-options"]
+            "block-helper", "better-world-options",
+            # BuildCraft: the StationAPI port (DanyGames2014, ralf2oo2; MMPL) runs on the client and the server, unlike
+            # the classic 2.1.1, which had no Babric server build. Pulls in NyaLib and UniWrench.
+            "buildcraft-stationapi"]
 # Left out: better-nether-beta 1.0.0-alpha-9 calls StationAPI's old EntityRegister event, which StationAPI 2.0
 # alpha.6 removed, so the game crashes at start.
 # Apron is saved patched (patch-apron.py): the original crashes at start in this pack, client and server.
@@ -17,9 +20,6 @@ CLIENT_ONLY = {"modmenu-beta", "inventorytweaks", "block-helper", "mojangfix-sta
 ARCH = "https://archive.org/download/minecraftbeta1.7.3modarchive/Minecraft%20Beta%201.7.3%20Mod%20Archive.zip/"
 CLASSIC = {  # file in the archive -> sides
     "IndustrialCraft%C2%B2_v1.00_b173.zip": "client",
-    "buildcraft-client-A-core-2.1.1_b173.zip": "client", "buildcraft-client-B-builders-2.1.1_b173.zip": "client",
-    "buildcraft-client-B-energy-2.1.1_b173.zip": "client", "buildcraft-client-B-factory-2.1.1_b173.zip": "client",
-    "buildcraft-client-B-transport-2.1.1_b173.zip": "client",
     "RedPowerCore-1.7.1_b173.zip": "client", "RedPowerLogic-1.7.1_b173.zip": "client", "RedPowerLighting-1.7.1_b173.zip": "client",
     "RedPowerWiring-1.7.1_b173.zip": "client", "RedPowerArray-1.7.1_b173.zip": "client",
     # Equivalent Exchange (Forge 3.55) and Twilight Forest 1.4 (needs ShockAhPI, which Apron provides).
@@ -75,6 +75,9 @@ def main():
                 todo.append((slug, side))
     for name, side in CLASSIC.items():
         save(side, urllib.parse.unquote(name), get(ARCH + name), "archive.org: " + ARCH + name, log)
+    # EE Balance, the pack's own Equivalent Exchange difficulty mod (modpack repo: pack-mod/), built beforehand
+    eb = os.path.join(os.path.dirname(__file__), "..", "..", "..", "modpack-repo", "pack-mod", "build", "libs", "ee-balance-1.0.0.jar")
+    if os.path.exists(eb): save("both", "ee-balance-1.0.0.jar", open(eb, "rb").read(), "Beta PT Modpack repo pack-mod/ (MIT)", log)
     with open(os.path.join(ROOT, "SOURCES.txt"), "w", encoding="utf-8") as f:
         f.write("side\tfile\tbytes\tsource\n" + "\n".join(log) + "\n")
     print("done:", ROOT)

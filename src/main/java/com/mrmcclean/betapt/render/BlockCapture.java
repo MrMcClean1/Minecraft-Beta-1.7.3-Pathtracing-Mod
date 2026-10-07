@@ -20,7 +20,7 @@ import java.util.List;
 public final class BlockCapture {
     private BlockCapture() {}
 
-    /** Set while a block is being captured; TessellatorCaptureMixin then calls vertex(). */
+    /** Set while a block is being captured (TessellatorCaptureMixin notes vertices; the buffer is read afterwards). */
     public static boolean listening;
     static String lastFailure = "";
     private static float[] verts = new float[5 * 4096];
@@ -31,6 +31,21 @@ public final class BlockCapture {
         int o = count * 5;
         verts[o] = (float) x; verts[o + 1] = (float) (y - 64); verts[o + 2] = (float) z; verts[o + 3] = (float) u; verts[o + 4] = (float) v;
         count++;
+    }
+
+    private static Boolean triangles;
+
+    /** Tessellator.TRIANGLE_MODE (Beta's first static boolean there): quads stored as triangle pairs. */
+    private static boolean triangleMode() {
+        if (triangles == null) {
+            triangles = true;
+            for (java.lang.reflect.Field f : Tessellator.class.getDeclaredFields())
+                if (java.lang.reflect.Modifier.isStatic(f.getModifiers()) && f.getType() == boolean.class) {
+                    try { f.setAccessible(true); triangles = f.getBoolean(null); } catch (Throwable ignored) {}
+                    break;
+                }
+        }
+        return triangles;
     }
 
     /** What a capture found: a tile per Beta face (0 down, 1 up, 2 north, 3 south, 4 west, 5 east; -1 none) and boxes. */
@@ -53,6 +68,26 @@ public final class BlockCapture {
             count = 0; // a renderer that needs a real world (tile entities etc.): no capture
         } finally {
             listening = false;
+            // Read back what the renderer put in the Tessellator's buffer. That holds both Beta-style blocks (vertex()
+            // calls) and StationAPI's model blocks, which copy whole quads in without going through vertex().
+            try {
+                if (count > 0 || lastFailure.equals("no vertices")) {
+                    int n = acc.betapt$vertexCount();
+                    int[] buf = acc.betapt$buffer();
+                    double ox = acc.betapt$xOffset(), oy = acc.betapt$yOffset(), oz = acc.betapt$zOffset();
+                    count = 0;
+                    // Beta stores each quad as two triangles (v0 v1 v2, v0 v2 v3) when TRIANGLE_MODE is on: 6 vertices
+                    boolean tri = triangleMode();
+                    int[] pick = tri ? new int[]{0, 1, 2, 5} : new int[]{0, 1, 2, 3};
+                    int per = tri ? 6 : 4;
+                    for (int q = 0; q + per <= n && (q + per) * 8 <= buf.length; q += per)
+                        for (int k : pick) {
+                            int o = (q + k) * 8;
+                            vertex(Float.intBitsToFloat(buf[o]) - ox, Float.intBitsToFloat(buf[o + 1]) - oy, Float.intBitsToFloat(buf[o + 2]) - oz,
+                                    Float.intBitsToFloat(buf[o + 3]), Float.intBitsToFloat(buf[o + 4]));
+                        }
+                }
+            } catch (Throwable ignored) {}
             try { acc.betapt$reset(); acc.betapt$setDrawing(false); } catch (Throwable ignored) {}
             b.setBoundingBox((float) bounds[0], (float) bounds[1], (float) bounds[2], (float) bounds[3], (float) bounds[4], (float) bounds[5]);
         }
