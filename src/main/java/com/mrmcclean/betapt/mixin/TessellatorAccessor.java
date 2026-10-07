@@ -11,4 +11,9 @@ public interface TessellatorAccessor {
     @Accessor("drawing") boolean betapt$isDrawing();
     @Accessor("drawing") void betapt$setDrawing(boolean value);
     @Invoker("reset") void betapt$reset();
+    @Accessor("buffer") int[] betapt$buffer();
+    @Accessor("vertexCount") int betapt$vertexCount();
+    @Accessor("xOffset") double betapt$xOffset();
+    @Accessor("yOffset") double betapt$yOffset();
+    @Accessor("zOffset") double betapt$zOffset();
 }
