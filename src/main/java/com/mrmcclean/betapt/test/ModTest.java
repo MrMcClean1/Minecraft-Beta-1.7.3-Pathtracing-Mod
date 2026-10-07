@@ -105,6 +105,8 @@ public final class ModTest {
         }
         if (state != State.RUNNING) return;
         PathTracer.INSTANCE.snapExposure = true;
+        keepAlive(mc);
+        holdMobs();
         if (wait > 0) { wait--; return; }
         Step s = steps.poll();
         if (s == null) { finish(mc); return; }
@@ -136,6 +138,10 @@ public final class ModTest {
         }
         report.append("Beta Path Tracer ").append(BetaPT.version).append(" modpack test, ").append(java.time.LocalDateTime.now()).append('\n');
         report.append("Window ").append(mc.displayWidth).append('x').append(mc.displayHeight).append('\n');
+        startPos = new double[]{mc.player.x, mc.player.y, mc.player.z, mc.player.yaw, mc.player.pitch};
+        startDim = mc.world.dimension.id;
+        startDimId = currentDimId(mc);
+        startTime = mc.world.getTime();
         savedHideHud = mc.options.hideHud;
         savedBob = mc.options.bobView;
         savedHand = mc.player.inventory.main[mc.player.inventory.selectedSlot];
@@ -163,11 +169,10 @@ public final class ModTest {
         List<Integer> items = new ArrayList<>();
         for (int id = 360; id < Item.ITEMS.length; id++) if (Item.ITEMS[id] != null && id != 2256 && id != 2257) items.add(id);
         for (int id : blocks) if (id < 256 && Item.ITEMS[id] != null) items.add(id);
-        for (String tok : BetaPTConfig.modtestOnly.split("[,; ]+")) // modtest.only=...,match=pipe: only blocks whose class name has that in it
-            if (tok.startsWith("match=")) {
-                String want = tok.substring(6);
-                blocks.removeIf(id -> !Block.BLOCKS[id].getClass().getSimpleName().toLowerCase(Locale.ROOT).contains(want));
-            }
+        List<String> wants = new ArrayList<>(); // modtest.only=...,match=pipe,match=lamp: only blocks whose class name has one of those in it
+        for (String tok : BetaPTConfig.modtestOnly.split("[,; ]+")) if (tok.startsWith("match=")) wants.add(tok.substring(6));
+        if (!wants.isEmpty())
+            blocks.removeIf(id -> wants.stream().noneMatch(w -> Block.BLOCKS[id].getClass().getSimpleName().toLowerCase(Locale.ROOT).contains(w)));
         if (BetaPTConfig.modtestQuick) { // smoke test on a slow machine: a little of everything
             SETTLE = 2; SETTLE_HAND = 1;
             blocks = new ArrayList<>(blocks.subList(0, Math.min(blocks.size(), PER_PAGE_X * PER_PAGE_Z)));
@@ -202,6 +207,7 @@ public final class ModTest {
             threeShots("lights-night", lightIds, true);
             steps.add(m -> report.append(lightsReport()));
         }
+        if (part("mobs")) steps.add(ModTest::mobsStart); // the mods' creatures, traced
         if (part("interop")) steps.add(m -> report.append(ModInterop.report(m))); // do the mods get in each other's way?
         if (part("dims")) steps.add(ModTest::dimensionsStart);
     }
@@ -540,6 +546,82 @@ public final class ModTest {
         savedLook = null;
     }
 
+    // ------------------------------------------------------------------ modded mobs
+
+    /** Mobs placed for the shots, held where they were put (they'd walk, fly or fall off the platform). */
+    private static final List<Object[]> held = new ArrayList<>(); // {entity, x, y, z}
+
+    private static void holdMobs() {
+        for (Object[] h : held) {
+            net.minecraft.entity.Entity e = (net.minecraft.entity.Entity) h[0];
+            e.setPositionAndAngles((Double) h[1], (Double) h[2], (Double) h[3], 180f, 0f);
+            e.velocityX = e.velocityY = e.velocityZ = 0;
+            e.fireTicks = 0;
+            if (e instanceof net.minecraft.entity.LivingEntity le) le.health = Math.max(le.health, 1);
+        }
+    }
+
+    /** Every mod's creatures (from Beta's entity list, which StationAPI fills), a page of 12 at a time, three shots each. */
+    @SuppressWarnings("unchecked")
+    private static void mobsStart(Minecraft mc) {
+        report.append("\nModded mobs (model boxes traced per mob, at noon; 0 = not traced, Beta draws it)\n");
+        List<Class<?>> mobs = new ArrayList<>();
+        try {
+            java.util.Map<Object, Object> byName = null;
+            for (java.lang.reflect.Field f : net.minecraft.entity.EntityRegistry.class.getDeclaredFields())
+                if (java.lang.reflect.Modifier.isStatic(f.getModifiers()) && java.util.Map.class.isAssignableFrom(f.getType())) { f.setAccessible(true); byName = (java.util.Map<Object, Object>) f.get(null); break; }
+            java.util.TreeMap<String, Class<?>> sorted = new java.util.TreeMap<>();
+            for (Object c : byName.values())
+                if (c instanceof Class<?> k && net.minecraft.entity.LivingEntity.class.isAssignableFrom(k) && !"Beta".equals(ModInterop.modOf(k))
+                        && !java.lang.reflect.Modifier.isAbstract(k.getModifiers())) sorted.put(ModInterop.modOf(k) + " " + k.getSimpleName(), k);
+            mobs.addAll(sorted.values());
+        } catch (Throwable t) {
+            report.append("  couldn't list the mods' entities: ").append(t).append('\n');
+        }
+        report.append("  found ").append(mobs.size()).append('\n');
+        final int per = 12;
+        for (int page = 0; page * per < mobs.size(); page++) {
+            final List<Class<?>> pg = mobs.subList(page * per, Math.min(mobs.size(), (page + 1) * per));
+            final String name = "mobs-" + (page + 1);
+            steps.add(m -> spawnMobs(m, pg));
+            threeShots(name, List.of(), false);
+            steps.add(m -> {
+                for (Object[] h : held) {
+                    net.minecraft.entity.Entity e = (net.minecraft.entity.Entity) h[0];
+                    report.append(String.format(Locale.ROOT, "  %-40s %-22s %3d boxes%n", e.getClass().getSimpleName(), ModInterop.modOf(e),
+                            com.mrmcclean.betapt.render.EntityCapture.boxesFor(e)));
+                }
+                clearMobs(m);
+            });
+        }
+    }
+
+    private static void clearMobs(Minecraft mc) {
+        for (Object[] h : held) ((net.minecraft.entity.Entity) h[0]).markDead();
+        held.clear();
+        mc.world.difficulty = 0;
+    }
+
+    private static void spawnMobs(Minecraft mc, List<Class<?>> classes) {
+        clearPage(mc);
+        clearMobs(mc);
+        holdTime = holdTime - holdTime % 24000 + 6000; // noon
+        mc.world.difficulty = 1; // peaceful would remove the hostile ones straight away (you're kept unhurt meanwhile)
+        for (int i = 0; i < classes.size(); i++) {
+            double x = baseX + (i % 4) * 3.5 + 0.5, z = baseZ + (i / 4) * 4.0 + 0.5, y = baseY;
+            try {
+                net.minecraft.entity.Entity e = (net.minecraft.entity.Entity) classes.get(i).getConstructor(net.minecraft.world.World.class).newInstance(mc.world);
+                e.setPositionAndAngles(x, y, z, 180f, 0f);
+                mc.world.spawnEntity(e);
+                held.add(new Object[]{e, x, (double) y, z});
+            } catch (Throwable t) {
+                report.append("  ").append(classes.get(i).getSimpleName()).append(": couldn't spawn: ").append(t.getCause() != null ? t.getCause() : t).append('\n');
+            }
+        }
+        look(mc, baseX + 1.5 * 3.5 + 0.5, baseY + 5.5, baseZ - 6.0, 0f, 30f);
+        wait = BetaPTConfig.modtestQuick ? 10 : 30;
+    }
+
     // ------------------------------------------------------------------ dimensions (StationAPI)
 
     private static void dimensionsStart(Minecraft mc) {
@@ -566,7 +648,7 @@ public final class ModTest {
             steps.add(m -> timing(m, dim + " Vulkan", true));
             steps.add(m -> timing(m, dim + " OpenGL", false));
         }
-        if (!dims.isEmpty()) steps.add(m -> switchTo(m, overworldId()));
+        if (!dims.isEmpty()) steps.add(m -> switchTo(m, startDimId != null ? startDimId : overworldId())); // home again
     }
 
     private static int lastDimId;
@@ -677,6 +759,35 @@ public final class ModTest {
     private static boolean savedHideHud, savedBob, savedHardwareRt;
     private static int savedHandMode, savedDifficulty;
 
+    private static double[] startPos;
+    private static int startDim;
+    private static Object startDimId;
+    private static long startTime;
+
+    /** The test moves you around in the air, through dimensions and at night: nothing may hurt you meanwhile. */
+    private static void keepAlive(Minecraft mc) {
+        if (mc.player == null) return;
+        mc.player.health = Math.max(mc.player.health, 20);
+        mc.player.fireTicks = 0;
+        mc.player.air = 300;
+        ((com.mrmcclean.betapt.mixin.EntityAccessor) mc.player).betapt$setFallDistance(0f);
+    }
+
+    /** StationAPI's identifier for the dimension you're in (for the trip home), or null. */
+    private static Object currentDimId(Minecraft mc) {
+        try {
+            Class<?> reg = Class.forName("net.modificationstation.stationapi.api.registry.DimensionRegistry");
+            Object inst = reg.getField("INSTANCE").get(null);
+            for (java.lang.reflect.Method m : reg.getMethods())
+                if (m.getName().equals("getId") && m.getParameterCount() == 1 && m.getParameterTypes()[0] == int.class) {
+                    Object r = m.invoke(inst, mc.world.dimension.id);
+                    if (r instanceof java.util.Optional<?> o) return o.orElse(null);
+                    return r;
+                }
+        } catch (Throwable ignored) {}
+        return null;
+    }
+
     private static void finish(Minecraft mc) {
         state = State.DONE;
         restoreLook();
@@ -692,8 +803,13 @@ public final class ModTest {
         mc.options.difficulty = savedDifficulty;
         if (mc.player != null) {
             mc.player.inventory.main[mc.player.inventory.selectedSlot] = savedHand;
-            if (mc.world.dimension.id == 0) mc.player.setPositionAndAngles(baseX + 0.5, baseY + 1.62, baseZ - 3.5, 0f, 20f); // on the platform
-            ((com.mrmcclean.betapt.mixin.EntityAccessor) mc.player).betapt$setFallDistance(0f);
+            // back where you were when the test started, unhurt
+            if (startPos != null && mc.world.dimension.id == startDim)
+                mc.player.setPositionAndAngles(startPos[0], startPos[1], startPos[2], (float) startPos[3], (float) startPos[4]);
+            else if (mc.world.dimension.id == 0) mc.player.setPositionAndAngles(baseX + 0.5, baseY + 1.62, baseZ - 3.5, 0f, 20f); // on the platform
+            mc.player.velocityX = mc.player.velocityY = mc.player.velocityZ = 0;
+            keepAlive(mc);
+            mc.world.setTime(startTime); // the time of day you started at (the test holds noon and midnight)
         }
         try {
             WRITER.submit(() -> {}).get(60, java.util.concurrent.TimeUnit.SECONDS);
