@@ -39,10 +39,13 @@ public final class BlockTable {
     private static final int ENTRIES = StationCompat.MAX_ID * 16; // 4096 IDs (StationAPI's modded blocks are 256 and up) x 16 metadata
     private static final int INTS = 9; // info, 6 face textures, box count + first box, a constant tint colour
     public static final int MAX_BOXES = 12;
+    private static final boolean DEBUG_TEXTURES = Boolean.getBoolean("betapt.debugTextures");
 
     // box conditions (see class comment)
     public static final int IF_ALWAYS = 0, IF_SAME_WEST = 1, IF_SAME_EAST = 2, IF_SAME_NORTH = 3, IF_SAME_SOUTH = 4,
-            IF_SAME_EAST_OR_WEST = 5, IF_NOT_SAME_EAST_OR_WEST = 6;
+            IF_SAME_EAST_OR_WEST = 5, IF_NOT_SAME_EAST_OR_WEST = 6,
+            // pipes and cables: an arm toward a neighbour they'd join (the same block, a modded block, a chest or furnace)
+            IF_JOINS_WEST = 7, IF_JOINS_EAST = 8, IF_JOINS_NORTH = 9, IF_JOINS_SOUTH = 10, IF_JOINS_DOWN = 11, IF_JOINS_UP = 12;
 
     /**
      * One box: corners, when it applies, an optional texture tile, and optionally a tilt.
@@ -99,7 +102,7 @@ public final class BlockTable {
             Block b = id < nBlocks ? Block.BLOCKS[id] : null;
             for (int meta = 0; meta < 16; meta++) {
                 int shape = AIR, tint = TINT_NONE, tintMask = 0, flags = 0, constTint = 0xFFFFFF;
-                int[] tex = new int[6];
+                int[] tex = new int[6], raw = new int[6];
                 java.util.List<Part> parts = java.util.List.of(new Part(0, 0, 0, 1, 1, 1));
                 if (b != null && id != 0) {
                     counted++;
@@ -126,7 +129,14 @@ public final class BlockTable {
                             }
                         }
                         // modded blocks: their own texture sheet's index -> the tile in our grid (StationCompat)
+                        raw[side] = tex[side];
                         tex[side] = StationCompat.terrainTile(b, tex[side]) & 0xFFFF;
+                    }
+                    if (DEBUG_TEXTURES && id >= 97 && meta == 0) {
+                        String file = null;
+                        try { file = String.valueOf(b.getClass().getMethod("getTextureFile").invoke(b)); } catch (Throwable ignored) {}
+                        BetaPT.LOGGER.info("texdebug {} {} render {} file {} raw {} mapped {} meta-tex {}", id, b.getClass().getName(), render, file,
+                                java.util.Arrays.toString(raw), java.util.Arrays.toString(tex), b.getTexture(2, 0));
                     }
                     if (shape == CUBE) {
                         parts = partsFor(b, id, meta, render, view);
@@ -139,7 +149,7 @@ public final class BlockTable {
                         if (id == 8 || id == 9) flags |= FLAG_TRANSLUCENT;
                     }
                     if (id == 79) flags |= FLAG_TRANSLUCENT; // ice
-                    if (id >= 97 && shape == CUBE) { // a modded see-through block Beta blends (Aether's quicksoil glass, aerogel)
+                    if (id >= 97 && (shape == CUBE || shape == BOX)) { // a modded see-through block Beta blends (Aether's quicksoil glass, aerogel)
                         try { if (b.getRenderLayer() == 1) flags |= FLAG_TRANSLUCENT; } catch (Throwable ignored) {}
                     }
                     if (render == 2) flags |= FLAG_BOX_UV;   // torches: texture centred on the stick
@@ -265,13 +275,43 @@ public final class BlockTable {
             }
             default -> {}
         }
-        if (id == 90) { // nether portal: a thin pane, turned to match the frame it sits in (NetherPortalBlock)
+        if (id >= 97 && render > 17) { // a modded block with its own renderer: a few common shapes by class name
+            String cn = b.getClass().getSimpleName();
+            float h = 0;
+            if (cn.contains("Pipe") || cn.equals("BlockFrame")) h = 0.25f;        // BuildCraft pipes and quarry frames: 4/16 to 12/16
+            else if (cn.contains("Cable")) h = cableHalfWidth(b, meta);            // IC2 cables: thickness by type
+            if (h > 0) {
+                float lo = 0.5f - h, hi = 0.5f + h;
+                p.add(new Part(lo, lo, lo, hi, hi, hi));
+                p.add(new Part(0, lo, lo, lo, hi, hi, IF_JOINS_WEST, -1));
+                p.add(new Part(hi, lo, lo, 1, hi, hi, IF_JOINS_EAST, -1));
+                p.add(new Part(lo, lo, 0, hi, hi, lo, IF_JOINS_NORTH, -1));
+                p.add(new Part(lo, lo, hi, hi, hi, 1, IF_JOINS_SOUTH, -1));
+                p.add(new Part(lo, 0, lo, hi, lo, hi, IF_JOINS_DOWN, -1));
+                p.add(new Part(lo, hi, lo, hi, 1, hi, IF_JOINS_UP, -1));
+                return p;
+            }
+            if (cn.contains("Logic")) { p.add(new Part(0, 0, 0, 1, 2 / 16f, 1)); return p; } // RedPower gates: a flat plate
+        }
+        if (id == 90 || (id >= 97 && b instanceof net.minecraft.block.NetherPortalBlock) || (id >= 97 && b.getClass().getSimpleName().contains("Portal"))) {
+            // nether portal (and modded portals like the Aether's): a thin pane, turned to match the frame it sits in (NetherPortalBlock)
             p.add(new Part(0, 0, 0.375f, 1, 1, 0.625f, IF_SAME_EAST_OR_WEST, -1));
             p.add(new Part(0.375f, 0, 0, 0.625f, 1, 1, IF_NOT_SAME_EAST_OR_WEST, -1));
             return p;
         }
         p.add(new Part(boundsFor(b, id, meta, render, view)));
         return p;
+    }
+
+    /** Half the width of an IC2 cable (BlockCable.getCableThickness when it has one), else 3/16. */
+    private static float cableHalfWidth(Block b, int meta) {
+        for (java.lang.reflect.Method m : b.getClass().getMethods())
+            if (m.getName().toLowerCase(java.util.Locale.ROOT).contains("thickness") && m.getParameterCount() == 1 && m.getParameterTypes()[0] == int.class)
+                try {
+                    Object r = m.invoke(java.lang.reflect.Modifier.isStatic(m.getModifiers()) ? null : b, meta);
+                    if (r instanceof Number n && n.floatValue() > 0 && n.floatValue() <= 1) return n.floatValue() / 2;
+                } catch (Throwable ignored) {}
+        return 3 / 16f;
     }
 
     /**
