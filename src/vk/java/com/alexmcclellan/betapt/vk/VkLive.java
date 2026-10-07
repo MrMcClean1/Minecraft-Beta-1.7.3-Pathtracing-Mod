@@ -275,6 +275,47 @@ public final class VkLive extends VkBase {
         }
     }
 
+    // animated atlas tiles waiting to go up with the next frame (setTiles), and the staging buffer they go through
+    private int[] tileRects, tilePx;
+    private long[] tileStaging;
+    private long tileStagingSize;
+
+    /** Animated tiles (water, lava, portals...): rects as x, y, w, h in atlas pixels, then ARGB pixels tile after tile. */
+    public void setTiles(int[] rects, int[] argb) {
+        tileRects = rects;
+        tilePx = argb;
+    }
+
+    /** Records this frame's tile copies into the atlas (called after waitFrame, so the staging buffer is free). */
+    private void uploadTiles(VkCommandBuffer cb, MemoryStack stack) {
+        int[] rects = tileRects, argb = tilePx;
+        tileRects = null; tilePx = null;
+        if (rects == null || argb == null || rects.length == 0) return;
+        long bytes = (long) argb.length * 4;
+        if (tileStaging == null || tileStagingSize < bytes) {
+            if (tileStaging != null) freeBuffer(tileStaging);
+            tileStaging = hostBuffer(bytes, VK_BUFFER_USAGE_TRANSFER_SRC_BIT);
+            tileStagingSize = bytes;
+        }
+        ByteBuffer px = MemoryUtil.memByteBuffer(map(tileStaging), (int) bytes);
+        for (int c : argb) px.put((byte) (c >> 16)).put((byte) (c >> 8)).put((byte) c).put((byte) (c >>> 24));
+        unmap(tileStaging);
+        int n = rects.length / 4;
+        VkBufferImageCopy.Buffer regions = VkBufferImageCopy.calloc(n, stack);
+        long off = 0;
+        for (int i = 0; i < n; i++) {
+            int x = rects[i * 4], y = rects[i * 4 + 1], w = rects[i * 4 + 2], h = rects[i * 4 + 3];
+            regions.get(i).bufferOffset(off).imageSubresource(r -> r.aspectMask(VK_IMAGE_ASPECT_COLOR_BIT).layerCount(1))
+                    .imageOffset(o -> o.set(x, y, 0)).imageExtent(e -> e.width(w).height(h).depth(1));
+            off += (long) w * h * 4;
+        }
+        imageBarrier(cb, atlasImage, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, VK_ACCESS_SHADER_READ_BIT,
+                VK_ACCESS_TRANSFER_WRITE_BIT, VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT, VK_PIPELINE_STAGE_TRANSFER_BIT);
+        vkCmdCopyBufferToImage(cb, tileStaging[0], atlasImage, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, regions);
+        imageBarrier(cb, atlasImage, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL, VK_ACCESS_TRANSFER_WRITE_BIT,
+                VK_ACCESS_SHADER_READ_BIT, VK_PIPELINE_STAGE_TRANSFER_BIT, VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT);
+    }
+
     /** The mob skins, ARGB, 64 x 32 per layer, layers one after the other (EntityCapture's skin array). */
     public void setSkins(int[] argb, int layers) {
         waitFrame();
@@ -666,6 +707,7 @@ public final class VkLive extends VkBase {
                         VK_PIPELINE_STAGE_ACCELERATION_STRUCTURE_BUILD_BIT_KHR | VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT, 0, built, null, null);
             }
             writeChunkTable();
+            uploadTiles(cb, stack);
             ByteBuffer p = MemoryUtil.memByteBuffer(map(params), 256);
             for (int i = 0; i < 44; i++) p.putFloat(i * 4, f[i]);
             for (int i = 0; i < Math.min(iv.length, 12); i++) p.putInt(176 + i * 4, iv[i]);
@@ -828,6 +870,7 @@ public final class VkLive extends VkBase {
             for (int s = 0; s < SLOTS; s++) dropChunk(s);
             for (long[] r : retired) if (r.length >= 6) vkDestroyAccelerationStructureKHR(device, r[4], null);
             retired.clear();
+            if (tileStaging != null) { freeBuffer(tileStaging); tileStaging = null; }
             if (tlas != null) vkDestroyAccelerationStructureKHR(device, tlas[2], null);
             if (queries != 0) vkDestroyQueryPool(device, queries, null);
             if (pool != 0) vkDestroyDescriptorPool(device, pool, null);

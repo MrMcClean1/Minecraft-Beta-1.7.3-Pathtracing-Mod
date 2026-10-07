@@ -121,7 +121,7 @@ public final class VkBridge {
     // ------------------------------------------------------------------ M8c live tracer
 
     private static Object live;
-    private static Method mTrace, mSetChunk, mDropChunk, mTextures, mClose, mInfo, mSetMobs, mSetSkins;
+    private static Method mTrace, mSetChunk, mDropChunk, mTextures, mClose, mInfo, mSetMobs, mSetSkins, mSetTiles;
     private static int sentSkins;
     private static int liveW, liveH;
     private static final int[] sentVersion = new int[VoxelWorld.SLOTS * VoxelWorld.SLOTS];
@@ -186,6 +186,8 @@ public final class VkBridge {
                     mInfo = c.getMethod("info");
                     mSetMobs = c.getMethod("setMobs", float[].class, int.class, int[].class);
                     mSetSkins = c.getMethod("setSkins", int[].class, int.class);
+                    mSetTiles = c.getMethod("setTiles", int[].class, int[].class);
+                    AnimatedTiles.reset();
                     liveW = w; liveH = h;
                     java.util.Arrays.fill(sentVersion, -1);
                     sentSkins = 0;
@@ -210,6 +212,8 @@ public final class VkBridge {
                 }
                 chunksSent = sent;
                 liveSendMs = (System.nanoTime() - t0) / 1e6;
+                int[][] tiles = AnimatedTiles.poll(mc); // water, lava, portals: keep Vulkan's copy of the atlas moving
+                if (tiles != null) mSetTiles.invoke(live, tiles[0], tiles[1]);
                 liveGpuMs = (Double) mTrace.invoke(live, params, iparams, lights);
                 @SuppressWarnings("unchecked")
                 Map<String, Object> info = (Map<String, Object>) mInfo.invoke(live);

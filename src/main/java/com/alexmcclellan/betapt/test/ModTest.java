@@ -163,6 +163,11 @@ public final class ModTest {
         List<Integer> items = new ArrayList<>();
         for (int id = 360; id < Item.ITEMS.length; id++) if (Item.ITEMS[id] != null && id != 2256 && id != 2257) items.add(id);
         for (int id : blocks) if (id < 256 && Item.ITEMS[id] != null) items.add(id);
+        for (String tok : BetaPTConfig.modtestOnly.split("[,; ]+")) // modtest.only=...,match=pipe: only blocks whose class name has that in it
+            if (tok.startsWith("match=")) {
+                String want = tok.substring(6);
+                blocks.removeIf(id -> !Block.BLOCKS[id].getClass().getSimpleName().toLowerCase(Locale.ROOT).contains(want));
+            }
         if (BetaPTConfig.modtestQuick) { // smoke test on a slow machine: a little of everything
             SETTLE = 2; SETTLE_HAND = 1;
             blocks = new ArrayList<>(blocks.subList(0, Math.min(blocks.size(), PER_PAGE_X * PER_PAGE_Z)));
@@ -174,11 +179,15 @@ public final class ModTest {
         BetaPT.LOGGER.info("Modpack test: {} blocks, {} lights, {} items", blocks.size(), lights.size(), items.size());
 
         steps.add(m -> clearArea(m, 0));
+        if (!part("gallery")) { blocks.clear(); report.append("modtest.only=").append(BetaPTConfig.modtestOnly).append('\n'); }
+        if (!part("lights")) lights.clear();
+        if (part("gallery") || part("parity")) {
         // page 0: Beta's own blocks, as a reference (they should match between the renderers)
         final List<Integer> reference = List.of(1, 2, 3, 4, 5, 12, 13, 17, 18, 20, 24, 35, 41, 42, 45, 47, 48, 49, 57, 79, 80, 82, 87, 89);
         steps.add(m -> placePage(m, reference));
         threeShots("gallery-0-vanilla", reference, false);
-        steps.add(ModTest::parityStart); // the Path Tracer menu, presets and keys, with the reference blocks in view
+        if (part("parity")) steps.add(ModTest::parityStart); // the Path Tracer menu, presets and keys, with the reference blocks in view
+        }
         for (int p = 0; p * PER_PAGE_X * PER_PAGE_Z < blocks.size(); p++) {
             List<Integer> page = blocks.subList(p * PER_PAGE_X * PER_PAGE_Z, Math.min(blocks.size(), (p + 1) * PER_PAGE_X * PER_PAGE_Z));
             final int pageNo = p + 1;
@@ -186,14 +195,30 @@ public final class ModTest {
             steps.add(m -> placePage(m, ids));
             threeShots("gallery-" + pageNo, ids, false);
         }
-        steps.add(m -> report.append(galleryReport()));
+        if (!blocks.isEmpty()) steps.add(m -> report.append(galleryReport()));
         if (!lights.isEmpty()) {
             final List<Integer> lightIds = lights;
             steps.add(m -> placeLights(m, lightIds));
             threeShots("lights-night", lightIds, true);
             steps.add(m -> report.append(lightsReport()));
         }
-        steps.add(ModTest::dimensionsStart);
+        if (part("dims")) steps.add(ModTest::dimensionsStart);
+    }
+
+    /** modtest.only can name dimensions too, e.g. "dims,dim=twilight": only those whose id contains the text. */
+    private static boolean dimWanted(String id) {
+        boolean any = false;
+        for (String s : BetaPTConfig.modtestOnly.split("[,; ]+"))
+            if (s.startsWith("dim=")) { any = true; if (id.toLowerCase(Locale.ROOT).contains(s.substring(4))) return true; }
+        return !any;
+    }
+
+    /** True if this part of the test runs (modtest.only lists the parts; empty = all). */
+    private static boolean part(String name) {
+        String only = BetaPTConfig.modtestOnly;
+        if (only.isEmpty()) return true;
+        for (String s : only.split("[,; ]+")) if (s.equals(name)) return true;
+        return false;
     }
 
     /** Beta's renderer, then the OpenGL tracer, then Vulkan: same view, each settled before the shot. */
@@ -472,11 +497,14 @@ public final class ModTest {
 
     private static void parityStart(Minecraft mc) {
         report.append("\nFeatures (should match the vanilla mod)\n");
-        StringBuilder clash = new StringBuilder();
-        for (net.minecraft.client.option.KeyBinding k : mc.options.allKeys)
-            if (k.code >= org.lwjgl.input.Keyboard.KEY_F7 && k.code <= org.lwjgl.input.Keyboard.KEY_F10)
-                clash.append(' ').append(k.translationKey).append('=').append(org.lwjgl.input.Keyboard.getKeyName(k.code));
-        report.append("  other key bindings on F7-F10:").append(clash.length() == 0 ? " none" : clash.toString()).append('\n');
+        StringBuilder where = new StringBuilder(), clash = new StringBuilder();
+        for (net.minecraft.client.option.KeyBinding mine : com.alexmcclellan.betapt.config.BetaPTKeys.ALL) {
+            where.append(' ').append(mine.translationKey).append('=').append(org.lwjgl.input.Keyboard.getKeyName(mine.code)).append(';');
+            for (net.minecraft.client.option.KeyBinding k : mc.options.allKeys)
+                if (k != mine && k.code == mine.code) clash.append(' ').append(k.translationKey).append(" shares ").append(org.lwjgl.input.Keyboard.getKeyName(k.code)).append(';');
+        }
+        report.append("  our keys:").append(where).append('\n');
+        report.append("  clashes with other mods:").append(clash.length() == 0 ? " none" : clash + " PROBLEM").append('\n');
         PathTracer pt = PathTracer.INSTANCE;
         savedLook = new float[]{pt.realism, pt.brightness, pt.cloudShadows, pt.entityShadows ? 1 : 0, pt.heldLights, pt.handMode,
                 pt.particleLight ? 1 : 0, pt.denoiserMode, pt.reflections, pt.bounces, pt.denoise ? 1 : 0};
@@ -521,7 +549,7 @@ public final class ModTest {
             Object inst = reg.getField("INSTANCE").get(null);
             for (Object id : (java.util.Set<?>) reg.getMethod("getIds").invoke(inst)) {
                 String s = id.toString();
-                if (!s.equals("minecraft:overworld")) dims.add(id);
+                if (!s.equals("minecraft:overworld") && dimWanted(s)) dims.add(id);
             }
         } catch (Throwable t) {
             report.append("  couldn't list StationAPI's dimensions: ").append(t).append('\n');
@@ -532,7 +560,7 @@ public final class ModTest {
         for (Object dim : dims) {
             String n = dim.toString().replace(':', '-');
             steps.add(m -> switchTo(m, dim));
-            steps.add(m -> { if (m.world.dimension.id != lastDimId) arrived(m, dim); else report.append("  ").append(dim).append(": didn't switch\n"); });
+            steps.add(m -> { if (m.world.dimension.id != lastDimId) arrived(m, dim, 0); else report.append("  ").append(dim).append(": didn't switch\n"); });
             threeShots("dim-" + n, List.of(), false);
             steps.add(m -> timing(m, dim + " Vulkan", true));
             steps.add(m -> timing(m, dim + " OpenGL", false));
@@ -567,7 +595,7 @@ public final class ModTest {
         wait = BetaPTConfig.modtestQuick ? 10 : 120; // new world: chunks generate, then the tracer reads them
     }
 
-    private static void arrived(Minecraft mc, Object dim) {
+    private static void arrived(Minecraft mc, Object dim, int tries) {
         int x = (int) Math.floor(mc.player.x), z = (int) Math.floor(mc.player.z);
         int top = 0, standX = x, standZ = z;
         // somewhere to stand within 64 blocks (the Aether is mostly sky, the Nether has a roof): scanning down from
@@ -581,11 +609,41 @@ public final class ModTest {
                         if (mc.world.getBlockId(x + dx, y, z + dz) == 0 && mc.world.getBlockId(x + dx, y + 1, z + dz) == 0
                                 && mc.world.getBlockId(x + dx, y - 1, z + dz) != 0) { top = y - 1; standX = x + dx; standZ = z + dz; break search; }
                 }
+        if (top == 0 && tries < 15) {
+            // nothing to stand on yet: the dimension may still be generating (Twilight Forest is slow). Wait and look again.
+            steps.addFirst(m -> arrived(m, dim, tries + 1));
+            wait = 40;
+            return;
+        }
+        if (top == 0) report.append("  ").append(dim).append(": NO GROUND within 64 blocks after ").append(tries).append(" tries. ").append(worldDiag(mc)).append('\n');
+        else if (tries > 0) report.append("  ").append(dim).append(": ground appeared after ").append(tries).append(" extra waits\n");
         x = standX; z = standZ;
         int y = top > 0 ? top + 1 : 80;
         look(mc, x + 0.5, y + 1.62 + 2, z + 0.5, 30f, 20f); // two blocks up, looking a little down
-        report.append(String.format(Locale.ROOT, "  %s: arrived at %d %d %d (ground at %d)%n", dim, x, y, z, top));
+        report.append(String.format(Locale.ROOT, "  %s: arrived at %d %d %d (ground at %d; %s)%n", dim, x, y, z, top, worldDiag(mc)));
         wait = BetaPTConfig.modtestQuick ? 3 : 60;
+    }
+
+    /** What the world looks like when there's no ground: which generator, and is the player's chunk loaded and empty. */
+    private static String worldDiag(Minecraft mc) {
+        StringBuilder b = new StringBuilder();
+        try {
+            b.append("dimension ").append(mc.world.dimension.getClass().getName());
+            for (Class<?> c = mc.world.getClass(); c != null; c = c.getSuperclass())
+                for (java.lang.reflect.Field f : c.getDeclaredFields())
+                    if (f.getType() == net.minecraft.world.chunk.ChunkSource.class) {
+                        f.setAccessible(true);
+                        Object src = f.get(mc.world);
+                        b.append(", chunks from ").append(src == null ? "null" : src.getClass().getName());
+                    }
+            int px = (int) Math.floor(mc.player.x), pz = (int) Math.floor(mc.player.z);
+            net.minecraft.world.chunk.Chunk ch = mc.world.getChunkFromPos(px, pz);
+            int solid = 0;
+            for (int i = 0; i < 16; i++) for (int k = 0; k < 16; k++) for (int y = 0; y < 128; y++)
+                if (mc.world.getBlockId((px & ~15) + i, y, (pz & ~15) + k) != 0) solid++;
+            b.append(", player's chunk ").append(ch == null ? "null" : ch.getClass().getSimpleName()).append(" with ").append(solid).append(" non-air blocks");
+        } catch (Throwable t) { b.append(" (diag failed: ").append(t).append(')'); }
+        return b.toString();
     }
 
     private static final List<Double> times = new ArrayList<>();

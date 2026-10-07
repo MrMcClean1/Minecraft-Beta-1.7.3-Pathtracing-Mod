@@ -99,6 +99,15 @@ uint voxel(ivec3 b) { // b relative to uCamBlock
     if (w.y < 0 || w.y >= 128 || !chunkLoaded(w)) return 0u;
     return texelFetch(uVoxels, ivec3(w.x & (SIZE - 1), w.y, w.z & (SIZE - 1)), 0).r;
 }
+// Pipes and cables (box conditions 7-12): an arm toward a neighbour it would join (the same block, a modded
+// block such as a machine or another pipe, or a chest, furnace or dispenser). 7 west, 8 east, 9 north, 10 south, 11 down, 12 up.
+bool joins(uint n, uint id) { return n != 0u && (n == id || n >= 97u || n == 23u || n == 54u || n == 61u || n == 62u); }
+bool armOk(uint cond, ivec3 c, uint id) {
+    ivec3 d = cond == 7u ? ivec3(-1, 0, 0) : cond == 8u ? ivec3(1, 0, 0) : cond == 9u ? ivec3(0, 0, -1)
+            : cond == 10u ? ivec3(0, 0, 1) : cond == 11u ? ivec3(0, -1, 0) : ivec3(0, 1, 0);
+    return joins(voxel(c + d) & 4095u, id);
+}
+
 vec4 atlas(uint tile, vec2 uv) {
     ivec2 t = ivec2(int(tile & 15u), int(tile >> 4)) * uTileSize;
     ivec2 px = t + clamp(ivec2(floor(uv * float(uTileSize))), ivec2(0), ivec2(uTileSize - 1));
@@ -356,7 +365,7 @@ Hit trace(vec3 o, vec3 d, float maxT, bool primary) {
                         bool ok = cond == 1u ? w : cond == 2u ? e
                                 : cond == 3u ? (voxel(cell + ivec3(0, 0, -1)) & 4095u) == id
                                 : cond == 4u ? (voxel(cell + ivec3(0, 0, 1)) & 4095u) == id
-                                : cond == 5u ? (w || e) : !(w || e);
+                                : cond == 5u ? (w || e) : cond == 6u ? !(w || e) : armOk(cond, cell, id);
                         if (!ok) continue;
                     }
                     vec3 lo3 = a.xyz, hi3 = blockBox[base + 1u].xyz;

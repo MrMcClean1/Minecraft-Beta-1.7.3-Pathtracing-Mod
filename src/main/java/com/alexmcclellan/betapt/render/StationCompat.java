@@ -220,6 +220,14 @@ public final class StationCompat {
         }
     }
 
+    /** The animated tiles in our grid (water, lava, fire, portals, modded ones): x, y per tile, gridTile pixels square. */
+    public static int[] animatedTiles() {
+        if (gridTexture == 0 || stale) return new int[0];
+        int[] out = new int[copyCount * 2];
+        for (int i = 0; i < copyCount; i++) { out[i * 2] = copies[i * 4 + 2]; out[i * 2 + 1] = copies[i * 4 + 3]; }
+        return out;
+    }
+
     /** The terrain texture the tracer should sample: our grid with StationAPI, Beta's terrain.png otherwise. */
     public static int terrainTexture(int betaTerrain) {
         if (gridTexture == 0) return betaTerrain;

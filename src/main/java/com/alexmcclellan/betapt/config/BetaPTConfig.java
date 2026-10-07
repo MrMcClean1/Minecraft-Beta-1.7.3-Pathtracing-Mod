@@ -33,6 +33,8 @@ public final class BetaPTConfig {
     public static boolean autotestMpOnly = false;
     /** The modpack test (test/ModTest): every modded block, item, light and dimension. */
     public static boolean modtest = false, modtestQuit = false, modtestQuick = false;
+    /** modtest.only: run just some parts of the modpack test, e.g. "dims" or "gallery,lights" (empty = everything) */
+    public static String modtestOnly = "";
     /** false: the multiplayer check runs with Beta's renderer (slow test machines). */
     public static boolean autotestMpTracer = true;
     public static boolean autotestFullscreen = false; // switch to fullscreen (native monitor resolution) for the test
@@ -74,6 +76,7 @@ public final class BetaPTConfig {
         modtest = bool(p, "modtest", modtest);
         modtestQuit = bool(p, "modtest.quit", modtestQuit);
         modtestQuick = bool(p, "modtest.quick", modtestQuick);
+        modtestOnly = p.getProperty("modtest.only", modtestOnly).trim().toLowerCase(java.util.Locale.ROOT);
         autotestMpTracer = bool(p, "autotest.mpTracer", autotestMpTracer);
         autotestFullscreen = bool(p, "autotest.fullscreen", autotestFullscreen);
         BetaPT.LOGGER.info("Loaded {} (autotest={})", file, autotest);
