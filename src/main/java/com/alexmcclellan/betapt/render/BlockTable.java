@@ -141,7 +141,8 @@ public final class BlockTable {
                     if ((id >= 97 || (DEBUG_CAPTURE && id == 1)) && CAPTURE) {
                         cap = BlockCapture.capture(b, view);
                         if (DEBUG_CAPTURE && meta == 0) BlockCapture.log(id, meta, b, cap);
-                        if (cap != null) for (int side = 0; side < 6; side++) if (cap.faceTile()[side] >= 0) tex[side] = cap.faceTile()[side] & 0xFFFF;
+                        // tile 0 (grass top) from a modded block is a renderer drawing from its own texture, not the atlas: skip
+                        if (cap != null) for (int side = 0; side < 6; side++) if (cap.faceTile()[side] > 0) tex[side] = cap.faceTile()[side] & 0xFFFF;
                     }
                     captured = cap;
                     if (DEBUG_TEXTURES && id >= 97 && meta == 0) {
@@ -287,10 +288,10 @@ public final class BlockTable {
             }
             default -> {}
         }
-        if (id >= 97 && render > 17) { // a modded block with its own renderer: a few common shapes by class name
+        if (id >= 97 && (render > 17 || render == 0)) { // a modded block with its own renderer or a StationAPI model
             String cn = b.getClass().getSimpleName();
             float h = 0;
-            if (cn.contains("Pipe") || cn.equals("BlockFrame")) h = 0.25f;        // BuildCraft pipes and quarry frames: 4/16 to 12/16
+            if (cn.contains("Pipe") || cn.equals("BlockFrame") || cn.equals("FrameBlock")) h = 0.25f;        // BuildCraft pipes and quarry frames: 4/16 to 12/16
             else if (cn.contains("Cable")) h = cableHalfWidth(b, meta);            // IC2 cables: thickness by type
             if (h > 0) {
                 float lo = 0.5f - h, hi = 0.5f + h;
@@ -317,10 +318,11 @@ public final class BlockTable {
                 return p;
             }
             if (cn.contains("Logic")) { p.add(new Part(0, 0, 0, 1, 2 / 16f, 1)); return p; } // RedPower gates: a flat plate
-            if (cn.equals("BlockEngine")) {
+            if (cn.equals("BlockEngine") || cn.endsWith("EngineBlock")) {
                 // BuildCraft engines are drawn by a model with its own texture files, nothing a block capture can see:
                 // base plate, trunk and piston plate in the engine's material (planks, cobblestone, iron)
-                int mat = meta == 1 ? 16 : meta == 2 ? 22 : 4;
+                int mat = cn.startsWith("Stirling") ? 16 : cn.startsWith("Combustion") || cn.startsWith("Creative") ? 22 : cn.startsWith("Redstone") ? 4
+                        : meta == 1 ? 16 : meta == 2 ? 22 : 4;
                 p.add(new Part(0, 0, 0, 1, 0.25f, 1, IF_ALWAYS, mat));
                 p.add(new Part(0.3125f, 0.25f, 0.3125f, 0.6875f, 1, 0.6875f, IF_ALWAYS, 1));
                 p.add(new Part(0.0625f, 0.5f, 0.0625f, 0.9375f, 0.75f, 0.9375f, IF_ALWAYS, mat));

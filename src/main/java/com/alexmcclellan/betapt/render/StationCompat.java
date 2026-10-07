@@ -8,6 +8,8 @@ import org.lwjgl.opengl.GL43;
 
 import java.lang.reflect.Method;
 import java.nio.ByteBuffer;
+import java.util.ArrayList;
+import java.util.List;
 
 /**
  * StationAPI (the modpack's mod loader) changes two things the tracer reads directly:
@@ -69,18 +71,30 @@ public final class StationCompat {
      * the tiles that can be re-copied as they are (same size). Returns {width, height, tile size} or null.
      */
     private static int[] gridFrom(Object atl, ByteBuffer atlasPx, int aw, int ah, ByteBuffer out, int tile, int rows, int[] copiesOut, int[] countOut) throws Exception {
+        return gridFrom(atl, atlasPx, aw, ah, out, tile, rows, copiesOut, countOut, 0, rows * 16, null);
+    }
+
+    /** As above, reading the atlas's sprites 0..count-1 into grid tiles first..first+count-1 (cells: shared map, or null to make one). */
+    private static int[] gridFrom(Object atl, ByteBuffer atlasPx, int aw, int ah, ByteBuffer out, int tile, int rows, int[] copiesOut, int[] countOut,
+                                  int first, int count, int[] cellsIn) throws Exception {
         Method get = atl.getClass().getMethod("getTexture", int.class);
         int n = 0, missing = 0, w = tile * 16;
         Method gx = null, gy = null, gw = null, gh = null;
-        int[] cells = null;
+        int[] cells = cellsIn;
         int cw = aw / tile, ch = ah / tile;
-        if (copiesOut != null) { cells = new int[cw * ch]; java.util.Arrays.fill(cells, -1); }
-        for (int t = 0; t < rows * 16; t++) {
+        if (copiesOut != null && cells == null) { cells = new int[cw * ch]; java.util.Arrays.fill(cells, -1); }
+        int n0 = countOut[0];
+        n = n0;
+        for (int i = 0; i < count; i++) {
+            int t = first + i;
+            if (t >= rows * 16) break;
             Object s;
-            try { s = get.invoke(atl, t); } catch (Throwable e) { s = null; }
+            try { s = get.invoke(atl, i); } catch (Throwable e) { s = null; }
             if (s == null) { missing++; continue; }
             if (gx == null) { Class<?> sc = s.getClass(); gx = sc.getMethod("getX"); gy = sc.getMethod("getY"); gw = sc.getMethod("getWidth"); gh = sc.getMethod("getHeight"); }
-            int sx = (Integer) gx.invoke(s), sy = (Integer) gy.invoke(s), sw = (Integer) gw.invoke(s), sh = (Integer) gh.invoke(s);
+            int sx, sy, sw, sh;
+            try { sx = (Integer) gx.invoke(s); sy = (Integer) gy.invoke(s); sw = (Integer) gw.invoke(s); sh = (Integer) gh.invoke(s); }
+            catch (Throwable e) { missing++; continue; } // a slot a mod reserved without a picture (BuildCraft's StationAPI port has some)
             if (sw <= 0 || sh <= 0 || sx < 0 || sy < 0 || sx + sw > aw || sy + sh > ah) { missing++; continue; }
             int dx = (t & 15) * tile, dy = (t >> 4) * tile;
             if (cells != null) // which grid tile each spot of the game atlas belongs to (BlockCapture's texture lookups)
@@ -96,7 +110,7 @@ public final class StationCompat {
             }
         }
         if (cells != null) { atlasCells = cells; atlasCellsW = cw; atlasCellsH = ch; }
-        countOut[0] = n; countOut[1] = missing;
+        countOut[0] = n; countOut[1] += missing;
         return new int[]{w, rows * tile, tile};
     }
 
@@ -113,10 +127,36 @@ public final class StationCompat {
             int tile = (Integer) s0.getClass().getMethod("getWidth").invoke(s0);
             if (tile <= 0 || tile > 512) return null;
             int count = Math.max(256, atlasSize(terrain));
-            int rows = (count + 15) / 16;
+            // Textures only StationAPI's JSON block models use (the StationAPI BuildCraft, say) have no tile number: they
+            // sit in the game atlas by name. They get tiles after the numbered ones; only BlockCapture's lookups reach them.
+            java.util.Set<Long> numbered = new java.util.HashSet<>();
+            Method gt = terrain.getClass().getMethod("getTexture", int.class);
+            for (int i = 0; i < count; i++) {
+                try { Object sp = gt.invoke(terrain, i); if (sp != null) numbered.add(spot(sp)); } catch (Throwable ignored) {}
+            }
+            List<int[]> named = new ArrayList<>();
+            for (int[] r : namedSprites(aw, ah)) if (!numbered.contains((long) r[0] << 32 | r[1])) named.add(r);
+            int rows = (count + named.size() + 15) / 16;
             ByteBuffer out = BufferUtils.createByteBuffer(16 * tile * rows * tile * 4);
             int[] cp = new int[rows * 16 * 4], cnt = new int[2];
-            int[] dims = gridFrom(terrain, atlasPx, aw, ah, out, tile, rows, cp, cnt);
+            int[] dims = gridFrom(terrain, atlasPx, aw, ah, out, tile, rows, cp, cnt, 0, count, null);
+            int w0 = tile * 16;
+            for (int k = 0; k < named.size(); k++) {
+                int[] r = named.get(k);
+                int t = count + k, dx = (t & 15) * tile, dy = (t >> 4) * tile, sx = r[0], sy = r[1], sw = r[2], sh = r[3];
+                for (int y = 0; y < tile; y++)
+                    for (int x = 0; x < tile; x++) {
+                        int src = ((sy + y * sh / tile) * aw + sx + x * sw / tile) * 4, dst = ((dy + y) * w0 + dx + x) * 4;
+                        for (int c = 0; c < 4; c++) out.put(dst + c, atlasPx.get(src + c));
+                    }
+                if (atlasCells != null)
+                    for (int cy = sy / tile; cy < Math.min(atlasCellsH, (sy + sh + tile - 1) / tile); cy++)
+                        for (int cx = sx / tile; cx < Math.min(atlasCellsW, (sx + sw + tile - 1) / tile); cx++) atlasCells[cy * atlasCellsW + cx] = t;
+                if (sw == tile && sh == tile && cnt[0] * 4 + 3 < cp.length) { // can animate too
+                    cp[cnt[0] * 4] = sx; cp[cnt[0] * 4 + 1] = sy; cp[cnt[0] * 4 + 2] = dx; cp[cnt[0] * 4 + 3] = dy; cnt[0]++;
+                }
+            }
+            if (!named.isEmpty()) BetaPT.LOGGER.info("StationAPI: {} model textures added after the numbered ones", named.size());
             copies = cp; copyCount = cnt[0]; gridTile = tile; gridRows = rows;
             // which tiles actually animate is found by watching the game atlas for a moment (startAnimationScan)
             ByteBuffer base = BufferUtils.createByteBuffer(atlasPx.capacity());
@@ -138,7 +178,7 @@ public final class StationCompat {
             buildItemGrid(atlasPx, aw, ah);
             return out;
         } catch (Throwable e) {
-            BetaPT.LOGGER.warn("StationAPI: could not read the terrain atlas: {}", e.toString());
+            BetaPT.LOGGER.warn("StationAPI: could not read the terrain atlas: {}", e.getCause() != null ? e.getCause().toString() : e.toString(), e);
             return null;
         }
     }
@@ -284,6 +324,34 @@ public final class StationCompat {
             if (scanChanged[i]) { System.arraycopy(copies, i * 4, kept, n * 4, 4); n++; }
         BetaPT.LOGGER.info("StationAPI: {} of {} tiles animate; only those are copied each frame", n, copyCount);
         copies = kept; copyCount = n; scanBase = null; scanChanged = null;
+    }
+
+    private static long spot(Object sprite) throws Exception {
+        return (long) (Integer) sprite.getClass().getMethod("getX").invoke(sprite) << 32 | (Integer) sprite.getClass().getMethod("getY").invoke(sprite);
+    }
+
+    /** Every sprite in StationAPI's game atlas by name: {x, y, width, height}. Empty if it can't be read. */
+    private static List<int[]> namedSprites(int aw, int ah) {
+        List<int[]> out = new ArrayList<>();
+        try {
+            ClassLoader cl = StationCompat.class.getClassLoader();
+            Object manager = Class.forName("net.modificationstation.stationapi.api.client.StationRenderAPI", true, cl).getMethod("getBakedModelManager").invoke(null);
+            Object id = Class.forName("net.modificationstation.stationapi.api.client.texture.atlas.Atlases", true, cl).getField("GAME_ATLAS_TEXTURE").get(null);
+            Object atlasTex = null;
+            for (Method m : manager.getClass().getMethods()) if (m.getName().equals("getAtlas") && m.getParameterCount() == 1) atlasTex = m.invoke(manager, id);
+            if (atlasTex == null) return out;
+            java.lang.reflect.Field f = atlasTex.getClass().getDeclaredField("sprites");
+            f.setAccessible(true);
+            for (Object sp : ((java.util.Map<?, ?>) f.get(atlasTex)).values()) {
+                Object contents = sp.getClass().getMethod("getContents").invoke(sp);
+                int x = (Integer) sp.getClass().getMethod("getX").invoke(sp), y = (Integer) sp.getClass().getMethod("getY").invoke(sp);
+                int w = (Integer) contents.getClass().getMethod("getWidth").invoke(contents), h = (Integer) contents.getClass().getMethod("getHeight").invoke(contents);
+                if (w > 0 && h > 0 && x >= 0 && y >= 0 && x + w <= aw && y + h <= ah) out.add(new int[]{x, y, w, h});
+            }
+        } catch (Throwable t) {
+            BetaPT.LOGGER.warn("StationAPI: couldn't list the atlas's named textures: {}", t.toString());
+        }
+        return out;
     }
 
     private static int[] atlasCells;

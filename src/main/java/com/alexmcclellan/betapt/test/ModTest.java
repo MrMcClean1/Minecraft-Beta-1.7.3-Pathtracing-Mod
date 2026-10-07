@@ -533,7 +533,9 @@ public final class ModTest {
         steps.addFirst(m -> { hudShot = "menu-path-tracer"; wait = 2; });
         steps.addFirst(m -> { m.setScreen(new com.alexmcclellan.betapt.gui.PathTracerOptionsScreen(video)); wait = 4; });
         steps.addFirst(m -> { hudShot = "menu-video-settings"; wait = 2; });
-        mc.setScreen(video);
+        steps.addFirst(m -> { m.setScreen(video); wait = 4; });
+        steps.addFirst(m -> { hudShot = "menu-options"; wait = 2; }); // Options too: the pack's Equivalent Exchange setting lives there
+        mc.setScreen(new net.minecraft.client.gui.screen.option.OptionsScreen(null, mc.options));
         wait = 4;
     }
 
@@ -588,8 +590,10 @@ public final class ModTest {
             steps.add(m -> {
                 for (Object[] h : held) {
                     net.minecraft.entity.Entity e = (net.minecraft.entity.Entity) h[0];
-                    report.append(String.format(Locale.ROOT, "  %-40s %-22s %3d boxes%n", e.getClass().getSimpleName(), ModInterop.modOf(e),
-                            com.alexmcclellan.betapt.render.EntityCapture.boxesFor(e)));
+                    int boxes = com.alexmcclellan.betapt.render.EntityCapture.boxesFor(e);
+                    String why = boxes > 0 ? "" : e.dead ? "  (gone before the shot: despawned or died)"
+                            : !m.world.entities.contains(e) ? "  (not in the world)" : "  (in the world, not traced: its renderer doesn't use model boxes)";
+                    report.append(String.format(Locale.ROOT, "  %-40s %-22s %3d boxes%s%n", e.getClass().getSimpleName(), ModInterop.modOf(e), boxes, why));
                 }
                 clearMobs(m);
             });

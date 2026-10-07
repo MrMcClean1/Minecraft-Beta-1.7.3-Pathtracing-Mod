@@ -44,7 +44,11 @@ final class SingleBlockView implements BlockView {
                             if (e != null) break;
                         }
             } catch (Throwable ignored) {}
-            if (e != null) { e.x = 0; e.y = 64; e.z = 0; }
+            if (e != null) {
+                e.x = 0; e.y = 64; e.z = 0;
+                // some renderers ask the block entity's world whether it's a client: lend them the game's
+                try { e.world = ((net.minecraft.client.Minecraft) net.fabricmc.loader.api.FabricLoader.getInstance().getGameInstance()).world; } catch (Throwable ignored) {}
+            }
             return e;
         });
     }
