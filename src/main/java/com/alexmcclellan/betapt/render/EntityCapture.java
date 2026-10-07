@@ -478,7 +478,7 @@ public final class EntityCapture {
     }
 
     /** The block an item places, or null (Beta's blocks are their own item IDs; StationAPI's modded ones aren't). */
-    static net.minecraft.block.Block heldBlock(int itemId) {
+    public static net.minecraft.block.Block heldBlock(int itemId) {
         if (itemId < 256) return itemId < net.minecraft.block.Block.BLOCKS.length ? net.minecraft.block.Block.BLOCKS[itemId] : null;
         net.minecraft.item.Item item = itemId < net.minecraft.item.Item.ITEMS.length ? net.minecraft.item.Item.ITEMS[itemId] : null;
         if (!(item instanceof net.minecraft.item.BlockItem)) return null;
