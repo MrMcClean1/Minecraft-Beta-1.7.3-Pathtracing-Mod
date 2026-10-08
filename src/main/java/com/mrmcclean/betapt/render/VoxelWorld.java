@@ -71,11 +71,21 @@ public final class VoxelWorld {
     private World lastWorld;
 
     public int uploadsLastFrame;
+    /**
+     * The Vulkan tracer wants every chunk this copy reads, too. Reading a StationAPI chunk goes block by
+     * block and is slow, so the arrays read here are kept for it (by slot) instead of reading it twice.
+     * readsWanted: when it last asked (System.nanoTime); nothing is kept once it stops asking.
+     */
+    public long readsWanted;
+    private final java.util.HashMap<Integer, Object[]> reads = new java.util.HashMap<>();
+    /** The ids and meta last read for this slot, if the Vulkan side hasn't taken them yet; else null. */
+    public Object[] takeRead(int slot) { return reads.remove(slot); }
     public long totalUploads;
     public int loadedSlots;
 
     /** Called from ChunkMixin whenever a block or its metadata changes. */
     public static void markDirty(Chunk chunk) {
+        if (DEBUG_DIRTY) DIRTY_COUNTS[0]++;
         if (chunk == lastMarked) return; // world generation sets blocks one by one: skip the set for runs in one chunk
         lastMarked = chunk;
         DIRTY.add(chunk);
@@ -87,10 +97,16 @@ public final class VoxelWorld {
     private static long key(int cx, int cz) { return (long) cx << 32 | (cz & 0xFFFFFFFFL); }
 
     /** One whole chunk by position (StationAPI's chunk-section packets). */
-    public static void markDirtyChunk(int cx, int cz) { DIRTY_AT.add(key(cx, cz)); }
+    public static void markDirtyChunk(int cx, int cz) { if (DEBUG_DIRTY) DIRTY_COUNTS[1]++; DIRTY_AT.add(key(cx, cz)); }
+
+    /** betapt.debugDirty: every 5 s, how often chunks were flagged changed and from where, and how many were re-read. */
+    static final boolean DEBUG_DIRTY = Boolean.getBoolean("betapt.debugDirty");
+    static final long[] DIRTY_COUNTS = new long[7]; // block setters, chunk packets, renderer regions, re-reads; re-reads that were new, a replaced chunk object, flagged
+    private static long dirtyLogAt;
 
     /** Called from WorldRendererMixin when blocks in this box changed (one block, or a region from the server). */
     public static void markDirty(int minX, int minZ, int maxX, int maxZ) {
+        if (DEBUG_DIRTY) DIRTY_COUNTS[2]++;
         for (int cx = (minX - 1) >> 4; cx <= (maxX + 1) >> 4; cx++)
             for (int cz = (minZ - 1) >> 4; cz <= (maxZ + 1) >> 4; cz++) DIRTY_AT.add(key(cx, cz));
     }
@@ -162,6 +178,8 @@ public final class VoxelWorld {
             lastMarked = null;
             lastWorld = world;
         }
+        boolean keep = System.nanoTime() - readsWanted < 1_000_000_000L;
+        if (!keep && !reads.isEmpty()) reads.clear();
         ChunkSource source = world.getChunkSource();
         int pcx = (int) Math.floor(camX) >> 4;
         int pcz = (int) Math.floor(camZ) >> 4;
@@ -196,6 +214,7 @@ public final class VoxelWorld {
                     // StationAPI chunks are read block by block: cap the time spent per frame instead of the count
                     if (stale && budget > 0 && !StationCompat.legacy(chunk) && System.nanoTime() - frameStart > 4_000_000L) budget = 0;
                     if (stale && budget > 0) {
+                        boolean wasNull = slotChunk[slot] == null, wasOther = !wasNull && slotChunk[slot] != chunk;
                         DIRTY.remove(chunk);
                         if (lastMarked == chunk) lastMarked = null;
                         DIRTY_AT.remove(key(cx, cz));
@@ -206,6 +225,8 @@ public final class VoxelWorld {
                         slotCoords[slot * 2 + 1] = cz;
                         budget--;
                         uploadsLastFrame++;
+                        if (DEBUG_DIRTY) DIRTY_COUNTS[3]++;
+                        if (DEBUG_DIRTY) DIRTY_COUNTS[wasNull ? 4 : wasOther ? 5 : 6]++;
                     }
                     if (slotChunk[slot] == chunk) loadedSlots++;
                 }
@@ -213,6 +234,13 @@ public final class VoxelWorld {
         }
         GL11.glBindTexture(GL12.GL_TEXTURE_3D, 0);
         GL11.glBindTexture(GL11.GL_TEXTURE_2D, prev2D);
+        if (DEBUG_DIRTY && System.nanoTime() - dirtyLogAt > 5_000_000_000L) {
+            dirtyLogAt = System.nanoTime();
+            BetaPT.LOGGER.info("dirty in 5 s: {} block sets, {} chunk packets, {} renderer regions -> {} chunk re-reads ({} new, {} replaced, {} flagged); {} still waiting, {} slots loaded",
+                    DIRTY_COUNTS[0], DIRTY_COUNTS[1], DIRTY_COUNTS[2], DIRTY_COUNTS[3], DIRTY_COUNTS[4], DIRTY_COUNTS[5], DIRTY_COUNTS[6],
+                    DIRTY.size() + DIRTY_AT.size(), loadedSlots);
+            java.util.Arrays.fill(DIRTY_COUNTS, 0);
+        }
 
         slotUpload.clear();
         slotUpload.put(slotCoords).flip();
@@ -266,6 +294,7 @@ public final class VoxelWorld {
         short[] ids = readIds;
         byte[] meta = readMeta;
         StationCompat.read(chunk, ids, meta);
+        if (System.nanoTime() - readsWanted < 1_000_000_000L) reads.put(sx + sz * SLOTS, new Object[]{ids.clone(), meta.clone()});
         int lights = 0;
         chunkData.clear();
         java.util.Arrays.fill(brickScratch, (byte) 0);

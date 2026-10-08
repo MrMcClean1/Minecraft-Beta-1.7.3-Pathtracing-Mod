@@ -121,8 +121,9 @@ public final class VkBridge {
     // ------------------------------------------------------------------ M8c live tracer
 
     private static Object live;
-    private static Method mTrace, mSetChunk, mDropChunk, mTextures, mClose, mInfo, mSetMobs, mSetSkins, mSetTiles;
+    private static Method mTrace, mSetChunk, mDropChunk, mTextures, mClose, mInfo, mSetMobs, mSetSkins, mSetTiles, mSetFastLeaves;
     private static int sentSkins;
+    private static boolean sentFastLeaves;
     private static int liveW, liveH;
     private static final int[] sentVersion = new int[VoxelWorld.SLOTS * VoxelWorld.SLOTS];
     private static boolean liveFailed;
@@ -187,6 +188,8 @@ public final class VkBridge {
                     mSetMobs = c.getMethod("setMobs", float[].class, int.class, int[].class);
                     mSetSkins = c.getMethod("setSkins", int[].class, int.class);
                     mSetTiles = c.getMethod("setTiles", int[].class, int[].class);
+                    mSetFastLeaves = c.getMethod("setFastLeaves", boolean.class);
+                    sentFastLeaves = false;
                     AnimatedTiles.reset();
                     liveW = w; liveH = h;
                     java.util.Arrays.fill(sentVersion, -1);
@@ -194,6 +197,13 @@ public final class VkBridge {
                 }
                 if (skinPx != null) { if (skinPx.length > 0) mSetSkins.invoke(live, skinPx, skinPx.length / (64 * 32)); sentSkins = skins; }
                 mSetMobs.invoke(live, mobBoxes, mobCount, mobEntity);
+                voxels.readsWanted = System.nanoTime();
+                boolean fast = PathTracer.INSTANCE.fastLeaves;
+                if (fast != sentFastLeaves) { // leaves are meshed solid or see-through: mesh every chunk again
+                    mSetFastLeaves.invoke(live, fast);
+                    sentFastLeaves = fast;
+                    java.util.Arrays.fill(sentVersion, -1);
+                }
                 // chunks that are new, changed or gone since we last sent them
                 int sent = 0;
                 for (int s = 0; s < sentVersion.length && sent < CHUNKS_PER_FRAME; s++) {
@@ -202,9 +212,10 @@ public final class VkBridge {
                     net.minecraft.world.chunk.Chunk ch = voxels.chunkIn(s);
                     if (ch == null) mDropChunk.invoke(live, s);
                     else {
-                        short[] ids = new short[32768];
-                        byte[] meta = new byte[16384];
-                        StationCompat.read(ch, ids, meta);
+                        Object[] read = voxels.takeRead(s); // already read this frame for the OpenGL copy
+                        short[] ids = read != null ? (short[]) read[0] : new short[32768];
+                        byte[] meta = read != null ? (byte[]) read[1] : new byte[16384];
+                        if (read == null) StationCompat.read(ch, ids, meta);
                         mSetChunk.invoke(live, s, ch.x, ch.z, ids, meta, voxels.slotGrass[s], voxels.slotFoliage[s]);
                     }
                     sentVersion[s] = v;

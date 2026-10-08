@@ -73,7 +73,7 @@ layout(set = 0, binding = 15) uniform sampler2D uAtlasN;     // M9: LabPBR norma
 #define uPbr          P.iv[2].z
 #define uBounces      P.iv[2].w
 const uint MASK_SOLID = 1u, MASK_CLEAR = 2u;
-const uint KIND_CROSS = 1u, KIND_MOB = 2u;
+const uint KIND_CROSS = 1u, KIND_MOB = 2u, KIND_FACE2 = 3u; // FACE2: one square between two touching see-through blocks
 
 const float PI = 3.14159265;
 #define BLOCKLUM_DECL layout(set = 0, binding = 16, std430) readonly buffer BlockLum { uint blockLum[]; };
@@ -142,7 +142,9 @@ vec4 texel(Tri t, vec2 bary) {
 // A see-through face counts only where the ray goes into its block through it, like the OpenGL grid walk,
 // which only looks at a cell's entry side (two leaf blocks touching share one face, not two).
 // Mobs: Beta draws every face of a box, so a far face shows through see-through pixels (chicken legs).
-bool counts(Tri t, vec3 d) { uint k = kindOf(t); return k == KIND_CROSS || k == KIND_MOB || dot(d, unpackNormal(t.a.z)) < 0.0; }
+bool counts(Tri t, vec3 d) { uint k = kindOf(t); return k == KIND_CROSS || k == KIND_MOB || k == KIND_FACE2 || dot(d, unpackNormal(t.a.z)) < 0.0; }
+// a two-sided square faces whichever way the ray came from
+vec3 faceNormal(Tri t, vec3 d) { vec3 n = unpackNormal(t.a.z); return kindOf(t) == KIND_FACE2 && dot(d, n) > 0.0 ? -n : n; }
 
 const vec3 WATER_ABSORB = vec3(0.55, 0.32, 0.10); // per block travelled, as pathtrace.comp
 
@@ -163,7 +165,7 @@ Hit trace(vec3 o, vec3 d, float maxT, bool anyHit, bool primary) {
             else if (primary && (t.a.x & 4095u) == 20u && kindOf(t) != KIND_MOB) {
                 // M9: a clear glass pixel: the ray goes on, but remember the nearest one (it reflects a little)
                 float tc = rayQueryGetIntersectionTEXT(q, false);
-                if (tc < h.glassT) { h.glass = true; h.glassT = tc; h.glassN = unpackNormal(t.a.z); }
+                if (tc < h.glassT) { h.glass = true; h.glassT = tc; h.glassN = faceNormal(t, d); }
             }
         }
     }
@@ -174,7 +176,7 @@ Hit trace(vec3 o, vec3 d, float maxT, bool anyHit, bool primary) {
             Tri t = triAt(rayQueryGetIntersectionInstanceCustomIndexEXT(q, true), rayQueryGetIntersectionGeometryIndexEXT(q, true),
                           rayQueryGetIntersectionPrimitiveIndexEXT(q, true));
             vec4 tex = texel(t, rayQueryGetIntersectionBarycentricsEXT(q, true));
-            h.n = unpackNormal(t.a.z);
+            h.n = faceNormal(t, d);
             h.albedo = srgbToLinear(tex.rgb);
             h.id = kindOf(t) == KIND_MOB ? 0u : t.a.x & 4095u;
             h.ent = kindOf(t) == KIND_MOB ? uint(t.pad.x + 0.5) : 0u;
