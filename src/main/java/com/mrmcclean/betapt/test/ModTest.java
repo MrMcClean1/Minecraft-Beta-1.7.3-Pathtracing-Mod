@@ -128,6 +128,7 @@ public final class ModTest {
 
     private static void start(Minecraft mc) {
         state = State.RUNNING;
+        testStart = System.nanoTime();
         try {
             String stamp = java.time.LocalDateTime.now().format(java.time.format.DateTimeFormatter.ofPattern("yyyy-MM-dd_HH-mm-ss"));
             dir = BetaPTConfig.gameDir().resolve("betapt").resolve("modtest").resolve(stamp);
@@ -186,6 +187,7 @@ public final class ModTest {
                 blocks.size(), beyond, lights.size(), items.size()));
         BetaPT.LOGGER.info("Modpack test: {} blocks, {} lights, {} items", blocks.size(), lights.size(), items.size());
 
+        steps.add(m -> partStart = System.nanoTime());
         steps.add(m -> clearArea(m, 0));
         if (!part("gallery")) { blocks.clear(); report.append("modtest.only=").append(BetaPTConfig.modtestOnly).append('\n'); }
         if (!part("lights")) lights.clear();
@@ -204,15 +206,28 @@ public final class ModTest {
             threeShots("gallery-" + pageNo, ids, false);
         }
         if (!blocks.isEmpty()) steps.add(m -> report.append(galleryReport()));
+        steps.add(m -> mark("gallery and menus"));
         if (!lights.isEmpty()) {
             final List<Integer> lightIds = lights;
             steps.add(m -> placeLights(m, lightIds));
             threeShots("lights-night", lightIds, true);
             steps.add(m -> report.append(lightsReport()));
+            steps.add(m -> mark("lights"));
         }
         if (part("mobs")) steps.add(ModTest::mobsStart); // the mods' creatures, traced
+        if (part("mobs")) steps.add(m -> mark("mobs"));
         if (part("interop")) steps.add(m -> report.append(ModInterop.report(m))); // do the mods get in each other's way?
+        if (part("interop")) steps.add(m -> mark("mod checks"));
         if (part("dims")) steps.add(ModTest::dimensionsStart);
+    }
+
+    /** How long each part took, for the end of the report (so a slow part shows). */
+    private static long partStart, testStart;
+    private static final StringBuilder partTimes = new StringBuilder();
+    private static void mark(String what) {
+        long now = System.nanoTime();
+        partTimes.append(String.format(Locale.ROOT, "  %-28s %5.0f s%n", what, (now - partStart) / 1e9));
+        partStart = now;
     }
 
     /** modtest.only can name dimensions too, e.g. "dims,dim=twilight": only those whose id contains the text. */
@@ -655,13 +670,15 @@ public final class ModTest {
             steps.add(m -> switchTo(m, dim));
             steps.add(m -> { if (m.world.dimension.id != lastDimId) arrived(m, dim, 0); else report.append("  ").append(dim).append(": didn't switch\n"); });
             threeShots("dim-" + n, List.of(), false);
-            // timed once the world has finished loading in (both copies of it), with leaves Fancy and then Fast
-            steps.add(m -> timing(m, dim + " Vulkan", true, false, null));
+            // timed once the world has finished loading in, with leaves Fancy, then Fast where there are leaves to speak of
+            steps.add(m -> timing(m, dim + " Vulkan", true, false, null, true));
             steps.add(m -> leafFaces(m));
-            steps.add(m -> timing(m, dim + " OpenGL", false, false, null));
-            steps.add(m -> timing(m, dim + " Vulkan, Leaves: Fast", true, true, "dim-" + n + "-fastleaves-vk"));
-            steps.add(m -> timing(m, dim + " OpenGL, Leaves: Fast", false, true, "dim-" + n + "-fastleaves-gl"));
+            steps.add(m -> timing(m, dim + " OpenGL", false, false, null, false));
+            steps.add(m -> { if (leafCount >= FEW_LEAVES) timing(m, dim + " Vulkan, Leaves: Fast", true, true, "dim-" + n + "-fastleaves-vk", false); });
+            steps.add(m -> { if (leafCount >= FEW_LEAVES) timing(m, dim + " OpenGL, Leaves: Fast", false, true, "dim-" + n + "-fastleaves-gl", false);
+                             else report.append("      (Leaves: Fast not timed: hardly any leaves here)\n"); });
             steps.add(m -> PathTracer.INSTANCE.fastLeaves = savedFastLeaves);
+            steps.add(m -> mark(dim.toString()));
         }
         if (!dims.isEmpty()) steps.add(m -> switchTo(m, startDimId != null ? startDimId : overworldId())); // home again
     }
@@ -690,7 +707,7 @@ public final class ModTest {
             report.append("  switching to ").append(id).append(" failed: ").append(t.getCause() != null ? t.getCause() : t).append('\n');
             BetaPT.LOGGER.error("Modpack test: dimension switch failed", t);
         }
-        wait = BetaPTConfig.modtestQuick ? 10 : 120; // new world: chunks generate, then the tracer reads them
+        wait = BetaPTConfig.modtestQuick ? 10 : 40; // new world: chunks generate (the timings wait for loading themselves)
     }
 
     private static void arrived(Minecraft mc, Object dim, int tries) {
@@ -779,7 +796,11 @@ public final class ModTest {
      * measure the loading, not the tracer. Then 3 s of frames (4 on quick), with Vulkan's own GPU and CPU
      * times and the OpenGL tracer's stage times beside them.
      */
-    private static void timing(Minecraft mc, String what, boolean vk, boolean fastLeaves, String shotName) {
+    /** Leaf faces counted by leafFaces() in the current dimension; below FEW_LEAVES the Fast timings are skipped. */
+    private static long leafCount;
+    private static final long FEW_LEAVES = 20_000;
+
+    private static void timing(Minecraft mc, String what, boolean vk, boolean fastLeaves, String shotName, boolean firstHere) {
         PathTracer pt = PathTracer.INSTANCE;
         pt.enabled = true;
         pt.hardwareRt = vk;
@@ -791,18 +812,24 @@ public final class ModTest {
         final double[] vkSums = new double[4]; // GPU ms, CPU ms, chunks sent, frames
         Step sample = new Step() {
             long end;
-            int quiet;
+            int quiet, lastSlots = -1;
             double settled = -1;
             boolean loading;
             @Override public void run(Minecraft m) {
                 long now = System.nanoTime();
                 if (settled < 0) { // still waiting for the world to finish loading in
-                    boolean busy = pt.voxels.uploadsLastFrame > 0 || (vk && (VkBridge.chunksSent > 0 || VkBridge.chunksMeshed > 0));
+                    // loaded = no new chunks for a while. Chunks re-read because something in them changed (lava
+                    // flowing, fire) don't count: the Nether never stops doing that. For Vulkan, also wait out a
+                    // wave of re-sent chunks (switching Leaves re-meshes all of them), not the odd one.
+                    int slots = pt.voxels.loadedSlots;
+                    boolean busy = slots != lastSlots || (vk && (VkBridge.chunksSent >= 8 || VkBridge.chunksMeshed >= 8));
+                    lastSlots = slots;
                     quiet = busy ? 0 : quiet + 1;
-                    loading = now - settleStart > Long.getLong("betapt.settleSeconds", 20) * 1_000_000_000L;
-                    if (quiet < 20 && !loading) { steps.addFirst(this); return; }
+                    long most = Long.getLong("betapt.settleSeconds", firstHere ? 8 : 4) * 1_000_000_000L;
+                    loading = now - settleStart > most;
+                    if (quiet < (firstHere ? 20 : 10) && !loading) { steps.addFirst(this); return; }
                     settled = (now - settleStart) / 1e9;
-                    end = now + (BetaPTConfig.modtestQuick ? 4_000_000_000L : 3_000_000_000L);
+                    end = now + 2_000_000_000L;
                     pt.resetStageWindow();
                     lastFrame = now;
                     steps.addFirst(this);
@@ -816,7 +843,7 @@ public final class ModTest {
                 double worst = times.stream().mapToDouble(d -> d).max().orElse(0);
                 report.append(String.format(Locale.ROOT, "  %s: %.2f ms a frame average (%.0f fps), %.1f ms worst, over %d frames; %s%n",
                         what, avg, avg > 0 ? 1000 / avg : 0, worst, times.size(),
-                        loading ? "STILL LOADING after " + Long.getLong("betapt.settleSeconds", 20) + " s" : String.format(Locale.ROOT, "loaded in after %.1f s", settled)));
+                        loading ? String.format(Locale.ROOT, "still loading new chunks after %.0f s", settled) : String.format(Locale.ROOT, "loaded in after %.1f s", settled)));
                 if (vk && vkSums[3] > 0)
                     report.append(String.format(Locale.ROOT, "      Vulkan %.2f ms GPU, %.2f ms CPU, %.1f chunks sent a frame%n",
                             vkSums[0] / vkSums[3], vkSums[1] / vkSums[3], vkSums[2] / vkSums[3]));
@@ -863,6 +890,7 @@ public final class ModTest {
                 }
             }
         }
+        leafCount = now;
         report.append(String.format(Locale.ROOT, "      leaf faces in the loaded area: Fancy %,d (was %,d before two-sided faces), Fast %,d (solid, no texture test); glass %,d%n",
                 now, before, fast, other));
     }
@@ -926,6 +954,10 @@ public final class ModTest {
             mc.player.velocityX = mc.player.velocityY = mc.player.velocityZ = 0;
             keepAlive(mc);
             mc.world.setTime(startTime); // the time of day you started at (the test holds noon and midnight)
+        }
+        if (partTimes.length() > 0) {
+            report.append("\nTime taken\n").append(partTimes);
+            if (testStart > 0) report.append(String.format(Locale.ROOT, "  %-28s %5.0f s%n", "whole test", (System.nanoTime() - testStart) / 1e9));
         }
         try {
             WRITER.submit(() -> {}).get(60, java.util.concurrent.TimeUnit.SECONDS);
