@@ -43,6 +43,7 @@ public final class PtSettings {
             String up = p.getProperty("upscaler", "fsr");
             pt.upscaler = "basic".equalsIgnoreCase(up) ? PathTracer.UPSCALER_BASIC : "off".equalsIgnoreCase(up) ? PathTracer.UPSCALER_OFF : PathTracer.UPSCALER_FSR;
             pt.traceDistance = Math.max(0, Math.min(248, Integer.parseInt(p.getProperty("traceDistance", Integer.toString(pt.traceDistance)))));
+            pt.fastLeaves = "fast".equalsIgnoreCase(p.getProperty("leaves", pt.fastLeaves ? "fast" : "fancy").trim());
             String cs = p.getProperty("cloudShadows", Float.toString(pt.cloudShadows));
             // older settings files saved an on/off switch
             pt.cloudShadows = cs.equals("true") ? PathTracer.DEFAULT_CLOUD_SHADOWS : cs.equals("false") ? 0f : clamp(Float.parseFloat(cs), 0f, 1f);
@@ -63,6 +64,7 @@ public final class PtSettings {
         p.setProperty("upscaler", pt.upscaler == PathTracer.UPSCALER_BASIC ? "basic" : pt.upscaler == PathTracer.UPSCALER_OFF ? "off" : "fsr");
         p.setProperty("cloudShadows", Float.toString(pt.cloudShadows));
         p.setProperty("traceDistance", Integer.toString(pt.traceDistance));
+        p.setProperty("leaves", pt.fastLeaves ? "fast" : "fancy");
         p.setProperty("mobShadows", Boolean.toString(pt.entityShadows));
         p.setProperty("hardwareRt", Boolean.toString(pt.hardwareRt));
         p.setProperty("heldLights", Integer.toString(pt.heldLights));

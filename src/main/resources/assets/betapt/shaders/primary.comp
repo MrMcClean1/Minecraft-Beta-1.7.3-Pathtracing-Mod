@@ -25,6 +25,7 @@ uniform float uTanHalfFov;
 uniform vec3  uSkyColor, uFogColor, uSunDir;
 uniform float uDaylight;     // 0 night .. 1 noon
 uniform float uMaxDist;      // how far rays go, in blocks
+uniform int uFastLeaves;      // Leaves: Fast: solid, Beta's Fast graphics texture (the tile after the see-through one)
 uniform float uFogStart, uFogEnd; // Beta's linear fog, in blocks
 uniform int   uTileSize;     // pixels per terrain.png tile (16 for vanilla)
 
@@ -262,7 +263,10 @@ void main() {
                     uint above = voxel(wb + ivec3(0, 1, 0)) & 4095u;
                     if (above == 78u || above == 80u) tile = 68u;
                 }
+                bool solidLeaf = uFastLeaves != 0 && id == 18u;
+                if (solidLeaf) tile += 1u;
                 vec4 tex = atlas(tile, uv);
+                if (solidLeaf) tex.a = 1.0;
                 bool translucent = (flags & FLAG_TRANSLUCENT) != 0u;
                 if (tex.a >= 0.5 || (translucent && tex.a > 0.0)) {
                     vec3 albedo = tex.rgb;

@@ -48,9 +48,11 @@ public class PathTracerOptionsScreen extends Screen {
         this.buttons.add(presetButton);
         // Reset and Done share the last row: at 2560x1440 with GUI Scale on Auto the screen is only
         // 240 units tall, and a separate Done row below the help text would fall off the bottom
-        this.buttons.add(new ButtonWidget(5, left, top + 144, 100, 20, "Reset"));
-        this.buttons.add(new ButtonWidget(17, left + 105, top + 144, 100, 20, bounceText()));
-        this.buttons.add(new ButtonWidget(200, left + 210, top + 144, 100, 20, "Done"));
+        // four to this row: Reset, Bounces, Leaves, Done
+        this.buttons.add(new ButtonWidget(5, left, top + 144, 74, 20, "Reset"));
+        this.buttons.add(new ButtonWidget(17, left + 78, top + 144, 76, 20, bounceText()));
+        this.buttons.add(new ButtonWidget(18, left + 158, top + 144, 76, 20, leavesText()));
+        this.buttons.add(new ButtonWidget(200, left + 238, top + 144, 72, 20, "Done"));
         // below Done: newer options (the help text that used to sit here is on F3 / in the README)
         // three to a row: torch light, hand, reflections
         this.buttons.add(new ButtonWidget(13, left, top + 168, 100, 20, heldText()));
@@ -58,6 +60,7 @@ public class PathTracerOptionsScreen extends Screen {
         this.buttons.add(new ButtonWidget(16, left + 210, top + 168, 100, 20, reflectText()));
     }
 
+    private String leavesText() { return "Leaves: " + (PathTracer.INSTANCE.fastLeaves ? "Fast" : "Fancy"); }
     private String bounceText() { return "Bounces: " + PathTracer.INSTANCE.bounces; }
     private String particleText() { return "Particles, rain: " + (PathTracer.INSTANCE.particleLight ? "Traced light" : "Beta"); }
     private String handText() { return "Hand: " + (PathTracer.INSTANCE.handMode == PathTracer.HAND_TRACED ? "Traced" : "Beta"); }
@@ -131,6 +134,7 @@ public class PathTracerOptionsScreen extends Screen {
             }
             case 8 -> { pt.entityShadows = !pt.entityShadows; b.text = mobText(); }
             case 17 -> { pt.bounces = pt.bounces == 1 ? 2 : 1; b.text = bounceText(); }
+            case 18 -> { pt.fastLeaves = !pt.fastLeaves; b.text = leavesText(); }
             case 16 -> { pt.reflections = (pt.reflections + 2) % 3; b.text = reflectText(); } // All -> Water -> OFF
             case 15 -> { pt.particleLight = !pt.particleLight; b.text = particleText(); }
             case 14 -> { pt.handMode = 1 - pt.handMode; b.text = handText(); }
@@ -152,6 +156,7 @@ public class PathTracerOptionsScreen extends Screen {
                 pt.upscaler = PathTracer.UPSCALER_FSR;
                 pt.cloudShadows = PathTracer.DEFAULT_CLOUD_SHADOWS;
                 pt.traceDistance = 0;
+                pt.fastLeaves = false;
                 pt.hardwareRt = true;
                 pt.heldLights = PathTracer.HELD_EVERYONE;
                 pt.handMode = PathTracer.HAND_BETA;

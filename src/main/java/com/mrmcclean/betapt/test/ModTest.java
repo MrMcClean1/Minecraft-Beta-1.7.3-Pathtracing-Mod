@@ -3,6 +3,7 @@ package com.mrmcclean.betapt.test;
 import com.mrmcclean.betapt.BetaPT;
 import com.mrmcclean.betapt.config.BetaPTConfig;
 import com.mrmcclean.betapt.render.PathTracer;
+import com.mrmcclean.betapt.render.VkBridge;
 import net.minecraft.block.Block;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.gui.screen.TitleScreen;
@@ -147,6 +148,7 @@ public final class ModTest {
         savedHand = mc.player.inventory.main[mc.player.inventory.selectedSlot];
         savedHandMode = PathTracer.INSTANCE.handMode;
         savedHardwareRt = PathTracer.INSTANCE.hardwareRt;
+        savedFastLeaves = PathTracer.INSTANCE.fastLeaves;
         mc.options.bobView = false;
         mc.options.hideHud = true;
         savedDifficulty = mc.options.difficulty;
@@ -644,13 +646,21 @@ public final class ModTest {
         report.append("  found: ").append(dims).append('\n');
         PathTracer.INSTANCE.view = PathTracer.View.VULKAN;
         holdTime = -1;
+        // a run that was stopped part way can leave the player in another dimension: start from the overworld,
+        // or switching "to" the dimension they're already in goes somewhere else
+        if (!dims.isEmpty() && mc.world.dimension.id != 0) steps.add(m -> switchTo(m, overworldId()));
         for (Object dim : dims) {
             String n = dim.toString().replace(':', '-');
             steps.add(m -> switchTo(m, dim));
             steps.add(m -> { if (m.world.dimension.id != lastDimId) arrived(m, dim, 0); else report.append("  ").append(dim).append(": didn't switch\n"); });
             threeShots("dim-" + n, List.of(), false);
-            steps.add(m -> timing(m, dim + " Vulkan", true));
-            steps.add(m -> timing(m, dim + " OpenGL", false));
+            // timed once the world has finished loading in (both copies of it), with leaves Fancy and then Fast
+            steps.add(m -> timing(m, dim + " Vulkan", true, false, null));
+            steps.add(m -> leafFaces(m));
+            steps.add(m -> timing(m, dim + " OpenGL", false, false, null));
+            steps.add(m -> timing(m, dim + " Vulkan, Leaves: Fast", true, true, "dim-" + n + "-fastleaves-vk"));
+            steps.add(m -> timing(m, dim + " OpenGL, Leaves: Fast", false, true, "dim-" + n + "-fastleaves-gl"));
+            steps.add(m -> PathTracer.INSTANCE.fastLeaves = savedFastLeaves);
         }
         if (!dims.isEmpty()) steps.add(m -> switchTo(m, startDimId != null ? startDimId : overworldId())); // home again
     }
@@ -736,31 +746,105 @@ public final class ModTest {
     private static final List<Double> times = new ArrayList<>();
     private static long lastFrame;
 
-    private static void timing(Minecraft mc, String what, boolean vk) {
-        PathTracer.INSTANCE.enabled = true;
-        PathTracer.INSTANCE.hardwareRt = vk;
-        PathTracer.INSTANCE.view = vk ? PathTracer.View.VULKAN : PathTracer.View.PATH;
+    /**
+     * Frame times for one tracer. First waits (up to 20 s) until no chunk has been read or sent for 20 frames
+     * in a row: right after arriving, a freshly generated dimension is still loading in, and those frames
+     * measure the loading, not the tracer. Then 3 s of frames (4 on quick), with Vulkan's own GPU and CPU
+     * times and the OpenGL tracer's stage times beside them.
+     */
+    private static void timing(Minecraft mc, String what, boolean vk, boolean fastLeaves, String shotName) {
+        PathTracer pt = PathTracer.INSTANCE;
+        pt.enabled = true;
+        pt.hardwareRt = vk;
+        pt.view = vk ? PathTracer.View.VULKAN : PathTracer.View.PATH;
+        pt.fastLeaves = fastLeaves;
         times.clear();
         lastFrame = 0;
-        final long end = System.nanoTime() + (BetaPTConfig.modtestQuick ? 4_000_000_000L : 2_500_000_000L);
+        final long settleStart = System.nanoTime();
+        final double[] vkSums = new double[4]; // GPU ms, CPU ms, chunks sent, frames
         Step sample = new Step() {
+            long end;
+            int quiet;
+            double settled = -1;
+            boolean loading;
             @Override public void run(Minecraft m) {
                 long now = System.nanoTime();
-                if (lastFrame != 0 && now - end > -2_000_000_000L) times.add((now - lastFrame) / 1e6);
+                if (settled < 0) { // still waiting for the world to finish loading in
+                    boolean busy = pt.voxels.uploadsLastFrame > 0 || (vk && (VkBridge.chunksSent > 0 || VkBridge.chunksMeshed > 0));
+                    quiet = busy ? 0 : quiet + 1;
+                    loading = now - settleStart > Long.getLong("betapt.settleSeconds", 20) * 1_000_000_000L;
+                    if (quiet < 20 && !loading) { steps.addFirst(this); return; }
+                    settled = (now - settleStart) / 1e9;
+                    end = now + (BetaPTConfig.modtestQuick ? 4_000_000_000L : 3_000_000_000L);
+                    pt.resetStageWindow();
+                    lastFrame = now;
+                    steps.addFirst(this);
+                    return;
+                }
+                times.add((now - lastFrame) / 1e6);
                 lastFrame = now;
+                if (vk) { vkSums[0] += VkBridge.liveGpuMs; vkSums[1] += VkBridge.liveCpuMs; vkSums[2] += VkBridge.chunksSent; vkSums[3]++; }
                 if (now < end) { steps.addFirst(this); return; }
                 double avg = times.stream().mapToDouble(d -> d).average().orElse(0);
                 double worst = times.stream().mapToDouble(d -> d).max().orElse(0);
-                report.append(String.format(Locale.ROOT, "  %s: %.2f ms a frame average, %.1f ms worst, over %d frames%n", what, avg, worst, times.size()));
+                report.append(String.format(Locale.ROOT, "  %s: %.2f ms a frame average (%.0f fps), %.1f ms worst, over %d frames; %s%n",
+                        what, avg, avg > 0 ? 1000 / avg : 0, worst, times.size(),
+                        loading ? "STILL LOADING after " + Long.getLong("betapt.settleSeconds", 20) + " s" : String.format(Locale.ROOT, "loaded in after %.1f s", settled)));
+                if (vk && vkSums[3] > 0)
+                    report.append(String.format(Locale.ROOT, "      Vulkan %.2f ms GPU, %.2f ms CPU, %.1f chunks sent a frame%n",
+                            vkSums[0] / vkSums[3], vkSums[1] / vkSums[3], vkSums[2] / vkSums[3]));
+                else if (!vk) report.append("      GPU: ").append(pt.stageWindowSummary()).append('\n');
+                if (shotName != null && (!vk || pt.vkActive)) shot(m, shotName, List.of(), vk ? 2 : 1, false);
             }
         };
         steps.addFirst(sample);
     }
 
+    /**
+     * How many leaf faces the Vulkan tracer has to test in the loaded area: Fancy as it used to be (every
+     * leaf face not against a solid block), Fancy now (two touching leaf blocks share one two-sided face),
+     * and Fast (solid leaves hide each other). Counted from the chunk arrays, using Beta's opaque table for
+     * "solid", so it's close to, not exactly, what ChunkMesher makes.
+     */
+    private static void leafFaces(Minecraft mc) {
+        long before = 0, now = 0, fast = 0, other = 0;
+        short[] ids = new short[32768];
+        byte[] meta = new byte[16384];
+        boolean[] opaque = Block.BLOCKS_OPAQUE;
+        int[][] dir = {{0, -1, 0}, {0, 1, 0}, {0, 0, -1}, {0, 0, 1}, {-1, 0, 0}, {1, 0, 0}};
+        for (int s = 0; s < VoxelSlots.COUNT; s++) {
+            net.minecraft.world.chunk.Chunk ch = PathTracer.INSTANCE.voxels.chunkIn(s);
+            if (ch == null) continue;
+            com.mrmcclean.betapt.render.StationCompat.read(ch, ids, meta);
+            for (int i = 0; i < 32768; i++) {
+                int id = ids[i] & 0xFFFF;
+                if (id != 18 && id != 20) continue;
+                int x = i >> 11, z = (i >> 7) & 15, y = i & 127;
+                int m = (i & 1) == 0 ? meta[i >> 1] & 15 : meta[i >> 1] >> 4 & 15;
+                for (int f = 0; f < 6; f++) {
+                    int nx = x + dir[f][0], ny = y + dir[f][1], nz = z + dir[f][2];
+                    if (ny < 0) continue;
+                    int n = nx < 0 || nz < 0 || nx > 15 || nz > 15 || ny > 127 ? 0 : ids[nx << 11 | nz << 7 | ny] & 0xFFFF;
+                    int ni = nx << 11 | nz << 7 | ny;
+                    int nm = n == 0 ? -1 : (ni & 1) == 0 ? meta[ni >> 1] & 15 : meta[ni >> 1] >> 4 & 15;
+                    boolean solid = n != 0 && n < opaque.length && opaque[n] && n != 18 && n != 20;
+                    if (solid) continue;
+                    if (id == 20) { other++; continue; }
+                    before++;
+                    if (!(n == id && nm == m) || (f & 1) == 1) now++;
+                    if (n != 18) fast++;
+                }
+            }
+        }
+        report.append(String.format(Locale.ROOT, "      leaf faces in the loaded area: Fancy %,d (was %,d before two-sided faces), Fast %,d (solid, no texture test); glass %,d%n",
+                now, before, fast, other));
+    }
+    private static final class VoxelSlots { static final int COUNT = com.mrmcclean.betapt.render.VoxelWorld.SLOTS * com.mrmcclean.betapt.render.VoxelWorld.SLOTS; }
+
     // ------------------------------------------------------------------ the end
 
     private static net.minecraft.item.ItemStack savedHand;
-    private static boolean savedHideHud, savedBob, savedHardwareRt;
+    private static boolean savedHideHud, savedBob, savedHardwareRt, savedFastLeaves;
     private static int savedHandMode, savedDifficulty;
 
     private static double[] startPos;
@@ -800,6 +884,7 @@ public final class ModTest {
         PathTracer.INSTANCE.snapExposure = false;
         PathTracer.INSTANCE.enabled = true;
         PathTracer.INSTANCE.hardwareRt = savedHardwareRt;
+        PathTracer.INSTANCE.fastLeaves = savedFastLeaves;
         PathTracer.INSTANCE.view = PathTracer.View.PATH;
         PathTracer.INSTANCE.handMode = savedHandMode;
         mc.options.hideHud = savedHideHud;

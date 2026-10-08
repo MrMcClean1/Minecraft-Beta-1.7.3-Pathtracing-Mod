@@ -54,11 +54,14 @@ Options > Video Settings > Path Tracer... Changes show straight away and are sav
 | Path-traced mobs | Mobs and players cast and receive traced light. Needed for the traced hand |
 | Cloud shadows | How dark the moving cloud shadows are, or OFF |
 | Trace distance | How far rays look; Auto follows Beta's render distance |
+| Leaves | Fancy (see-through, dappled light) or Fast (solid, like Beta's Fast graphics). Fast is much quicker in thick forests such as the Twilight Forest |
 | Particles, rain | Drawn in the brightness of the traced light where they are, or as Beta did |
 | Torch | Torches (and glowstone, jack o'lanterns, lava buckets) carried by you, by everyone, or dropped, light the world |
 | Hand | Drawn by Beta in the traced light's colour, or fully traced (casts shadows, may poke into walls up close) |
 | Reflect | OFF, Water (water, ice, glass), or All (also iron, gold, diamond blocks and obsidian) |
 | Preset | Beta, Faithful or Realistic sets all of the look-related settings at once; "Custom" once you change one |
+
+**Running slowly?** In order of how much they help: Render scale 67 to 75% with FSR (hard to tell apart at 1440p), Leaves: Fast in forests, a shorter Trace distance (or Beta's render distance on Normal), then Bounces 1. Right after you arrive somewhere new the world is still being generated and read in, so the first seconds are always slower.
 
 Hotkeys (change them in Options, Controls): F7 path tracer on/off, F8 cycles the view (traced, debug maps), F9 denoiser, F10 look, F3 shows timings. If another mod already uses one of these keys, the path tracer's key moves to F6, F12, Home or End (the log says which); in the modpack, Block Helper takes F7 and F9.
 

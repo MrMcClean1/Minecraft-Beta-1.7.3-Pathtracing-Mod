@@ -215,6 +215,12 @@ public final class PathTracer {
      * past Beta's own render distance chunks may not be loaded yet (they show as empty).
      */
     public int traceDistance = 0;
+    /**
+     * Leaves: Fancy (see-through, dappled light) or Fast (solid, like Beta's Fast graphics). Fast is much
+     * quicker where leaves fill the view (Twilight Forest canopies): rays stop at the first leaf block
+     * instead of testing every leaf face they pass.
+     */
+    public boolean fastLeaves = false;
     /** Cloud shadow strength used last frame (0 = off), and the cloud sheet (height, drift, texels per block, v offset). */
     public float cloudStrength;
     public final float[] cloud = new float[4];
@@ -785,6 +791,7 @@ public final class PathTracer {
         // the menu's trace distance, or Beta's render distance on Auto
         float viewDist = traceDistance > 0 ? Math.min(traceDistance, 248) : betaDist;
         GL20.glUniform1f(loc(p, "uMaxDist"), Math.min(viewDist, 248f));
+        GL20.glUniform1i(loc(p, "uFastLeaves"), fastLeaves ? 1 : 0);
         maxDist = Math.min(viewDist, 248f);
         GL20.glUniform1f(loc(p, "uFogStart"), viewDist * 0.25f);
         GL20.glUniform1f(loc(p, "uFogEnd"), viewDist);
