@@ -319,6 +319,7 @@ public final class AutoTest {
                     MC_W = mc.displayWidth;
                     MC_H = mc.displayHeight;
                     summarize(pt ? "Path tracer" : "Vanilla", pt);
+                    if (pt) report.append("Per-dimension settings self-test: ").append(com.mrmcclean.betapt.config.PtSettings.selfTest()).append('\n');
                     if (pt) report.append("Upscaler: ").append(PathTracer.INSTANCE.fsrActive ? "AMD FSR 3.1 (OpenGL port)" : "basic (FSR 3.1 did not run, see latest.log)").append('\n');
                     screenshot(mc, pt ? "pathtracer" : "vanilla");
                     captureHudNext = true; // afterHud() grabs the same frame with the HUD drawn, then moves on
