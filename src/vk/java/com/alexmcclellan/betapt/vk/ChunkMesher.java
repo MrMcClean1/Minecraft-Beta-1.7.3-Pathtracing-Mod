@@ -17,7 +17,9 @@ package com.alexmcclellan.betapt.vk;
 final class ChunkMesher {
     static final int INTS_PER_TRI = 12;
     static final int CUBE = 1, CROSS = 2, BOX = 3, LIQUID = 4;
-    static final int KIND_FACE = 0, KIND_CROSS = 1;
+    static final int KIND_FACE = 0, KIND_CROSS = 1, KIND_FACE2 = 3; // 2 is mobs (MobMesher)
+    /** BlockTable's FLAG_CUTOUT: a modded full cube with see-through pixels (its leaves, glass). */
+    static final int FLAG_CUTOUT = 4;
 
     /** One group: corners (x, y, z), 6 indices per square, 2 x 12 ints per square. */
     static final class Group {
@@ -62,6 +64,8 @@ final class ChunkMesher {
     private final byte[] meta;
     private final int[] info;
     private final float[] boxes;
+    /** Leaves: Fast (solid, like Beta's Fast graphics): they hide each other's faces and need no texture test. */
+    private final boolean fastLeaves;
 
     static int packNormal(float x, float y, float z) {
         return (Math.round(x * 127) & 255) | (Math.round(y * 127) & 255) << 8 | (Math.round(z * 127) & 255) << 16;
@@ -88,10 +92,17 @@ final class ChunkMesher {
     }
     private static boolean clearId(int id) { return id == 8 || id == 9 || id == 79; }
     static boolean holes(int id) { return id == 18 || id == 20 || id == 52; } // leaves, glass, spawner: see-through pixels
+    /** See-through pixels at this block: the vanilla ones above (leaves only on Fancy), or a modded cube BlockTable flagged. */
+    private boolean holesAt(int id, int word) {
+        if (id == 18) return !fastLeaves;
+        return holes(id) || ((word >> 16) & FLAG_CUTOUT) != 0;
+    }
     /** True if a full, solid cube is at x,y,z (hides the faces touching it). */
     private boolean solidCube(int x, int y, int z) {
         int id = id(x, y, z);
-        return id != 0 && !holes(id) && !clearId(id) && shapeAt(x, y, z) == CUBE;
+        if (id == 0 || clearId(id)) return false;
+        int word = info[(id * 16 + meta(x, y, z)) * 9];
+        return (word & 15) == CUBE && !holesAt(id, word);
     }
 
     // the six faces: Beta's face number, normal, corners on the unit cube
@@ -137,7 +148,8 @@ final class ChunkMesher {
      * ids, meta: Beta's chunk arrays (index x << 11 | z << 7 | y; meta 4 bits per block). grass, foliage:
      * 0xRRGGBB per column (x * 16 + z). blockInfo, blockBoxes: BlockTable's tables.
      */
-    ChunkMesher(short[] ids, byte[] meta, int[] grass, int[] foliage, int[] blockInfo, float[] blockBoxes) {
+    ChunkMesher(short[] ids, byte[] meta, int[] grass, int[] foliage, int[] blockInfo, float[] blockBoxes, boolean fastLeaves) {
+        this.fastLeaves = fastLeaves;
         this.ids = ids;
         this.meta = meta;
         this.info = blockInfo;
@@ -153,19 +165,29 @@ final class ChunkMesher {
                     int word = info[entry * 9];
                     int shape = word & 15;
                     if (shape == CUBE) {
-                        Group g = clearId(id) ? clear : holes(id) ? cutout : opaque;
+                        boolean see = holesAt(id, word);
+                        Group g = clearId(id) ? clear : see ? cutout : opaque;
                         for (int f = 0; f < 6; f++) {
                             int nx = x + (int) N[f][0], ny = y + (int) N[f][1], nz = z + (int) N[f][2];
                             if (ny < 0) continue;
                             if (solidCube(nx, ny, nz)) continue;
                             if (clearId(id) && id(nx, ny, nz) == id) continue; // inside a run of ice: no face
+                            // Two see-through blocks of the same kind touching (a mass of leaves): their two faces
+                            // there lie in one plane, and a ray only ever counts the one it enters through. One
+                            // two-sided square does for both, which halves what rays have to test inside a canopy.
+                            int kind = KIND_FACE;
+                            if (see && id(nx, ny, nz) == id && meta(nx, ny, nz) == m) {
+                                if ((f & 1) == 0) continue; // the neighbour's square covers this side
+                                kind = KIND_FACE2;
+                            }
                             int tile = info[entry * 9 + 1 + f] & 0xFFFF;
+                            if (id == 18 && fastLeaves) tile++; // Beta's solid leaf texture sits next to the see-through one
                             if (id == 2 && f >= 2 && (id(x, y + 1, z) == 78 || id(x, y + 1, z) == 80)) tile = 68; // snowy grass side
                             for (int c = 0; c < 4; c++) {
                                 p[c][0] = x + CORNER[f][c][0]; p[c][1] = y + CORNER[f][c][1]; p[c][2] = z + CORNER[f][c][2];
                                 uv[c] = faceUV(f, CORNER[f][c][0], CORNER[f][c][1], CORNER[f][c][2]);
                             }
-                            g.quad(p, uv, id, tile, KIND_FACE, tint(word, f, x, z, grass, foliage, entry), N[f][0], N[f][1], N[f][2]);
+                            g.quad(p, uv, id, tile, kind, tint(word, f, x, z, grass, foliage, entry), N[f][0], N[f][1], N[f][2]);
                         }
                     } else if (shape == LIQUID) {
                         boolean water = id == 8 || id == 9;

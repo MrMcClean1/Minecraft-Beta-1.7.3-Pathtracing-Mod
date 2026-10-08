@@ -35,6 +35,7 @@ public final class BlockTable {
     // flags
     public static final int FLAG_TRANSLUCENT = 1; // blend and keep going (water, ice)
     public static final int FLAG_BOX_UV = 2;      // texture follows the box, not the block (torches)
+    public static final int FLAG_CUTOUT = 4;      // a modded full cube with see-through pixels (its leaves): Vulkan tests its texture
 
     private static final int ENTRIES = StationCompat.MAX_ID * 16; // 4096 IDs (StationAPI's modded blocks are 256 and up) x 16 metadata
     private static final int INTS = 9; // info, 6 face textures, box count + first box, a constant tint colour
@@ -164,6 +165,10 @@ public final class BlockTable {
                     if (id == 79) flags |= FLAG_TRANSLUCENT; // ice
                     if (id >= 97 && (shape == CUBE || shape == BOX)) { // a modded see-through block Beta blends (Aether's quicksoil glass, aerogel)
                         try { if (b.getRenderLayer() == 1) flags |= FLAG_TRANSLUCENT; } catch (Throwable ignored) {}
+                        // not opaque but not blended either: holes in the texture, like vanilla leaves and glass
+                        // (the OpenGL tracer tests every texture pixel anyway; Vulkan only tests blocks marked so)
+                        if (shape == CUBE && (flags & FLAG_TRANSLUCENT) == 0
+                                && id < net.minecraft.block.Block.BLOCKS_OPAQUE.length && !net.minecraft.block.Block.BLOCKS_OPAQUE[id]) flags |= FLAG_CUTOUT;
                     }
                     if (render == 2) flags |= FLAG_BOX_UV;   // torches: texture centred on the stick
 

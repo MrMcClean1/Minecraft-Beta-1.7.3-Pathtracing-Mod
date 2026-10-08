@@ -519,15 +519,20 @@ public final class VkLive extends VkBase {
      * Hands over one chunk: ids and meta as Beta stores them, biome tints per column (x * 16 + z).
      * Its two search trees (solid blocks; water and ice) are built in the next frame's commands.
      */
+    /** Leaves: Fast (solid) or Fancy. Chunks handed over after this are meshed that way (the caller re-sends them all). */
+    public void setFastLeaves(boolean fast) { fastLeaves = fast; }
+    private volatile boolean fastLeaves;
+
     public void setChunk(int s, int cx, int cz, short[] ids, byte[] meta, int[] grass, int[] foliage) {
         int n = ++seq[s];
+        boolean fast = fastLeaves;
         // copies: the game keeps changing its own arrays while the worker reads these
         short[] i2 = ids.clone();
         byte[] m2 = meta.clone();
         int[] g2 = grass.clone(), f2 = foliage.clone();
         mesher.submit(() -> {
             try {
-                meshed.add(new Object[]{s, n, cx, cz, new ChunkMesher(i2, m2, g2, f2, blockInfo, blockBoxes)});
+                meshed.add(new Object[]{s, n, cx, cz, new ChunkMesher(i2, m2, g2, f2, blockInfo, blockBoxes, fast)});
             } catch (Throwable t) {
                 out.put("meshError", t.toString());
             }
