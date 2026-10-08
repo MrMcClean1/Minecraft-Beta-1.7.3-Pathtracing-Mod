@@ -126,6 +126,11 @@ public class GameRendererMixin {
             at = @At(value = "INVOKE", target = "Lnet/minecraft/client/render/GameRenderer;renderFrame(FJ)V", shift = At.Shift.AFTER)
     )
     private void betapt$afterWorld(float tickDelta, CallbackInfo ci) {
+        // each dimension can have its own path tracer settings: put them on screen when the player changes dimension
+        if (this.client.world != null && this.client.world.dimension != null)
+            com.alexmcclellan.betapt.config.PtSettings.onDimension(this.client.world.dimension.id,
+                    com.alexmcclellan.betapt.config.PtSettings.dimensionName(this.client.world.dimension),
+                    AutoTest.running() || com.alexmcclellan.betapt.test.ModTest.running());
         // F7 switches between the path tracer and vanilla rendering.
         boolean keysAllowed = this.client.currentScreen == null && !AutoTest.running() && !com.alexmcclellan.betapt.test.ModTest.running();
         boolean down = keysAllowed && Keyboard.isKeyDown(com.alexmcclellan.betapt.config.BetaPTKeys.TOGGLE.code);

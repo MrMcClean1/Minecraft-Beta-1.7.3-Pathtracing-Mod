@@ -44,6 +44,8 @@ Copy `build/libs/betapt-<version>.jar` into the instance's `.minecraft/mods/` fo
 
 Options > Video Settings > Path Tracer... Changes show straight away and are saved when you press Done.
 
+**Per-dimension settings:** the button at the top says whose settings you're changing. "Settings for: every dimension" is the shared set. Click it while you're in a dimension (the Nether, the Twilight Forest, the Aether) to give that dimension its own copy: it starts as the settings you have now, and whatever you change there is saved for that dimension only and comes back every time you go there. Click it again to drop them and use the shared set. Everything on the screen is included, the path tracer on/off and Vulkan/OpenGL choice too. The modpack starts the Twilight Forest with Leaves: Fast.
+
 | Setting | What it does |
 |---|---|
 | Path tracer | RT hardware (Vulkan), OpenGL, or OFF (Beta's own renderer). If Vulkan can't start, OpenGL takes over by itself |

@@ -181,6 +181,7 @@ public final class ModTest {
             lights = new ArrayList<>(lights.subList(0, Math.min(lights.size(), 4)));
             report.append("QUICK RUN (modtest.quick): one page, 4 lights, short waits\n");
         }
+        report.append("Per-dimension settings self-test: ").append(com.alexmcclellan.betapt.config.PtSettings.selfTest()).append('\n');
         report.append(String.format("Modded blocks: %d (%d with IDs above 255), light-giving %d, modded items %d%n",
                 blocks.size(), beyond, lights.size(), items.size()));
         BetaPT.LOGGER.info("Modpack test: {} blocks, {} lights, {} items", blocks.size(), lights.size(), items.size());
@@ -694,14 +695,19 @@ public final class ModTest {
 
     private static void arrived(Minecraft mc, Object dim, int tries) {
         int x = (int) Math.floor(mc.player.x), z = (int) Math.floor(mc.player.z);
+        String at = System.getProperty("betapt.modtestAt"); // x,z: look for ground there instead (to repeat someone's view)
+        if (at != null) try { String[] xz = at.split(","); x = Integer.parseInt(xz[0].trim()); z = Integer.parseInt(xz[1].trim()); } catch (Exception ignored) {}
         int top = 0, standX = x, standZ = z;
         // somewhere to stand within 64 blocks (the Aether is mostly sky, the Nether has a roof): scanning down from
         // y 120, the first spot with two air blocks over solid ground. Steps of 4, spiralling out.
+        // 64 blocks out, then on to 160 through chunks that are already loaded (Skylands islands can be far apart)
+        net.minecraft.world.chunk.ChunkSource src = mc.world.getChunkSource();
         search:
-        for (int r = 0; r <= 64; r += 4)
+        for (int r = 0; r <= 160; r += 4)
             for (int dx = -r; dx <= r; dx += 4)
                 for (int dz = -r; dz <= r; dz += 4) {
                     if (Math.max(Math.abs(dx), Math.abs(dz)) != r) continue;
+                    if (r > 64 && !src.isChunkLoaded((x + dx) >> 4, (z + dz) >> 4)) continue;
                     for (int y = 120; y > 1; y--)
                         if (mc.world.getBlockId(x + dx, y, z + dz) == 0 && mc.world.getBlockId(x + dx, y + 1, z + dz) == 0
                                 && mc.world.getBlockId(x + dx, y - 1, z + dz) != 0) { top = y - 1; standX = x + dx; standZ = z + dz; break search; }
@@ -712,13 +718,34 @@ public final class ModTest {
             wait = 40;
             return;
         }
-        if (top == 0) report.append("  ").append(dim).append(": NO GROUND within 64 blocks after ").append(tries).append(" tries. ").append(worldDiag(mc)).append('\n');
+        if (top == 0) report.append("  ").append(dim).append(": NO GROUND within 64 blocks (160 where loaded) after ").append(tries).append(" tries. ").append(worldDiag(mc)).append('\n');
         else if (tries > 0) report.append("  ").append(dim).append(": ground appeared after ").append(tries).append(" extra waits\n");
         x = standX; z = standZ;
         int y = top > 0 ? top + 1 : 80;
         look(mc, x + 0.5, y + 1.62 + 2, z + 0.5, 30f, 20f); // two blocks up, looking a little down
         report.append(String.format(Locale.ROOT, "  %s: arrived at %d %d %d (ground at %d; %s)%n", dim, x, y, z, top, worldDiag(mc)));
+        report.append("      nearby: ").append(nearby(mc, x, y, z)).append('\n');
         wait = BetaPTConfig.modtestQuick ? 3 : 60;
+    }
+
+    /** Mobs and other entities within 32 blocks, and blocks within 12 that aren't the usual stone, dirt, netherrack, lava and so on. */
+    private static String nearby(Minecraft mc, int x, int y, int z) {
+        java.util.Map<String, Integer> ents = new java.util.TreeMap<>(), blocks = new java.util.TreeMap<>();
+        for (Object o : mc.world.entities) {
+            net.minecraft.entity.Entity e = (net.minecraft.entity.Entity) o;
+            if (e == mc.player || Math.abs(e.x - x) > 32 || Math.abs(e.z - z) > 32) continue;
+            ents.merge(e.getClass().getSimpleName() + String.format(Locale.ROOT, "@%.0f,%.0f,%.0f", e.x, e.y, e.z), 1, Integer::sum);
+        }
+        java.util.Set<Integer> usual = java.util.Set.of(0, 1, 2, 3, 4, 7, 8, 9, 10, 11, 12, 13, 17, 18, 31, 32, 37, 38, 39, 40, 78, 79, 81, 82, 83, 86, 87, 88, 89);
+        for (int dx = -12; dx <= 12; dx++) for (int dz = -12; dz <= 12; dz++) for (int dy = -12; dy <= 12; dy++) {
+            int yy = y + dy;
+            if (yy < 0 || yy > 127) continue;
+            int id = mc.world.getBlockId(x + dx, yy, z + dz);
+            if (usual.contains(id)) continue;
+            Block b = id >= 0 && id < Block.BLOCKS.length ? Block.BLOCKS[id] : null;
+            blocks.merge(id + (b == null ? "" : " " + b.getClass().getSimpleName() + "/" + b.getTranslationKey()), 1, Integer::sum);
+        }
+        return "entities " + ents + "; blocks " + blocks;
     }
 
     /** What the world looks like when there's no ground: which generator, and is the player's chunk loaded and empty. */
