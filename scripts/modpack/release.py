@@ -109,13 +109,17 @@ ps1 = ["# Downloads the classic Beta 1.7.3 mods that can't be re-shared (Industr
        "    Invoke-WebRequest -UseBasicParsing -Uri ($base + $f) -OutFile $dest",
        "  }",
        "}"]
+TF_SETTINGS = ("# Beta Path Tracer in-game settings. dim.<number>.* = one dimension's own settings (Path Tracer menu, top button)\n"
+               "dim.7.name=Twilight Forest\ndim.7.leaves=fast\n")
 pre = 'powershell -NoProfile -ExecutionPolicy Bypass -File "$INST_DIR/get-classic-mods.ps1"'
 extra = {"get-classic-mods.ps1": "\r\n".join(ps1) + "\r\n",
          "CREDITS.md": credits(open_mods, "Beta PT Modpack"),
          "licenses/Apron-LICENSE.txt": open(os.path.join(HERE, "licenses", "Apron-LICENSE.txt"), encoding="utf-8").read(),
          # Block Helper's "show advanced info" key off Ctrl (IndustrialCraft's suit key) onto left Alt; Beta keeps its
          # own defaults for every setting not in this file
-         ".minecraft/options.txt": "key_waila.keybind.showadvanced:56\n"}
+         ".minecraft/options.txt": "key_waila.keybind.showadvanced:56\n",
+         # the Twilight Forest starts with its own path tracer settings: Fast leaves (its canopies are almost all leaves)
+         ".minecraft/config/betapt-settings.properties": TF_SETTINGS}
 instance_zip(os.path.join(OUT, f"BetaPT-Modpack-{ver}-MultiMC.zip"), "BetaPTModpack",
              instance_cfg("Beta PT Modpack", "Path tracer + StationAPI, Aether, IC2, BuildCraft, RedPower and more. Needs Java 21.", 6144, pre),
              open_mods, extra)

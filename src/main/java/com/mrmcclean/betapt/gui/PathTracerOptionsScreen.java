@@ -23,6 +23,10 @@ public class PathTracerOptionsScreen extends Screen {
         PathTracer pt = PathTracer.INSTANCE;
         int left = this.width / 2 - 155, right = this.width / 2 + 5, top = this.height / 6;
         this.buttons.clear();
+        // whose settings these are: shared by every dimension, or this dimension's own (saved per dimension)
+        ButtonWidget dimButton = new ButtonWidget(19, this.width / 2 - 110, top - 24, 220, 20, dimText());
+        dimButton.active = PtSettings.inDimension() && this.minecraft.world != null;
+        this.buttons.add(dimButton);
         this.buttons.add(new ButtonWidget(1, left, top, 150, 20, enabledText()));
         this.buttons.add(new ButtonWidget(2, right, top, 150, 20, denoiseText()));
         this.buttons.add(new PtSlider(3, left, top + 24, pt.realism, 20,
@@ -60,6 +64,11 @@ public class PathTracerOptionsScreen extends Screen {
         this.buttons.add(new ButtonWidget(16, left + 210, top + 168, 100, 20, reflectText()));
     }
 
+    private String dimName() { return this.minecraft.world == null ? "this dimension" : PtSettings.dimensionName(this.minecraft.world.dimension); }
+    private String dimText() {
+        if (!PtSettings.inDimension() || this.minecraft.world == null) return "Settings for: every dimension";
+        return PtSettings.ownSettings() ? "Settings for: " + dimName() + " only" : "Settings for: every dimension";
+    }
     private String leavesText() { return "Leaves: " + (PathTracer.INSTANCE.fastLeaves ? "Fast" : "Fancy"); }
     private String bounceText() { return "Bounces: " + PathTracer.INSTANCE.bounces; }
     private String particleText() { return "Particles, rain: " + (PathTracer.INSTANCE.particleLight ? "Traced light" : "Beta"); }
@@ -134,6 +143,10 @@ public class PathTracerOptionsScreen extends Screen {
             }
             case 8 -> { pt.entityShadows = !pt.entityShadows; b.text = mobText(); }
             case 17 -> { pt.bounces = pt.bounces == 1 ? 2 : 1; b.text = bounceText(); }
+            case 19 -> { // this dimension's own settings on (a copy of what's showing) or off (back to the shared ones)
+                PtSettings.setOwnSettings(!PtSettings.ownSettings(), dimName());
+                this.init();
+            }
             case 18 -> { pt.fastLeaves = !pt.fastLeaves; b.text = leavesText(); }
             case 16 -> { pt.reflections = (pt.reflections + 2) % 3; b.text = reflectText(); } // All -> Water -> OFF
             case 15 -> { pt.particleLight = !pt.particleLight; b.text = particleText(); }
@@ -177,7 +190,13 @@ public class PathTracerOptionsScreen extends Screen {
     @Override
     public void render(int mouseX, int mouseY, float delta) {
         this.renderBackground();
-        this.drawCenteredTextWithShadow(this.textRenderer, "Path Tracer Settings", this.width / 2, 20, 0xFFFFFF);
+        int titleY = this.height / 6 - 36; // above the dimension button
+        if (titleY >= 2) this.drawCenteredTextWithShadow(this.textRenderer, "Path Tracer Settings", this.width / 2, titleY, 0xFFFFFF);
+        // under the buttons: which other dimensions keep their own settings
+        java.util.List<String> others = PtSettings.otherDimensionsWithOwnSettings();
+        if (!others.isEmpty())
+            this.drawCenteredTextWithShadow(this.textRenderer, "Own settings also in: " + String.join(", ", others),
+                    this.width / 2, Math.min(this.height - 10, this.height / 6 + 192), 0xA0A0A0);
         if (presetButton != null) presetButton.text = presetText(); // turns to "Custom" as soon as a slider moves
         super.render(mouseX, mouseY, delta);
     }
