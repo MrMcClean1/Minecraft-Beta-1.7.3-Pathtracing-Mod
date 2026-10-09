@@ -79,6 +79,39 @@ public final class EntityCapture {
         active = true;
     }
 
+    /**
+     * Blocks a block entity renderer draws (BuildCraft's engines and chutes, BlockTable.BER_IDS): their renderers
+     * run here, inside the dry pass, so their model boxes are recorded like a mob's, with the engine's moving
+     * piston and colour. Beta only draws block entities from chunks it has built, which it doesn't while the
+     * path tracer runs, so this goes through the world's whole list (near the camera).
+     */
+    private static final boolean DEBUG_BER = Boolean.getBoolean("betapt.debugBer");
+    private static boolean berDebug;
+    private static int berLogged;
+
+    public static void renderBlockEntities(net.minecraft.client.Minecraft mc, float tickDelta) {
+        if (!active || mc.world == null || com.alexmcclellan.betapt.render.BlockTable.BER_IDS.isEmpty()) return;
+        net.minecraft.client.render.block.entity.BlockEntityRenderDispatcher d = net.minecraft.client.render.block.entity.BlockEntityRenderDispatcher.INSTANCE;
+        net.minecraft.entity.LivingEntity cam = mc.camera;
+        d.prepare(mc.world, mc.textureManager, mc.textRenderer, cam, tickDelta);
+        double ox = cam.lastTickX + (cam.x - cam.lastTickX) * tickDelta, oy = cam.lastTickY + (cam.y - cam.lastTickY) * tickDelta,
+                oz = cam.lastTickZ + (cam.z - cam.lastTickZ) * tickDelta;
+        for (Object o : new java.util.ArrayList<>(mc.world.blockEntities)) {
+            if (!(o instanceof net.minecraft.block.entity.BlockEntity be) || be.isRemoved()) continue;
+            double dx = be.x - ox, dy = be.y - oy, dz = be.z - oz;
+            if (dx * dx + dy * dy + dz * dz > 96 * 96) continue;
+            if (!com.alexmcclellan.betapt.render.BlockTable.BER_IDS.contains(mc.world.getBlockId(be.x, be.y, be.z))) continue;
+            nextKey = System.identityHashCode(be);
+            entityBrightness = 1f;
+            beginEntity(dx + 0.5, dy + 0.5, dz + 0.5);
+            berDebug = DEBUG_BER && be.getClass().getSimpleName().startsWith("Redstone") && (berLogged++ % 60) == 0;
+            if (berDebug) com.alexmcclellan.betapt.BetaPT.LOGGER.info("ber {} at {} {} {}", be.getClass().getSimpleName(), be.x, be.y, be.z);
+            try { d.render(be, dx, dy, dz, tickDelta); } catch (Throwable ignored) {}
+            berDebug = false;
+            endEntity();
+        }
+    }
+
     /** End of Beta's entity pass: hand the list to the next frame. */
     public static void end() {
         active = false;
@@ -153,6 +186,7 @@ public final class EntityCapture {
                                float px, float py, float pz, float pitch, float yaw, float roll,
                                int texU, int texV, int sx, int sy, int sz, boolean mirror) {
         if (!inEntity || boxCount >= MAX_BOXES) return;
+        if (berDebug) com.alexmcclellan.betapt.BetaPT.LOGGER.info("  part {} {} {} - {} {} {} pivot {} {} {} angles {} {} {}", x0, y0, z0, x1, y1, z1, px, py, pz, pitch, yaw, roll);
         GL11.glGetFloat(GL11.GL_MODELVIEW_MATRIX, mvBuf);
         double[] m = new double[16];
         for (int i = 0; i < 16; i++) m[i] = mvBuf.get(i);
@@ -207,6 +241,7 @@ public final class EntityCapture {
                 cr = tr; cg = tg; cb = tb; // multiplies the skin's own colours
             }
         }
+        if (berDebug) com.alexmcclellan.betapt.BetaPT.LOGGER.info("  -> world centre {} {} {} rel cam {} {} {}; A {}", wx - camX, wy - camY, wz - camZ, camX, camY, camZ, java.util.Arrays.toString(a));
         boxes[boxCount++] = new double[]{wx, wy, wz, inv[0], inv[1], inv[2], inv[3], inv[4], inv[5], inv[6], inv[7], inv[8],
                 Math.abs(x1 - x0) * 0.5, Math.abs(y1 - y0) * 0.5, Math.abs(z1 - z0) * 0.5, cr, cg, cb,
                 layer, texU, texV, mirror ? 1 : 0, sx + sy * 256 + sz * 65536, alpha};

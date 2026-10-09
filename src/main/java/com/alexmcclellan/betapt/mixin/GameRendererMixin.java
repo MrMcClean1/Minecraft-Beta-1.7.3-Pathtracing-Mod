@@ -56,16 +56,19 @@ public class GameRendererMixin {
     @Inject(method = "renderFrame", at = @At(value = "INVOKE", target = "Lnet/minecraft/client/render/GameRenderer;renderWorld(FI)V", shift = At.Shift.AFTER))
     private void betapt$traceWorld(float tickDelta, long time, CallbackInfo ci) {
         if (!PathTracer.INSTANCE.active()) return;
-        if (PathTracer.INSTANCE.tracesMobs()) {
+        boolean mobs = PathTracer.INSTANCE.tracesMobs();
+        {
             // M6: run Beta's entity pass once "dry" (nothing reaches the screen) to record every mob's
             // boxes for this very frame. Every mob is included, not just ones on screen: an off-screen
-            // mob can still cast a shadow into view.
+            // mob can still cast a shadow into view. Blocks drawn by block entity renderers (BuildCraft's
+            // engines) are recorded the same way, whether mobs are traced or not.
             com.alexmcclellan.betapt.render.EntityCapture.begin();
             GL11.glPushAttrib(GL11.GL_ALL_ATTRIB_BITS);
             GL11.glColorMask(false, false, false, false);
             GL11.glDepthMask(false);
-            this.client.worldRenderer.renderEntities(this.client.camera.getPosition(tickDelta), betapt$ALL, tickDelta);
-            if (PathTracer.INSTANCE.tracesHand(this.client)) {
+            if (mobs) this.client.worldRenderer.renderEntities(this.client.camera.getPosition(tickDelta), betapt$ALL, tickDelta);
+            com.alexmcclellan.betapt.render.EntityCapture.renderBlockEntities(this.client, tickDelta);
+            if (mobs && PathTracer.INSTANCE.tracesHand(this.client)) {
                 // your hand and held item, recorded the same way (eye space: modelview from identity, as Beta draws them)
                 com.alexmcclellan.betapt.render.EntityCapture.beginHand();
                 GL11.glMatrixMode(GL11.GL_MODELVIEW);

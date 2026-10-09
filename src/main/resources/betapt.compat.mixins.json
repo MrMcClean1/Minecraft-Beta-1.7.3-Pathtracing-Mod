@@ -9,7 +9,8 @@
   "client": [
     "ArsenicOverlayRendererMixin",
     "FlattenedChunkMixin",
-    "FlattenedNetworkMixin"
+    "FlattenedNetworkMixin",
+    "ModelFrustumMixin"
   ],
   "injectors": {
     "defaultRequire": 0

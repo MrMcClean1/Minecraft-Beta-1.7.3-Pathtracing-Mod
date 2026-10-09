@@ -20,13 +20,25 @@ vec3 srgbToLinear(vec3 c) { return pow(c, vec3(2.2)); }
 // Each block ID's light level (0-15), for modded light blocks (IDs 97 and up), when the backend provides the table.
 #ifdef BLOCKLUM_DECL
 BLOCKLUM_DECL
-float modLum(uint id) { return id < uint(blockLum.length()) ? float(blockLum[id]) : 0.0; }
+float modLum(uint id) { return id < uint(blockLum.length()) ? float(blockLum[id] & 15u) : 0.0; }
+// its texture's average colour (sRGB, packed above the light level), 0 if not known
+vec3 modColour(uint id) { uint p = id < uint(blockLum.length()) ? blockLum[id] : 0u; return vec3((p >> 24) & 255u, (p >> 16) & 255u, (p >> 8) & 255u) / 255.0; }
 #else
 float modLum(uint id) { return 0.0; }
+vec3 modColour(uint id) { return vec3(0.0); }
 #endif
 
 vec3 emission(uint id) {
-    if (id >= 97u) { float l = modLum(id); return l > 0.0 ? vec3(1.0, 0.85, 0.65) * (l / 15.0) * 5.0 : vec3(0.0); }
+    if (id >= 97u) {
+        float l = modLum(id);
+        if (l <= 0.0) return vec3(0.0);
+        // a modded light shines in its texture's colour (a white block white, a blue lamp blue); a dark texture
+        // (oil) doesn't say what colour its light is, so that keeps a torch's warm white
+        vec3 c = pow(modColour(id), vec3(2.2));
+        float m = max(c.r, max(c.g, c.b));
+        vec3 tint = m > 0.05 ? c / m : vec3(1.0, 0.85, 0.65);
+        return tint * (l / 15.0) * 5.0;
+    }
     if (id == 50u) return vec3(1.0, 0.76, 0.50) * 6.0;   // torch
     if (id == 51u) return vec3(1.0, 0.62, 0.30) * 6.0;   // fire
     if (id == 10u || id == 11u) return vec3(1.0, 0.45, 0.12) * 5.0; // lava

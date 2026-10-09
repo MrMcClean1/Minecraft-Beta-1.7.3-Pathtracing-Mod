@@ -17,6 +17,7 @@
     "VideoOptionsScreenMixin",
     "ModelPartMixin",
     "EntityRenderDispatcherMixin",
+    "BlockEntityRenderDispatcherMixin",
     "EntityRendererMixin",
     "HeldItemRendererMixin",
     "EntityLightMixin",

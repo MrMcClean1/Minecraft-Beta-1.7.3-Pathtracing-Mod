@@ -244,10 +244,18 @@ public final class VkBridge {
         }
     }
 
-    /** Each block ID's light level (0-15): modded light blocks glow by it (see emission() in pt_base.glsl). */
+    /**
+     * Each block ID's light level (0-15, low 4 bits): modded light blocks glow by it (see emission() in pt_base.glsl).
+     * Modded ones also carry their texture's average colour (bits 8-31, RRGGBB) so they shine in their own colour:
+     * BuildCraft's milk white, RedPower's lamps in theirs, instead of all a torch's warm orange.
+     */
     public static int[] blockLum() {
         int[] l = new int[StationCompat.MAX_ID];
-        for (int id = 0; id < l.length; id++) l[id] = StationCompat.luminance(id);
+        for (int id = 0; id < l.length; id++) {
+            int lum = StationCompat.luminance(id) & 15;
+            int rgb = id >= 97 && lum > 0 && id < BlockPalette.RGB.length ? BlockPalette.RGB[id] & 0xFFFFFF : 0;
+            l[id] = lum | rgb << 8;
+        }
         return l;
     }
 

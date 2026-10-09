@@ -62,9 +62,18 @@ public final class BlockCapture {
         try {
             t.startQuads();
             listening = true;
+            int texBefore = DEBUG_UV ? org.lwjgl.opengl.GL11.glGetInteger(org.lwjgl.opengl.GL11.GL_TEXTURE_BINDING_2D) : 0;
             new BlockRenderManager(worldFor(view)).render(b, 0, 64, 0);
+            if (DEBUG_UV) {
+                int texAfter = org.lwjgl.opengl.GL11.glGetInteger(org.lwjgl.opengl.GL11.GL_TEXTURE_BINDING_2D);
+                BetaPT.LOGGER.info("capture {} texture before {} after {} ({}x{})", b.id, texBefore, texAfter,
+                        org.lwjgl.opengl.GL11.glGetTexLevelParameteri(org.lwjgl.opengl.GL11.GL_TEXTURE_2D, 0, org.lwjgl.opengl.GL11.GL_TEXTURE_WIDTH),
+                        org.lwjgl.opengl.GL11.glGetTexLevelParameteri(org.lwjgl.opengl.GL11.GL_TEXTURE_2D, 0, org.lwjgl.opengl.GL11.GL_TEXTURE_HEIGHT));
+            }
         } catch (Throwable e) {
-            lastFailure = e.toString() + " after " + count + " vertices";
+            Throwable c = e;
+            while (c.getCause() != null && c.getCause() != c && (c instanceof java.lang.reflect.UndeclaredThrowableException || c instanceof java.lang.reflect.InvocationTargetException)) c = c.getCause();
+            lastFailure = c + (c.getStackTrace().length > 0 ? " at " + c.getStackTrace()[0] : "") + " after " + count + " vertices";
             count = 0; // a renderer that needs a real world (tile entities etc.): no capture
         } finally {
             listening = false;
@@ -121,12 +130,14 @@ public final class BlockCapture {
             int side = axis == 1 ? (dir < 0 ? 0 : 1) : axis == 2 ? (dir < 0 ? 2 : 3) : (dir < 0 ? 4 : 5);
             float area = (hi0 - lo0) * (hi1 - lo1);
             int tl = StationCompat.tileAtUV(u, v);
+            if (DEBUG_UV && q < 3) BetaPT.LOGGER.info("capture uv {} {} -> tile {}", u, v, tl);
             if (tl >= 0 && area > best[side]) { best[side] = area; tile[side] = tl; }
-            faces.add(new float[]{axis, dir, plane, lo0, lo1, hi0, hi1});
+            faces.add(new float[]{axis, dir, plane, lo0, lo1, hi0, hi1, tl});
         }
         return new Result(tile, boxes(faces), quads);
     }
 
+    private static final boolean DEBUG_UV = Boolean.getBoolean("betapt.debugCaptureUv");
     private static net.minecraft.world.BlockView proxy;
     private static boolean proxyTried;
 
@@ -174,7 +185,7 @@ public final class BlockCapture {
             lo[axis] = near[2]; hi[axis] = f[2];
             int a0 = axis == 0 ? 1 : 0, a1 = axis == 2 ? 1 : 2;
             lo[a0] = f[3]; hi[a0] = f[5]; lo[a1] = f[4]; hi[a1] = f[6];
-            float[] box = {lo[0], lo[1], lo[2], hi[0], hi[1], hi[2]};
+            float[] box = {lo[0], lo[1], lo[2], hi[0], hi[1], hi[2], f[7]}; // [6]: the far face's tile
             boolean dup = false;
             for (float[] b : out) { boolean eq = true; for (int i = 0; i < 6; i++) if (Math.abs(b[i] - box[i]) > 1e-3f) eq = false; if (eq) { dup = true; break; } }
             if (!dup) out.add(box);

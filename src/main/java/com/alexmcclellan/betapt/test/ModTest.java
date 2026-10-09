@@ -289,7 +289,7 @@ public final class ModTest {
 
     /** Beta's renderer, then the OpenGL tracer, then Vulkan: same view, each settled before the shot. */
     private static void threeShots(String name, List<Integer> ids, boolean lightsTest) {
-        steps.add(m -> { PathTracer.INSTANCE.enabled = false; wait = BetaPTConfig.modtestQuick ? 1 : 6; });
+        steps.add(m -> { PathTracer.INSTANCE.enabled = false; wait = BetaPTConfig.modtestQuick ? 4 : 30; }); // a few ticks: block entities (engines) settle their facing first
         steps.add(m -> shot(m, name + "-beta", ids, 0, lightsTest));
         steps.add(m -> { PathTracer.INSTANCE.enabled = true; PathTracer.INSTANCE.hardwareRt = false; PathTracer.INSTANCE.view = PathTracer.View.PATH; wait = SETTLE; });
         steps.add(m -> shot(m, name + "-gl", ids, 1, lightsTest));
