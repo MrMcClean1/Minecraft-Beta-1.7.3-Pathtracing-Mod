@@ -79,6 +79,12 @@ test pack.
 Client side only: it works on any b1.7.3 server and nothing needs installing on the server. Other players'
 held torches light the world too, because the server already tells every client what players are holding.
 
+**Multiplayer test (modpack):** with `modtest=true` and `modtest.server=host:port` in `config/betapt.properties`, the
+modpack test joins that server instead (you must be an op there, and the server needs EE Balance for its `/pt`
+commands). It times both tracers at spawn, lists the modded blocks and block entities the server sent, checks held
+torch light on the server and in the tracer (gives itself a torch in an empty hotbar slot, at midnight, and takes it
+back), then visits the Nether, the Aether and the Skylands and times each. It puts the time of day back at the end.
+
 ## Other mods
 
 - OptiFine / OptiBabric: don't run it alongside this mod; both replace Beta's world rendering.

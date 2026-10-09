@@ -73,6 +73,14 @@ public final class ModTest {
 
     public static void onTick(Minecraft mc) {
         if (!BetaPTConfig.modtest || BetaPTConfig.autotest) return;
+        if (state == State.WAIT_TITLE && mc.world == null && mc.currentScreen instanceof TitleScreen && !BetaPTConfig.modtestServer.isEmpty()) {
+            // the multiplayer test: join the server (you need to be an op there for its commands)
+            String[] hp = BetaPTConfig.modtestServer.split(":");
+            BetaPT.LOGGER.info("Modpack test: joining {}", BetaPTConfig.modtestServer);
+            state = State.LOADING;
+            mc.setScreen(new net.minecraft.client.gui.screen.ConnectScreen(mc, hp[0].trim(), hp.length > 1 ? Integer.parseInt(hp[1].trim()) : 25565));
+            return;
+        }
         if (state == State.WAIT_TITLE && mc.world == null && mc.currentScreen instanceof TitleScreen) {
             BetaPT.LOGGER.info("Modpack test: opening world {}", WORLD);
             state = State.LOADING;
@@ -85,6 +93,12 @@ public final class ModTest {
 
     public static void afterTick(Minecraft mc) {
         if (state != State.RUNNING || mc.player == null) return;
+        if (mp) { // the server owns where you are (and moves you): hold only the camera angle
+            mc.player.yaw = mc.player.prevYaw = lockYaw;
+            mc.player.pitch = mc.player.prevPitch = lockPitch;
+            mc.player.velocityX = mc.player.velocityZ = 0;
+            return;
+        }
         mc.player.setPositionAndAngles(lockX, lockY, lockZ, lockYaw, lockPitch);
         mc.player.prevX = mc.player.lastTickX = lockX;
         mc.player.prevY = mc.player.lastTickY = lockY;
@@ -136,8 +150,7 @@ public final class ModTest {
         }
         if (state != State.RUNNING) return;
         PathTracer.INSTANCE.snapExposure = true;
-        keepAlive(mc);
-        holdMobs();
+        if (!mp) { keepAlive(mc); holdMobs(); }
         if (wait > 0) { wait--; return; }
         Step s = steps.poll();
         if (s == null) { finish(mc); return; }
@@ -177,6 +190,7 @@ public final class ModTest {
         savedHideHud = mc.options.hideHud;
         savedBob = mc.options.bobView;
         savedHand = mc.player.inventory.main[mc.player.inventory.selectedSlot];
+        savedSlot = mc.player.inventory.selectedSlot;
         savedHandMode = PathTracer.INSTANCE.handMode;
         savedHardwareRt = PathTracer.INSTANCE.hardwareRt;
         savedFastLeaves = PathTracer.INSTANCE.fastLeaves;
@@ -189,6 +203,8 @@ public final class ModTest {
         baseZ = (int) Math.floor(mc.player.z) + 4;
         baseY = 100;
         holdTime = mc.world.getTime() - mc.world.getTime() % 24000 + 6000; // noon
+        mp = mc.world.isRemote;
+        if (mp) { holdTime = -1; mc.options.difficulty = savedDifficulty; mpStart(mc); return; }
 
         List<Integer> blocks = new ArrayList<>(), lights = new ArrayList<>();
         int beyond = 0;
@@ -961,16 +977,172 @@ public final class ModTest {
         ((com.mrmcclean.betapt.mixin.EntityAccessor) mc.player).betapt$setFallDistance(0f);
     }
 
+    // ------------------------------------------------------------------ multiplayer (modtest.server)
+
+    private static boolean mp;
+    private static int savedSlot;
+    private static final List<String> chat = new ArrayList<>();
+    private static int chatMark;
+
+    /** Every chat line (ChatCaptureMixin): the server's answers to the test's commands. */
+    public static void onChat(String message) {
+        if (state != State.RUNNING) return;
+        synchronized (chat) { chat.add(message); }
+    }
+
+    private static void command(Minecraft mc, String cmd) {
+        synchronized (chat) { chatMark = chat.size(); }
+        mc.player.sendChatMessage(cmd);
+    }
+
+    /** Waits (up to seconds) for a chat line containing text since the last command, and reports it after the label. */
+    private static void expect(String text, String label, int seconds) {
+        final long until = System.nanoTime() + seconds * 1_000_000_000L;
+        steps.addFirst(new Step() {
+            @Override public void run(Minecraft m) {
+                String found = null;
+                synchronized (chat) {
+                    for (int i = chatMark; i < chat.size(); i++) if (chat.get(i).contains(text)) { found = chat.get(i); break; }
+                }
+                if (found == null && System.nanoTime() < until) { steps.addFirst(this); return; }
+                report.append("  ").append(label).append(found != null ? found.replaceAll("\u00a7.", "") : "NO ANSWER (not an op, or the server has no EE Balance?)").append('\n');
+            }
+        });
+    }
+
+    /** Around the player, how many blocks aren't air (the server has sent the world here). */
+    private static int blocksAround(Minecraft mc) {
+        int x = (int) Math.floor(mc.player.x), y = (int) Math.floor(mc.player.y), z = (int) Math.floor(mc.player.z), n = 0;
+        for (int dx = -8; dx < 8; dx++) for (int dz = -8; dz < 8; dz++) for (int dy = -8; dy < 8; dy++)
+            if (y + dy >= 0 && y + dy < 128 && mc.world.getBlockId(x + dx, y + dy, z + dz) != 0) n++;
+        return n;
+    }
+
+    /** Waits for the world around the player (up to 30 s); with a dimension name, first for the switch to happen. */
+    private static void arrive(String dim, int fromDim) {
+        final long t0 = System.nanoTime();
+        steps.addFirst(new Step() {
+            @Override public void run(Minecraft m) {
+                boolean already;
+                synchronized (chat) { already = chat.subList(Math.min(chatMark, chat.size()), chat.size()).stream().anyMatch(c -> c.contains("already in")); }
+                boolean switched = dim == null || already || (m.world != null && m.world.dimension.id != fromDim);
+                boolean world = m.world != null && m.player != null && m.currentScreen == null && blocksAround(m) > 0;
+                if (!(switched && world) && System.nanoTime() - t0 < 30_000_000_000L) { steps.addFirst(this); return; }
+                double secs = (System.nanoTime() - t0) / 1e9;
+                if (m.player == null || m.world == null) { report.append("  ").append(dim).append(": no world after 30 s\n"); return; }
+                report.append(String.format(Locale.ROOT, "  %s: %s after %.1f s at %d %d %d, dimension %d, %d of 4096 blocks around not air, %d entities%n",
+                        dim == null ? "spawn" : dim, switched ? "arrived" : "DIDN'T SWITCH", secs, (int) m.player.x, (int) m.player.y, (int) m.player.z,
+                        m.world.dimension.id, blocksAround(m), m.world.entities.size()));
+                look(m, m.player.x, m.player.y, m.player.z, m.player.yaw, 20f);
+                wait = q(20);
+            }
+        });
+    }
+
+    /** Modded blocks and block entities the server sent near the player, and what the tracer made of them. */
+    private static void mpBlocks(Minecraft mc) {
+        int x = (int) Math.floor(mc.player.x), z = (int) Math.floor(mc.player.z);
+        java.util.Map<String, Integer> byMod = new java.util.TreeMap<>(), bes = new java.util.TreeMap<>();
+        for (int dx = -48; dx <= 48; dx++) for (int dz = -48; dz <= 48; dz++) {
+            if (!mc.world.getChunkSource().isChunkLoaded((x + dx) >> 4, (z + dz) >> 4)) continue;
+            for (int y = 0; y < 128; y++) {
+                int id = mc.world.getBlockId(x + dx, y, z + dz);
+                if (id >= VANILLA_BLOCKS && id < Block.BLOCKS.length && Block.BLOCKS[id] != null) byMod.merge(ModInterop.modOf(Block.BLOCKS[id]), 1, Integer::sum);
+            }
+        }
+        for (Object o : mc.world.blockEntities) bes.merge(o.getClass().getSimpleName(), 1, Integer::sum);
+        int players = 0, mobs = 0;
+        for (Object o : mc.world.entities) { if (o instanceof net.minecraft.entity.player.PlayerEntity) players++; else if (o instanceof net.minecraft.entity.LivingEntity) mobs++; }
+        report.append("  modded blocks within 48 blocks: ").append(byMod.isEmpty() ? "none (build some near spawn to test them)" : byMod.toString()).append('\n');
+        report.append("  block entities: ").append(bes).append('\n');
+        report.append("  players ").append(players).append(", mobs ").append(mobs).append("; traced boxes ").append(com.mrmcclean.betapt.render.EntityCapture.lastUploadedCount())
+                .append(" (block entity renderers traced: ").append(com.mrmcclean.betapt.render.BlockTable.BER_IDS.size()).append(" kinds)\n");
+    }
+
+    /** Selects the hotbar slot holding this item (or an empty one for 0); false if there's none. */
+    private static boolean select(Minecraft mc, int itemId) {
+        for (int i = 0; i < 9; i++) {
+            net.minecraft.item.ItemStack s = mc.player.inventory.main[i];
+            if (itemId == 0 ? s == null : s != null && s.itemId == itemId) { mc.player.inventory.selectedSlot = i; return true; }
+        }
+        return false;
+    }
+
+    /** The multiplayer test: on the server in modtest.server, as an op. */
+    /** A wait in frames, short on a quick run (a slow machine: a frame can take a second). */
+    private static int q(int frames) { return BetaPTConfig.modtestQuick ? Math.min(frames, 3) : frames; }
+
+    private static void mpStart(Minecraft mc) {
+        // -Dbetapt.mpCommandsOnly: just the server side (commands, held light, dimensions), Beta's renderer, no shots or
+        // timings (for a machine too slow to keep a connection alive while path tracing)
+        boolean cmdOnly = Boolean.getBoolean("betapt.mpCommandsOnly");
+        if (cmdOnly) PathTracer.INSTANCE.enabled = false;
+        report.append("Multiplayer test on ").append(BetaPTConfig.modtestServer).append(" as ").append(mc.player.name).append('\n');
+        partStart = System.nanoTime();
+        String me = mc.player.name;
+        long day = startTime - startTime % 24000;
+        report.append("\nServer\n");
+        arrive(null, 0);
+        steps.add(m -> { command(m, "/pt heldlight"); expect("pt heldlight", "pack commands (/pt, needs EE Balance on the server): ", 4); });
+        steps.add(m -> { command(m, "/time set " + (day + 6000)); expect("time", "op commands (/time set): ", 4); });
+        steps.add(m -> wait = q(40));
+        if (!cmdOnly) threeShots("mp-spawn", List.of(), false);
+        if (!cmdOnly) steps.add(m -> timing(m, "spawn Vulkan", true, false, null, true));
+        if (!cmdOnly) steps.add(m -> timing(m, "spawn OpenGL", false, false, null, false));
+        steps.add(ModTest::mpBlocks);
+        steps.add(m -> mark("server and spawn"));
+
+        steps.add(m -> report.append("\nHeld torch\n"));
+        steps.add(m -> { if (!select(m, 50)) { command(m, "/pt give 50"); expect("pt give", "", 4); } });
+        steps.add(new Step() { // the torch arrives from the server: wait up to 5 s for it
+            final long until = System.nanoTime() + 5_000_000_000L;
+            @Override public void run(Minecraft m) {
+                if (select(m, 50)) return;
+                if (System.nanoTime() < until) { steps.addFirst(this); return; }
+                report.append("  no torch in the hotbar after /give (is the hotbar full?)\n");
+            }
+        });
+        steps.add(m -> { command(m, "/time set " + (day + 18000)); wait = q(80); }); // midnight
+        steps.add(m -> { command(m, "/pt heldlight"); expect("pt heldlight", "torch in hand: ", 4); });
+        steps.add(m -> report.append("  path tracer: ").append(PathTracer.INSTANCE.lastHeldLights).append(" held light(s) in its light list\n"));
+        if (!cmdOnly) steps.add(m -> { PathTracer.INSTANCE.enabled = true; PathTracer.INSTANCE.view = PathTracer.View.VULKAN; wait = q(SETTLE + 8); });
+        if (!cmdOnly) steps.add(m -> shot(m, PathTracer.INSTANCE.vkActive ? "mp-night-torch-vk" : "mp-night-torch-gl", List.of(), 2, false));
+        steps.add(m -> { if (!select(m, 0)) report.append("  no empty hotbar slot to compare with\n"); wait = q(20); });
+        steps.add(m -> { command(m, "/pt heldlight"); expect("pt heldlight", "empty hand: ", 4); });
+        steps.add(m -> report.append("  path tracer: ").append(PathTracer.INSTANCE.lastHeldLights).append(" held light(s) in its light list\n"));
+        steps.add(m -> { command(m, "/pt take 50"); expect("pt take", "", 4); }); // the torch goes back
+        steps.add(m -> { command(m, "/time set " + (day + 6000)); wait = q(40); });
+        steps.add(m -> mark("held torch"));
+
+        steps.add(m -> report.append("\nDimensions\n"));
+        steps.add(m -> { lastDimId = m.world.dimension.id; command(m, "/pt dim overworld"); expect("pt dim", "start from the overworld: ", 30); });
+        steps.add(m -> arrive("overworld", lastDimId));
+        for (String d : BetaPTConfig.modtestQuick ? List.of("nether") : List.of("nether", "aether", "skylands")) {
+            steps.add(m -> { lastDimId = m.world.dimension.id; command(m, "/pt dim " + d); expect("pt dim", "/pt dim " + d + ": ", 30); }); // a new dimension can take a while to generate
+            steps.add(m -> arrive(d, lastDimId));
+            if (!cmdOnly) threeShots("mp-dim-" + d, List.of(), false);
+            if (!cmdOnly) steps.add(m -> timing(m, d + " Vulkan", true, false, null, true));
+            if (!cmdOnly) steps.add(m -> timing(m, d + " OpenGL", false, false, null, false));
+            steps.add(m -> mark(d));
+        }
+        Object home = startDimId;
+        steps.add(m -> { lastDimId = m.world.dimension.id; command(m, "/pt dim " + (home != null ? home.toString() : "overworld")); expect("pt dim", "home: ", 30); });
+        steps.add(m -> arrive("home", lastDimId));
+    }
+
     /** StationAPI's identifier for the dimension you're in (for the trip home), or null. */
     private static Object currentDimId(Minecraft mc) {
         try {
             Class<?> reg = Class.forName("net.modificationstation.stationapi.api.registry.DimensionRegistry");
             Object inst = reg.getField("INSTANCE").get(null);
+            // the dimension's container by its number, then the registry's id for that container
+            Object c = reg.getMethod("getByLegacyId", int.class).invoke(inst, mc.world.dimension.id);
+            if (c instanceof java.util.Optional<?> o) c = o.orElse(null);
+            if (c == null) return null;
             for (java.lang.reflect.Method m : reg.getMethods())
-                if (m.getName().equals("getId") && m.getParameterCount() == 1 && m.getParameterTypes()[0] == int.class) {
-                    Object r = m.invoke(inst, mc.world.dimension.id);
-                    if (r instanceof java.util.Optional<?> o) return o.orElse(null);
-                    return r;
+                if (m.getName().equals("getId") && m.getParameterCount() == 1 && !m.getParameterTypes()[0].isPrimitive()) {
+                    Object r = m.invoke(inst, c);
+                    return r instanceof java.util.Optional<?> o2 ? o2.orElse(null) : r;
                 }
         } catch (Throwable ignored) {}
         return null;
@@ -991,7 +1163,10 @@ public final class ModTest {
         mc.options.hideHud = savedHideHud;
         mc.options.bobView = savedBob;
         mc.options.difficulty = savedDifficulty;
-        if (mc.player != null) {
+        if (mp && mc.player != null) {
+            mc.player.inventory.selectedSlot = savedSlot;
+            mc.player.sendChatMessage("/time set " + startTime); // the time it was when the test started
+        } else if (mc.player != null) {
             mc.player.inventory.main[mc.player.inventory.selectedSlot] = savedHand;
             // back where you were when the test started, unhurt
             if (startPos != null && mc.world.dimension.id == startDim)
