@@ -140,7 +140,7 @@ for n in CLASSIC_SERVER:
 start = open(os.path.join(srv, "start.sh"), encoding="utf-8").read()
 start = start.replace('cd "$(dirname "$0")"\n', 'cd "$(dirname "$0")"\n[ -f minecraft_server.jar ] || ./get-server-files.sh\n')
 props = re.sub(r"(?m)^server-port=.*$", "server-port=25565", open(os.path.join(srv, "server.properties"), encoding="utf-8").read())
-readme = open(os.path.join(srv, "README-PI.md"), encoding="utf-8").read().replace("35002", "25565")
+readme = open(os.path.join(srv, "README-PI.md"), encoding="utf-8").read().split("\n## Updating the server")[0].replace("35002", "25565")  # the update section is about our own Pi
 tpath = os.path.join(OUT, f"BetaPT-Modpack-Server-{ver}.tar.gz")
 with tarfile.open(tpath, "w:gz") as t:
     def add_bytes(arc, data, mode=0o644):

@@ -615,7 +615,7 @@ public final class PathTracer {
             GL20.glUniform1i(loc(pathProgram, "uDebugMask"), debugMask);
             GL20.glUniform2f(loc(pathProgram, "uJitter"), jitX, jitY);
             // M6: last frame's mob boxes, positioned relative to this frame's camera block
-            entityCount = entityShadows && !legacyFrame
+            entityCount = !legacyFrame // mobs when they're traced, and blocks drawn by block entity renderers always
                     ? EntityCapture.upload((int) Math.floor(cam.x), (int) Math.floor(cam.y), (int) Math.floor(cam.z)) : 0;
             GL20.glUniform1i(loc(pathProgram, "uEntityCount"), entityCount);
             GL30.glBindBufferBase(GL43.GL_SHADER_STORAGE_BUFFER, 7, EntityCapture.boxBuffer());

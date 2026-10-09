@@ -97,6 +97,7 @@ public final class StationCompat {
             catch (Throwable e) { missing++; continue; } // a slot a mod reserved without a picture (BuildCraft's StationAPI port has some)
             if (sw <= 0 || sh <= 0 || sx < 0 || sy < 0 || sx + sw > aw || sy + sh > ah) { missing++; continue; }
             int dx = (t & 15) * tile, dy = (t >> 4) * tile;
+            if (Boolean.getBoolean("betapt.debugCaptureUv")) BetaPT.LOGGER.info("sprite {} -> tile {} at {},{} {}x{}", i, t, sx, sy, sw, sh);
             if (cells != null) // which grid tile each spot of the game atlas belongs to (BlockCapture's texture lookups)
                 for (int cy = sy / tile; cy < Math.min(ch, (sy + sh + tile - 1) / tile); cy++)
                     for (int cx = sx / tile; cx < Math.min(cw, (sx + sw + tile - 1) / tile); cx++) cells[cy * cw + cx] = t;
@@ -149,6 +150,7 @@ public final class StationCompat {
                         int src = ((sy + y * sh / tile) * aw + sx + x * sw / tile) * 4, dst = ((dy + y) * w0 + dx + x) * 4;
                         for (int c = 0; c < 4; c++) out.put(dst + c, atlasPx.get(src + c));
                     }
+                if (Boolean.getBoolean("betapt.debugCaptureUv")) BetaPT.LOGGER.info("named sprite -> tile {} at {},{} {}x{}", t, sx, sy, sw, sh);
                 if (atlasCells != null)
                     for (int cy = sy / tile; cy < Math.min(atlasCellsH, (sy + sh + tile - 1) / tile); cy++)
                         for (int cx = sx / tile; cx < Math.min(atlasCellsW, (sx + sw + tile - 1) / tile); cx++) atlasCells[cy * atlasCellsW + cx] = t;
