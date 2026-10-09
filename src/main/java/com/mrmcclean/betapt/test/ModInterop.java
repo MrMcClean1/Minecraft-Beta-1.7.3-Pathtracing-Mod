@@ -30,6 +30,7 @@ final class ModInterop {
         try { recipes(r); } catch (Throwable t) { r.append("  recipes: check failed: ").append(t).append('\n'); }
         try { smelting(r); } catch (Throwable t) { r.append("  smelting: check failed: ").append(t).append('\n'); }
         try { names(r); } catch (Throwable t) { r.append("  names: check failed: ").append(t).append('\n'); }
+        try { drops(mc, r); } catch (Throwable t) { r.append("  drops: check failed: ").append(t).append('\n'); }
         return r.toString();
     }
 
@@ -157,6 +158,7 @@ final class ModInterop {
         List<?> list = net.minecraft.recipe.CraftingRecipeManager.getInstance().getRecipes();
         Map<String, Integer> perMod = new TreeMap<>(), perPkg = new TreeMap<>();
         Map<String, Object[]> seen = new HashMap<>(); // pattern -> {output, mod}
+        Map<Integer, Integer> missingIds = new TreeMap<>();
         StringBuilder conflicts = new StringBuilder(), broken = new StringBuilder();
         int nConf = 0, nBroken = 0;
         for (Object rec : list) {
@@ -175,6 +177,8 @@ final class ModInterop {
             for (ItemStack s : ins) if (s.itemId < 0 || s.itemId >= Item.ITEMS.length || Item.ITEMS[s.itemId] == null) bad = true;
             if (bad) {
                 nBroken++;
+                if (out != null && outItem == null) missingIds.merge(out.itemId, 1, Integer::sum);
+                for (ItemStack s : ins) if (s.itemId < 0 || s.itemId >= Item.ITEMS.length || Item.ITEMS[s.itemId] == null) missingIds.merge(s.itemId, 1, Integer::sum);
                 if (nBroken <= 15) {
                     broken.append("    ").append(mod).append(": makes ").append(stack(out)).append(" from");
                     for (ItemStack s : ins) broken.append(' ').append(stack(s));
@@ -219,6 +223,60 @@ final class ModInterop {
         r.append("  recipe clashes (same pattern, different result; only the first works): ").append(nConf).append(nConf == 0 ? "\n" : "\n" + conflicts);
         if (nConf > 25) r.append("    ... and ").append(nConf - 25).append(" more\n");
         r.append("  recipes using or making an item that doesn't exist: ").append(nBroken).append(nBroken == 0 ? "\n" : "\n" + broken);
+        // what those numbers are: a block with no item (so it can't be held, and recipes naming it can't be made), or nothing at all
+        for (var e : missingIds.entrySet()) {
+            int id = e.getKey();
+            net.minecraft.block.Block b = id >= 0 && id < net.minecraft.block.Block.BLOCKS.length ? net.minecraft.block.Block.BLOCKS[id] : null;
+            r.append("    #").append(id).append(" in ").append(e.getValue()).append(" recipes: ")
+                    .append(b == null ? "no block or item has this number" : "block " + b.getClass().getName() + " (" + b.getTranslationKey() + ", " + modOf(b) + ") with no item")
+                    .append('\n');
+        }
+        if (!missingIds.isEmpty() && Boolean.getBoolean("betapt.probeItems")) { // which items place those blocks, and under what number
+            for (int id = 0; id < Item.ITEMS.length; id++) {
+                Item it = Item.ITEMS[id];
+                if (it == null) continue;
+                StringBuilder f = new StringBuilder();
+                for (Class<?> c = it.getClass(); c != null && c != Object.class; c = c.getSuperclass())
+                    for (java.lang.reflect.Field fl : c.getDeclaredFields())
+                        if (fl.getType() == int.class && !java.lang.reflect.Modifier.isStatic(fl.getModifiers())) {
+                            try { fl.setAccessible(true); int v = fl.getInt(it); if (missingIds.containsKey(v)) f.append(' ').append(fl.getName()).append('=').append(v); } catch (Throwable ignored) {}
+                        }
+                if (f.length() > 0) r.append("    item #").append(id).append(' ').append(it.getClass().getName()).append(' ').append(it.getTranslationKey()).append(f).append('\n');
+            }
+        }
+    }
+
+    /**
+     * What each modded block drops when broken (meta 0), checked for items that don't exist: a block whose
+     * drop has no item would leave an empty or broken item on the ground. Drops are made in the air above the
+     * player and removed straight away.
+     */
+    private static void drops(Minecraft mc, StringBuilder r) {
+        net.minecraft.world.World w = mc.world;
+        int x = (int) Math.floor(mc.player.x), y = 120, z = (int) Math.floor(mc.player.z);
+        Map<String, Integer> badByMod = new TreeMap<>();
+        StringBuilder bad = new StringBuilder();
+        int checked = 0, nBad = 0;
+        for (int id = 256; id < net.minecraft.block.Block.BLOCKS.length; id++) {
+            net.minecraft.block.Block b = net.minecraft.block.Block.BLOCKS[id];
+            if (b == null) continue;
+            checked++;
+            java.util.Set<Object> before = new java.util.HashSet<>(w.entities);
+            try { b.dropStacks(w, x, y, z, 0, 1f); } catch (Throwable ignored) {}
+            for (Object o : new ArrayList<>(w.entities)) {
+                if (before.contains(o) || !(o instanceof net.minecraft.entity.ItemEntity e)) continue;
+                int got = e.stack == null ? -1 : e.stack.itemId;
+                if (got < 0 || got >= Item.ITEMS.length || Item.ITEMS[got] == null) {
+                    nBad++;
+                    badByMod.merge(modOf(b), 1, Integer::sum);
+                    if (nBad <= 15) bad.append("    ").append(modOf(b)).append(": ").append(b.getTranslationKey()).append(" #").append(id)
+                            .append(" drops #").append(got).append('\n');
+                }
+                e.markDead();
+            }
+        }
+        r.append("  modded blocks whose drop is an item that doesn't exist: ").append(nBad).append(" of ").append(checked)
+                .append(nBad == 0 ? "" : " " + badByMod).append('\n').append(bad);
     }
 
     private static void smelting(StringBuilder r) {
