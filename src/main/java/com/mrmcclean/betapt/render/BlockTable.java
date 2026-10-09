@@ -146,6 +146,12 @@ public final class BlockTable {
                         if (cap != null) for (int side = 0; side < 6; side++) if (cap.faceTile()[side] > 0) tex[side] = cap.faceTile()[side] & 0xFFFF;
                     }
                     captured = cap;
+                    // drawn only by a block entity renderer (BuildCraft's engines and chutes: model boxes with their own
+                    // texture files): no shape here; EntityCapture records those boxes each frame, like a mob's
+                    if (id >= 97 && CAPTURE && cap == null && "no vertices".equals(BlockCapture.lastFailure) && rendererDrawn(view)) {
+                        shape = SKIP;
+                        BER_IDS.add(id);
+                    }
                     if (DEBUG_TEXTURES && id >= 97 && meta == 0) {
                         String file = null;
                         try { file = String.valueOf(b.getClass().getMethod("getTextureFile").invoke(b)); } catch (Throwable ignored) {}
@@ -311,8 +317,17 @@ public final class BlockTable {
             }
             // the boxes Beta's renderer drew (opposite faces paired up), when there are a few and they aren't one full cube
             java.util.List<float[]> solid = new java.util.ArrayList<>();
-            if (captured != null) for (float[] q : captured.boxes()) if (!billboard(q)) solid.add(q);
-            if (!solid.isEmpty()) {
+            java.util.List<float[]> torches = captured != null ? torches(captured.boxes()) : java.util.List.of();
+            if (captured != null) for (float[] q : captured.boxes()) if (!billboard(q) && !torches.contains(q)) solid.add(q);
+            // torches drawn on the block (RedPower gates): Beta draws each as crossed full-width pictures; trace the stick
+            for (int k = 0; k + 1 < torches.size(); k += 2) {
+                float[] tx = torches.get(k), tz = torches.get(k + 1);
+                float cx = (tx[0] + tx[3]) / 2, cz = (tz[2] + tz[5]) / 2, y0 = tx[1], top = tx[1] + 0.625f * (tx[4] - tx[1]);
+                int tl = tx.length > 6 ? (int) tx[6] : -1;
+                p.add(new Part(clamp01(cx - 1 / 16f), clamp01(y0), clamp01(cz - 1 / 16f), clamp01(cx + 1 / 16f), clamp01(top), clamp01(cz + 1 / 16f),
+                        IF_ALWAYS, tl > 0 ? tl : -1, null, true));
+            }
+            if (!solid.isEmpty() || !torches.isEmpty()) {
                 java.util.List<float[]> bx = solid;
                 if (bx.size() > MAX_BOXES) { // too many parts: their outline instead
                     float[] u = {1, 1, 1, 0, 0, 0};
@@ -344,7 +359,35 @@ public final class BlockTable {
         return p;
     }
 
+    /** Blocks whose look comes from a block entity renderer (traced through EntityCapture, not the block table). */
+    public static final java.util.Set<Integer> BER_IDS = java.util.concurrent.ConcurrentHashMap.newKeySet();
+
+    private static boolean rendererDrawn(SingleBlockView view) {
+        try {
+            net.minecraft.block.entity.BlockEntity be = view.getBlockEntity(0, 64, 0);
+            return be != null && net.minecraft.client.render.block.entity.BlockEntityRenderDispatcher.INSTANCE.hasRenderer(be);
+        } catch (Throwable t) { return false; }
+    }
+
     private static float clamp01(float v) { return Math.max(0, Math.min(1, v)); }
+
+    /**
+     * Beta draws a torch as four full-width pictures around its stick: paired up they're one thin slab along x and
+     * one along z, crossing at the stick, the same height. Returns those slabs in pairs (x slab, then its z slab).
+     */
+    private static java.util.List<float[]> torches(java.util.List<float[]> boxes) {
+        java.util.List<float[]> out = new java.util.ArrayList<>();
+        for (float[] a : boxes) {
+            if (!(a[3] - a[0] < 0.2f && a[5] - a[2] > 0.99f)) continue; // thin in x, across the block in z
+            for (float[] b : boxes) {
+                if (!(b[5] - b[2] < 0.2f && b[3] - b[0] > 0.99f)) continue; // thin in z, across in x
+                if (Math.abs(a[1] - b[1]) > 0.01f || Math.abs(a[4] - b[4]) > 0.01f || out.contains(b)) continue;
+                out.add(a); out.add(b);
+                break;
+            }
+        }
+        return out;
+    }
 
     /**
      * Torch-like renderers draw flat pictures through the block (crossed planes with see-through pixels); paired up

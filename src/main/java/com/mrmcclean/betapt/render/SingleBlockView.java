@@ -48,6 +48,14 @@ final class SingleBlockView implements BlockView {
                 e.x = 0; e.y = 64; e.z = 0;
                 // some renderers ask the block entity's world whether it's a client: lend them the game's
                 try { e.world = ((net.minecraft.client.Minecraft) net.fabricmc.loader.api.FabricLoader.getInstance().getGameInstance()).world; } catch (Throwable ignored) {}
+                // BuildCraft's pipes only know which texture to draw once told their pipe kind (it happens when one is placed)
+                // (looked up by exact signature: listing all its methods fails, one of them names a server-only class)
+                for (Class<?> pc = b.getClass(); pc != null && pc != Object.class; pc = pc.getSuperclass())
+                    try {
+                        java.lang.invoke.MethodHandles.publicLookup().findVirtual(e.getClass(), "setDefaultTexturesForClient",
+                                java.lang.invoke.MethodType.methodType(void.class, pc)).invoke(e, b);
+                        break;
+                    } catch (Throwable ignored) {}
             }
             return e;
         });
