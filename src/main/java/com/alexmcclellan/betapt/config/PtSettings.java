@@ -138,7 +138,7 @@ public final class PtSettings {
         if (own != null) {
             if (name != null) own.setProperty("name", name);
             apply(own);
-            BetaPT.LOGGER.info("Path tracer: {} has its own settings", name);
+            if (!selfTesting) BetaPT.LOGGER.info("Path tracer: {} has its own settings", name);
         } else apply(global);
     }
 
@@ -185,7 +185,9 @@ public final class PtSettings {
      * through the file format, and turning them off again; then puts everything back as it was. Never writes
      * the file. Returns "OK" or what went wrong.
      */
+    private static boolean selfTesting;
     public static String selfTest() {
+        selfTesting = true;
         PathTracer pt = PathTracer.INSTANCE;
         Properties keepGlobal = (Properties) global.clone(), live = capture();
         java.util.Map<String, Properties> keepDims = new java.util.TreeMap<>();
@@ -226,6 +228,7 @@ public final class PtSettings {
             dims.putAll(keepDims);
             activeDim = keepActive;
             apply(live);
+            selfTesting = false;
             if (!"OK".equals(result)) BetaPT.LOGGER.warn("Per-dimension settings self-test: {}", result);
         }
     }

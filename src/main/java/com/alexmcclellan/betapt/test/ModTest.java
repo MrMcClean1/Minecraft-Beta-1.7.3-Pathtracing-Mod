@@ -94,6 +94,36 @@ public final class ModTest {
         mc.player.velocityX = mc.player.velocityY = mc.player.velocityZ = 0;
         ((com.alexmcclellan.betapt.mixin.EntityAccessor) mc.player).betapt$setFallDistance(0f);
         if (holdTime >= 0 && mc.world != null) mc.world.setTime(holdTime);
+        keepPage(mc);
+    }
+
+    /** The blocks placed on the current page, by position; keepPage holds them there. */
+    private static final java.util.Map<Long, Integer> layout = new java.util.HashMap<>();
+    private static long cell(int x, int y, int z) { return ((long) x & 0xFFFFFF) << 32 | ((long) z & 0xFFFFFF) << 8 | (y & 0xFF); }
+
+    private static boolean fluid(int id) {
+        Block b = id > 0 && id < Block.BLOCKS.length ? Block.BLOCKS[id] : null;
+        if (b == null) return false;
+        try { if (b.material.isFluid()) return true; } catch (Throwable ignored) {}
+        String n = b.getClass().getSimpleName();
+        return n.contains("Fluid") || n.contains("Liquid");
+    }
+
+    /**
+     * Fluids on a test page (BuildCraft's oil, fuel and milk, lava) flow while the three shots are taken, so the
+     * later shots had oil spilt over the blocks next to them (Vulkan's lights shot showed a torch drowned in oil).
+     * Every tick: fluid that has flowed out of its own spot goes, and a placed block a fluid flowed into comes back.
+     */
+    private static void keepPage(Minecraft mc) {
+        if (layout.isEmpty() || mc.world == null || mc.world.dimension.id != 0) return;
+        for (int x = baseX - 1; x < baseX + PER_PAGE_X * SPACING + 1; x++)
+            for (int z = baseZ - 1; z < baseZ + PER_PAGE_Z * SPACING + 1; z++)
+                for (int y = baseY; y < baseY + 2; y++) {
+                    int now = mc.world.getBlockId(x, y, z);
+                    Integer want = layout.get(cell(x, y, z));
+                    if (want == null) { if (now != 0 && fluid(now)) mc.world.setBlock(x, y, z, 0); }
+                    else if (now != want && fluid(now)) mc.world.setBlock(x, y, z, want, 0); // only where a fluid took its place
+                }
     }
 
     /** After the world is drawn (any renderer), before the HUD: where shots are taken. */
@@ -283,6 +313,7 @@ public final class ModTest {
     }
 
     private static void clearPage(Minecraft mc) {
+        layout.clear();
         for (int x = baseX - 1; x < baseX + PER_PAGE_X * SPACING + 1; x++)
             for (int z = baseZ - 1; z < baseZ + PER_PAGE_Z * SPACING + 1; z++)
                 for (int y = baseY; y < baseY + 3; y++) if (mc.world.getBlockId(x, y, z) != 0) mc.world.setBlock(x, y, z, 0);
@@ -298,6 +329,7 @@ public final class ModTest {
             int id = ids.get(i), x = baseX + (i % PER_PAGE_X) * SPACING, z = baseZ + (i / PER_PAGE_X) * SPACING;
             try {
                 mc.world.setBlock(x, baseY, z, id, 0);
+                layout.put(cell(x, baseY, z), id);
                 if (mc.world.getBlockId(x, baseY, z) != id) placeProblems.add(id + " " + name(id) + ": doesn't stay placed");
             } catch (Throwable t) {
                 placeProblems.add(id + " " + name(id) + ": placing it threw " + t);
@@ -313,7 +345,7 @@ public final class ModTest {
         int n = Math.min(ids.size(), PER_PAGE_X * PER_PAGE_Z);
         for (int i = 0; i < n; i++) {
             int x = baseX + (i % PER_PAGE_X) * SPACING, z = baseZ + (i / PER_PAGE_X) * SPACING;
-            try { mc.world.setBlock(x, baseY, z, ids.get(i), 0); } catch (Throwable ignored) {}
+            try { mc.world.setBlock(x, baseY, z, ids.get(i), 0); layout.put(cell(x, baseY, z), ids.get(i)); } catch (Throwable ignored) {}
         }
         if (ids.size() > n) report.append("Lights test: only the first ").append(n).append(" of ").append(ids.size()).append(" light blocks fit\n");
         look(mc, baseX + (PER_PAGE_X - 1) * SPACING / 2.0 + 0.5, baseY + 6.2, baseZ - 4.5, 0f, 45f);
@@ -595,6 +627,7 @@ public final class ModTest {
     /** Every mod's creatures (from Beta's entity list, which StationAPI fills), a page of 12 at a time, three shots each. */
     @SuppressWarnings("unchecked")
     private static void mobsStart(Minecraft mc) {
+        layout.clear(); // the block pages are done: nothing more to hold in place
         report.append("\nModded mobs (model boxes traced per mob, at noon; 0 = not traced, Beta draws it)\n");
         List<Class<?>> mobs = new ArrayList<>();
         try {
@@ -658,6 +691,7 @@ public final class ModTest {
     // ------------------------------------------------------------------ dimensions (StationAPI)
 
     private static void dimensionsStart(Minecraft mc) {
+        layout.clear(); // the block pages are done: nothing more to hold in place
         report.append("\nDimensions\n");
         List<Object> dims = new ArrayList<>();
         try {
@@ -943,6 +977,7 @@ public final class ModTest {
     }
 
     private static void finish(Minecraft mc) {
+        layout.clear();
         state = State.DONE;
         restoreLook();
         if (mc.currentScreen != null) mc.setScreen(null);
