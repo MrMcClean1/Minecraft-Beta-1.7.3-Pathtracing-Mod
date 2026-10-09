@@ -18,6 +18,7 @@
     "ModelPartMixin",
     "EntityRenderDispatcherMixin",
     "BlockEntityRenderDispatcherMixin",
+    "ChatCaptureMixin",
     "EntityRendererMixin",
     "HeldItemRendererMixin",
     "EntityLightMixin",

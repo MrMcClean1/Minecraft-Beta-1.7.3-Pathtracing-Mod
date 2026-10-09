@@ -898,8 +898,11 @@ public final class PathTracer {
         }
         float[] f = new float[out.size()];
         for (int i = 0; i < f.length; i++) f[i] = out.get(i);
+        lastHeldLights = f.length / 4;
         return f;
     }
+    /** How many held or dropped light sources last frame's light list had (for the tests). */
+    public int lastHeldLights;
 
     /** Last frame's probe result -> the colour Beta draws the hand with: as the tone mapper would show
      *  a mid-grey surface lit like that, relative to the same surface fully lit. */
