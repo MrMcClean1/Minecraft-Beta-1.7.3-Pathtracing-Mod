@@ -91,6 +91,8 @@ final class ChunkMesher {
         return n != 0 && (n == id || n >= 97 || n == 23 || n == 54 || n == 61 || n == 62);
     }
     private static boolean clearId(int id) { return id == 8 || id == 9 || id == 79; }
+    /** BlockTable's FLAG_TRANSLUCENT on a modded cube (Aether's Quicksoil Glass): blended like ice, so it tints rather than blocks. */
+    private boolean clearAt(int id, int word) { return clearId(id) || (id >= 97 && ((word >> 16) & 1) != 0); }
     static boolean holes(int id) { return id == 18 || id == 20 || id == 52; } // leaves, glass, spawner: see-through pixels
     /** See-through pixels at this block: the vanilla ones above (leaves only on Fancy), or a modded cube BlockTable flagged. */
     private boolean holesAt(int id, int word) {
@@ -102,7 +104,7 @@ final class ChunkMesher {
         int id = id(x, y, z);
         if (id == 0 || clearId(id)) return false;
         int word = info[(id * 16 + meta(x, y, z)) * 9];
-        return (word & 15) == CUBE && !holesAt(id, word);
+        return (word & 15) == CUBE && !holesAt(id, word) && !clearAt(id, word);
     }
 
     // the six faces: Beta's face number, normal, corners on the unit cube
@@ -165,13 +167,13 @@ final class ChunkMesher {
                     int word = info[entry * 9];
                     int shape = word & 15;
                     if (shape == CUBE) {
-                        boolean see = holesAt(id, word);
-                        Group g = clearId(id) ? clear : see ? cutout : opaque;
+                        boolean clr = clearAt(id, word), see = !clr && holesAt(id, word);
+                        Group g = clr ? clear : see ? cutout : opaque;
                         for (int f = 0; f < 6; f++) {
                             int nx = x + (int) N[f][0], ny = y + (int) N[f][1], nz = z + (int) N[f][2];
                             if (ny < 0) continue;
                             if (solidCube(nx, ny, nz)) continue;
-                            if (clearId(id) && id(nx, ny, nz) == id) continue; // inside a run of ice: no face
+                            if (clr && id(nx, ny, nz) == id) continue; // inside a run of ice (or glass like it): no face
                             // Two see-through blocks of the same kind touching (a mass of leaves): their two faces
                             // there lie in one plane, and a ray only ever counts the one it enters through. One
                             // two-sided square does for both, which halves what rays have to test inside a canopy.
