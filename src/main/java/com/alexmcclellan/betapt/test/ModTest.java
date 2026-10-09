@@ -214,11 +214,22 @@ public final class ModTest {
             steps.add(m -> report.append(lightsReport()));
             steps.add(m -> mark("lights"));
         }
-        if (part("mobs")) steps.add(ModTest::mobsStart); // the mods' creatures, traced
+        if (part("mobs")) steps.add(m -> inline(m, ModTest::mobsStart)); // the mods' creatures, traced
         if (part("mobs")) steps.add(m -> mark("mobs"));
         if (part("interop")) steps.add(m -> report.append(ModInterop.report(m))); // do the mods get in each other's way?
         if (part("interop")) steps.add(m -> mark("mod checks"));
-        if (part("dims")) steps.add(ModTest::dimensionsStart);
+        if (part("dims")) steps.add(m -> inline(m, ModTest::dimensionsStart));
+    }
+
+    /**
+     * Runs a part's starter so the steps it adds happen next, before the rest of the queue (otherwise the mobs
+     * ran after the dimensions had started, and their time was put down to the first dimension).
+     */
+    private static void inline(Minecraft mc, Step starter) {
+        ArrayDeque<Step> rest = new ArrayDeque<>(steps);
+        steps.clear();
+        starter.run(mc);
+        steps.addAll(rest);
     }
 
     /** How long each part took, for the end of the report (so a slow part shows). */
