@@ -532,7 +532,13 @@ public final class VkLive extends VkBase {
         int[] g2 = grass.clone(), f2 = foliage.clone();
         mesher.submit(() -> {
             try {
-                meshed.add(new Object[]{s, n, cx, cz, new ChunkMesher(i2, m2, g2, f2, blockInfo, blockBoxes, fast)});
+                ChunkMesher m = new ChunkMesher(i2, m2, g2, f2, blockInfo, blockBoxes, fast);
+                if (n != seq[s]) return; // already replaced: don't make buffers for it
+                // the buffers and the empty search trees are made here too, off the game's thread: allocating
+                // GPU memory and copying the triangles cost the game 2 to 3 ms a chunk when it did it itself
+                Part solid = preparePart(new ChunkMesher.Group[]{m.opaque, m.cutout}, new boolean[]{true, false});
+                Part clear = preparePart(new ChunkMesher.Group[]{m.clear}, new boolean[]{false});
+                meshed.add(new Object[]{s, n, cx, cz, solid, clear});
             } catch (Throwable t) {
                 out.put("meshError", t.toString());
             }
@@ -545,22 +551,60 @@ public final class VkLive extends VkBase {
         Object[] r;
         while ((r = meshed.poll()) != null) {
             int s = (Integer) r[0];
-            if ((Integer) r[1] != seq[s]) continue; // a newer version of this chunk is on its way
-            ChunkMesher m = (ChunkMesher) r[4];
+            Part solid = (Part) r[4], clear = (Part) r[5];
+            if ((Integer) r[1] != seq[s]) { discard(solid); discard(clear); continue; } // a newer version is on its way
             retire(s);
             slotX[s] = (Integer) r[2];
             slotZ[s] = (Integer) r[3];
-            slot[s * 2] = buildPart(new ChunkMesher.Group[]{m.opaque, m.cutout}, new boolean[]{true, false});
-            slot[s * 2 + 1] = buildPart(new ChunkMesher.Group[]{m.clear}, new boolean[]{false});
+            slot[s * 2] = recordPart(solid);
+            slot[s * 2 + 1] = recordPart(clear);
             done++;
         }
         return done;
     }
 
-    /** One search tree from up to two groups of squares (geometry 0 and 1); null if they're all empty. */
-    private long[] buildPart(ChunkMesher.Group[] groups, boolean[] opaque) {
+    /** One chunk part made on the mesher thread: its triangles in a GPU buffer and an empty search tree to build. */
+    private static final class Part {
+        long[] geo, storage;
+        long handle, addr, base, iOff, nOff, scratchSize;
+        int quads, cutoutBase;
+        int[] groupQuads;
+        boolean[] opaque;
+    }
+
+    /** Never used by the GPU: freed with the next batch (on the game's thread, like every other free). */
+    private void discard(Part p) {
+        if (p != null) retired.add(new long[]{p.geo[0], p.geo[1], p.storage[0], p.storage[1], p.handle, p.addr});
+    }
+
+    /** The geometry descriptions for a part's groups (geometry 0 and 1). Returns the first cutout triangle. */
+    private static int describe(MemoryStack stack, int[] groupQuads, boolean[] opaque, long base, long iOff, int quads,
+                                VkAccelerationStructureGeometryKHR.Buffer gb, VkAccelerationStructureBuildRangeInfoKHR.Buffer range, IntBuffer counts) {
+        int gi = 0, first = 0, cutoutBase = 0;
+        for (int k = 0; k < groupQuads.length; k++) {
+            int gq = groupQuads[k];
+            if (gq > 0) {
+                if (gi == 1) cutoutBase = first * 2; // the shader adds this for geometry 1
+                gb.get(gi).sType$Default().geometryType(VK_GEOMETRY_TYPE_TRIANGLES_KHR).flags(opaque[k] ? VK_GEOMETRY_OPAQUE_BIT_KHR : 0);
+                gb.get(gi).geometry().triangles().sType$Default().vertexFormat(VK_FORMAT_R32G32B32_SFLOAT)
+                        .vertexData(VkDeviceOrHostAddressConstKHR.calloc(stack).deviceAddress(base)).vertexStride(12)
+                        .maxVertex(quads * 4 - 1).indexType(VK_INDEX_TYPE_UINT32)
+                        .indexData(VkDeviceOrHostAddressConstKHR.calloc(stack).deviceAddress(base + iOff + first * 24L));
+                range.get(gi).primitiveCount(gq * 2);
+                counts.put(gi, gq * 2);
+                gi++;
+            }
+            first += gq;
+        }
+        // only the cutout group present: it's geometry 0, but its triangles still sit after the (empty) opaque ones, at 0
+        return cutoutBase;
+    }
+
+    /** Mesher thread: the part's buffer, filled, and its empty search tree; null if all its groups are empty. */
+    private Part preparePart(ChunkMesher.Group[] groups, boolean[] opaque) {
         int quads = 0;
-        for (ChunkMesher.Group g : groups) quads += g.quads;
+        int[] groupQuads = new int[groups.length];
+        for (int k = 0; k < groups.length; k++) { groupQuads[k] = groups[k].quads; quads += groups[k].quads; }
         if (quads == 0) return null;
         try (MemoryStack stack = MemoryStack.stackPush()) {
             long vBytes = quads * 48L, iBytes = quads * 24L, nBytes = (long) quads * 2 * ChunkMesher.INTS_PER_TRI * 4;
@@ -571,8 +615,9 @@ public final class VkLive extends VkBase {
             int q0 = 0;
             for (ChunkMesher.Group g : groups) { // groups one after the other; indices shifted to the shared vertex list
                 MemoryUtil.memFloatBuffer(ptr + q0 * 48L, g.quads * 12).put(g.v, 0, g.quads * 12);
-                IntBuffer ib = MemoryUtil.memIntBuffer(ptr + iOff + q0 * 24L, g.quads * 6);
-                for (int i = 0; i < g.quads * 6; i++) ib.put(g.idx[i] + q0 * 4);
+                int[] shifted = new int[g.quads * 6];
+                for (int i = 0; i < shifted.length; i++) shifted[i] = g.idx[i] + q0 * 4;
+                MemoryUtil.memIntBuffer(ptr + iOff + q0 * 24L, g.quads * 6).put(shifted);
                 MemoryUtil.memIntBuffer(ptr + nOff + q0 * 2L * ChunkMesher.INTS_PER_TRI * 4, g.quads * 2 * ChunkMesher.INTS_PER_TRI)
                         .put(g.tri, 0, g.quads * 2 * ChunkMesher.INTS_PER_TRI);
                 q0 += g.quads;
@@ -581,27 +626,11 @@ public final class VkLive extends VkBase {
             long base = address(geo[0]);
 
             int nGeo = 0;
-            for (ChunkMesher.Group g : groups) if (g.quads > 0) nGeo++;
+            for (int gq : groupQuads) if (gq > 0) nGeo++;
             VkAccelerationStructureGeometryKHR.Buffer gb = VkAccelerationStructureGeometryKHR.calloc(nGeo, stack);
             VkAccelerationStructureBuildRangeInfoKHR.Buffer range = VkAccelerationStructureBuildRangeInfoKHR.calloc(nGeo, stack);
             IntBuffer counts = stack.mallocInt(nGeo);
-            int gi = 0, first = 0, cutoutBase = 0;
-            for (int k = 0; k < groups.length; k++) {
-                ChunkMesher.Group g = groups[k];
-                if (g.quads > 0) {
-                    if (gi == 1) cutoutBase = first * 2; // the shader adds this for geometry 1
-                    gb.get(gi).sType$Default().geometryType(VK_GEOMETRY_TYPE_TRIANGLES_KHR).flags(opaque[k] ? VK_GEOMETRY_OPAQUE_BIT_KHR : 0);
-                    gb.get(gi).geometry().triangles().sType$Default().vertexFormat(VK_FORMAT_R32G32B32_SFLOAT)
-                            .vertexData(VkDeviceOrHostAddressConstKHR.calloc(stack).deviceAddress(base)).vertexStride(12)
-                            .maxVertex(quads * 4 - 1).indexType(VK_INDEX_TYPE_UINT32)
-                            .indexData(VkDeviceOrHostAddressConstKHR.calloc(stack).deviceAddress(base + iOff + first * 24L));
-                    range.get(gi).primitiveCount(g.quads * 2);
-                    counts.put(gi, g.quads * 2);
-                    gi++;
-                }
-                first += g.quads;
-            }
-            // only the cutout group present: it's geometry 0, but its triangles still sit after the (empty) opaque ones, at 0
+            int cutoutBase = describe(stack, groupQuads, opaque, base, iOff, quads, gb, range, counts);
             VkAccelerationStructureBuildGeometryInfoKHR.Buffer info = VkAccelerationStructureBuildGeometryInfoKHR.calloc(1, stack);
             info.get(0).sType$Default().type(VK_ACCELERATION_STRUCTURE_TYPE_BOTTOM_LEVEL_KHR)
                     .flags(VK_BUILD_ACCELERATION_STRUCTURE_PREFER_FAST_TRACE_BIT_KHR).mode(VK_BUILD_ACCELERATION_STRUCTURE_MODE_BUILD_KHR)
@@ -613,15 +642,38 @@ public final class VkLive extends VkBase {
             LongBuffer lp = stack.mallocLong(1);
             check(vkCreateAccelerationStructureKHR(device, VkAccelerationStructureCreateInfoKHR.calloc(stack).sType$Default()
                     .buffer(storage[0]).size(sizes.accelerationStructureSize()).type(VK_ACCELERATION_STRUCTURE_TYPE_BOTTOM_LEVEL_KHR), null, lp), "BLAS");
-            long handle = lp.get(0);
+            Part p = new Part();
+            p.geo = geo; p.storage = storage; p.handle = lp.get(0);
+            p.addr = vkGetAccelerationStructureDeviceAddressKHR(device, VkAccelerationStructureDeviceAddressInfoKHR.calloc(stack)
+                    .sType$Default().accelerationStructure(p.handle));
+            p.base = base; p.iOff = iOff; p.nOff = nOff; p.scratchSize = sizes.buildScratchSize();
+            p.quads = quads; p.cutoutBase = cutoutBase; p.groupQuads = groupQuads; p.opaque = opaque;
+            return p;
+        }
+    }
+
+    /** Game thread: records the part's tree build into this frame's commands. Returns the slot entry, or null. */
+    private long[] recordPart(Part p) {
+        if (p == null) return null;
+        try (MemoryStack stack = MemoryStack.stackPush()) {
+            int nGeo = 0;
+            for (int gq : p.groupQuads) if (gq > 0) nGeo++;
+            VkAccelerationStructureGeometryKHR.Buffer gb = VkAccelerationStructureGeometryKHR.calloc(nGeo, stack);
+            VkAccelerationStructureBuildRangeInfoKHR.Buffer range = VkAccelerationStructureBuildRangeInfoKHR.calloc(nGeo, stack);
+            IntBuffer counts = stack.mallocInt(nGeo);
+            describe(stack, p.groupQuads, p.opaque, p.base, p.iOff, p.quads, gb, range, counts);
+            VkAccelerationStructureBuildGeometryInfoKHR.Buffer info = VkAccelerationStructureBuildGeometryInfoKHR.calloc(1, stack);
+            info.get(0).sType$Default().type(VK_ACCELERATION_STRUCTURE_TYPE_BOTTOM_LEVEL_KHR)
+                    .flags(VK_BUILD_ACCELERATION_STRUCTURE_PREFER_FAST_TRACE_BIT_KHR).mode(VK_BUILD_ACCELERATION_STRUCTURE_MODE_BUILD_KHR)
+                    .geometryCount(nGeo).pGeometries(gb);
             long scratchAddr = chunkScratchAddr;
-            if (sizes.buildScratchSize() > chunkScratchSize) {
-                long[] big = buffer(sizes.buildScratchSize() + 256, VK_BUFFER_USAGE_STORAGE_BUFFER_BIT | VK_BUFFER_USAGE_SHADER_DEVICE_ADDRESS_BIT,
+            if (p.scratchSize > chunkScratchSize) {
+                long[] big = buffer(p.scratchSize + 256, VK_BUFFER_USAGE_STORAGE_BUFFER_BIT | VK_BUFFER_USAGE_SHADER_DEVICE_ADDRESS_BIT,
                         VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT);
                 retired.add(new long[]{big[0], big[1], 0});
                 scratchAddr = (address(big[0]) + 255) / 256 * 256;
             }
-            info.get(0).dstAccelerationStructure(handle).scratchData(VkDeviceOrHostAddressKHR.calloc(stack).deviceAddress(scratchAddr));
+            info.get(0).dstAccelerationStructure(p.handle).scratchData(VkDeviceOrHostAddressKHR.calloc(stack).deviceAddress(scratchAddr));
             if (pending == null) pending = beginOneShot();
             else { // builds share the scratch space: each waits for the one before
                 VkMemoryBarrier.Buffer mb = VkMemoryBarrier.calloc(1, stack);
@@ -631,9 +683,7 @@ public final class VkLive extends VkBase {
                         VK_PIPELINE_STAGE_ACCELERATION_STRUCTURE_BUILD_BIT_KHR, 0, mb, null, null);
             }
             vkCmdBuildAccelerationStructuresKHR(pending, info, stack.mallocPointer(1).put(0, range.address()));
-            long addr = vkGetAccelerationStructureDeviceAddressKHR(device, VkAccelerationStructureDeviceAddressInfoKHR.calloc(stack)
-                    .sType$Default().accelerationStructure(handle));
-            return new long[]{geo[0], geo[1], storage[0], storage[1], handle, addr, base + nOff, cutoutBase};
+            return new long[]{p.geo[0], p.geo[1], p.storage[0], p.storage[1], p.handle, p.addr, p.base + p.nOff, p.cutoutBase};
         }
     }
 
@@ -866,7 +916,9 @@ public final class VkLive extends VkBase {
 
     public void close() {
         mesher.shutdownNow();
+        try { mesher.awaitTermination(5, java.util.concurrent.TimeUnit.SECONDS); } catch (InterruptedException ignored) {}
         if (device != null) {
+            for (Object[] r; (r = meshed.poll()) != null; ) { discard((Part) r[4]); discard((Part) r[5]); }
             vkDeviceWaitIdle(device);
             if (frameCb != null) { vkFreeCommandBuffers(device, commandPool, frameCb); frameCb = null; }
             if (frameFence != 0) vkDestroyFence(device, frameFence, null);

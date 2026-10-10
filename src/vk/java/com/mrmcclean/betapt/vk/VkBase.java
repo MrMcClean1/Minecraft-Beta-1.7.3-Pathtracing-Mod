@@ -34,7 +34,8 @@ abstract class VkBase {
     protected int queueFamily;
     protected long commandPool;
     protected VkPhysicalDeviceMemoryProperties memProps;
-    protected final List<long[]> buffers = new ArrayList<>(); // {buffer, memory}
+    // {buffer, memory}; synchronized: chunk buffers are made on the mesher thread
+    protected final List<long[]> buffers = java.util.Collections.synchronizedList(new ArrayList<>());
     protected final Map<String, Object> out = new HashMap<>();
 
     protected static final boolean DEBUG = Boolean.getBoolean("betapt.vk.debug");
