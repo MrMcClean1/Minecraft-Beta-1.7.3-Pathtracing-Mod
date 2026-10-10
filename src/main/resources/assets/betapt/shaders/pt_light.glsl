@@ -464,7 +464,12 @@ void main() {
     // water surface: its own colour lit by sky and sun, laid over what's beneath
     if (h.water) {
         float a = h.waterAlpha * 0.85;
-        vec3 surf = h.waterColor * (skyRadiance(vec3(0, 1, 0)) * (0.25 + 0.75 * uDaylight) + sunLight() * max(uSunDir.y, 0.0)) * 0.26;
+        // lit by the face it was seen through, with Beta's face shading (top 1, sides 0.8 / 0.6, bottom 0.5), so a
+        // block of ice or a modded see-through block (an Aether cloud) shows its edges; a water top is lit as before
+        vec3 sn = dot(h.waterN, d) > 0.0 ? -h.waterN : h.waterN;
+        float faceShade = sn.y > 0.5 ? 1.0 : sn.y < -0.5 ? 0.5 : abs(sn.z) > 0.5 ? 0.8 : 0.6;
+        vec3 surf = h.waterColor * (skyRadiance(vec3(0, 1, 0)) * (0.25 + 0.75 * uDaylight) * faceShade
+                                    + sunLight() * max(dot(sn, uSunDir), 0.0)) * 0.26;
         // (Beta's water texture is nearly pure blue; any brighter and the blue channel
         //  overflows, the tone mapper blends it toward white, and it turns lilac.)
         albedo *= 1.0 - a;

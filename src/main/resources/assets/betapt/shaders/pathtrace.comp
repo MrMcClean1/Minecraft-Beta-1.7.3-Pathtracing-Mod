@@ -156,6 +156,7 @@ struct Hit {
     // first see-through surface (primary rays only, for water shading)
     bool  water;
     vec3  waterColor;
+    vec3  waterN;   // the face it went in through (shading for ice and modded see-through blocks)
     float waterAlpha;
     float waterT;
     uint  ent;      // 0 = the world, else 1 + index of the mob hit (its motion, for the denoiser and FSR)
@@ -277,7 +278,7 @@ Hit trace(vec3 o, vec3 d, float maxT, bool primary) {
     Hit h;
     h.hit = false; h.t = maxT; h.n = vec3(0, 1, 0); h.albedo = vec3(0); h.glow = 0.0; h.id = 0u; h.cell = ivec3(0); h.ent = 0u; h.tile = 65535u; h.uv = vec2(0.0);
     h.glass = false; h.glassT = 0.0; h.glassN = vec3(0, 1, 0);
-    h.transmit = vec3(1.0); h.water = false; h.waterColor = vec3(0); h.waterAlpha = 0.0; h.waterT = 0.0;
+    h.transmit = vec3(1.0); h.water = false; h.waterColor = vec3(0); h.waterN = vec3(0, 1, 0); h.waterAlpha = 0.0; h.waterT = 0.0;
 
     d += vec3(equal(d, vec3(0.0))) * 1e-7;
     vec3 invD = 1.0 / d;
@@ -452,7 +453,7 @@ Hit trace(vec3 o, vec3 d, float maxT, bool primary) {
                             float a = clamp(tex.a, 0.35, 0.9);
                             if ((id == 8u || id == 9u) && waterEnter < 0.0) waterEnter = tHit;
                             if (primary && !h.water) {
-                                h.water = true; h.waterColor = albedo; h.waterAlpha = a; h.waterT = tHit;
+                                h.water = true; h.waterColor = albedo; h.waterN = n; h.waterAlpha = a; h.waterT = tHit;
                             }
                             h.transmit *= mix(vec3(1.0), albedo * 1.4, a); // tint what's behind
                         }

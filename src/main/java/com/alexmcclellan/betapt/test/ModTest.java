@@ -1044,6 +1044,7 @@ public final class ModTest {
         lastFrame = 0;
         final long settleStart = System.nanoTime();
         final double[] vkSums = new double[4]; // GPU ms, CPU ms, chunks sent, frames
+        final long[] changes0 = new long[4];      // VoxelWorld.CHANGES when the sample started
         Step sample = new Step() {
             long end;
             int quiet, lastSlots = -1;
@@ -1064,6 +1065,7 @@ public final class ModTest {
                     if (quiet < (firstHere ? 20 : 10) && !loading) { steps.addFirst(this); return; }
                     settled = (now - settleStart) / 1e9;
                     end = now + 2_000_000_000L;
+                    System.arraycopy(com.alexmcclellan.betapt.render.VoxelWorld.CHANGES, 0, changes0, 0, 4);
                     pt.resetStageWindow();
                     lastFrame = now;
                     steps.addFirst(this);
@@ -1082,6 +1084,11 @@ public final class ModTest {
                     report.append(String.format(Locale.ROOT, "      Vulkan %.2f ms GPU, %.2f ms CPU, %.1f chunks sent a frame%n",
                             vkSums[0] / vkSums[3], vkSums[1] / vkSums[3], vkSums[2] / vkSums[3]));
                 else if (!vk) report.append("      GPU: ").append(pt.stageWindowSummary()).append('\n');
+                long[] c = com.alexmcclellan.betapt.render.VoxelWorld.CHANGES;
+                long flagged = c[0] - changes0[0] + c[1] - changes0[1], resent = c[2] - changes0[2], same = c[3] - changes0[3];
+                if (flagged + resent + same > 0) // where a stream of re-sent chunks comes from, if there is one
+                    report.append(String.format(Locale.ROOT, "      chunks changed in 2 s: %d flagged (%d by block changes, %d by Beta's renderer), %d re-read and sent, %d re-read but the same (skipped)%n",
+                            flagged, c[0] - changes0[0], c[1] - changes0[1], resent, same));
                 if (shotName != null && (!vk || pt.vkActive)) shot(m, shotName, List.of(), vk ? 2 : 1, false);
             }
         };

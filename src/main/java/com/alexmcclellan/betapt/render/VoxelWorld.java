@@ -88,7 +88,7 @@ public final class VoxelWorld {
         if (DEBUG_DIRTY) DIRTY_COUNTS[0]++;
         if (chunk == lastMarked) return; // world generation sets blocks one by one: skip the set for runs in one chunk
         lastMarked = chunk;
-        DIRTY.add(chunk);
+        if (DIRTY.add(chunk)) CHANGES[0]++;
     }
     private static volatile Chunk lastMarked;
 
@@ -101,6 +101,11 @@ public final class VoxelWorld {
 
     /** betapt.debugDirty: every 5 s, how often chunks were flagged changed and from where, and how many were re-read. */
     static final boolean DEBUG_DIRTY = Boolean.getBoolean("betapt.debugDirty");
+    /**
+     * Always counted (the test reports them): chunks flagged by a block change, chunks flagged by Beta's renderer
+     * notices, flagged chunks re-read that had changed, and ones re-read that hadn't (skipped: nothing to send).
+     */
+    public static final long[] CHANGES = new long[4];
     static final long[] DIRTY_COUNTS = new long[7]; // block setters, chunk packets, renderer regions, re-reads; re-reads that were new, a replaced chunk object, flagged
     private static long dirtyLogAt;
 
@@ -108,7 +113,7 @@ public final class VoxelWorld {
     public static void markDirty(int minX, int minZ, int maxX, int maxZ) {
         if (DEBUG_DIRTY) DIRTY_COUNTS[2]++;
         for (int cx = (minX - 1) >> 4; cx <= (maxX + 1) >> 4; cx++)
-            for (int cz = (minZ - 1) >> 4; cz <= (maxZ + 1) >> 4; cz++) DIRTY_AT.add(key(cx, cz));
+            for (int cz = (minZ - 1) >> 4; cz <= (maxZ + 1) >> 4; cz++) if (DIRTY_AT.add(key(cx, cz))) CHANGES[1]++;
     }
 
     public int texture() { return texture; }
@@ -223,12 +228,17 @@ public final class VoxelWorld {
                         DIRTY.remove(chunk);
                         if (lastMarked == chunk) lastMarked = null;
                         DIRTY_AT.remove(key(cx, cz));
-                        slotLights[slot] = upload(chunk, cx & (SLOTS - 1), cz & (SLOTS - 1));
+                        budget--;
+                        // a change in a chunk already here: if what's in it is the same (a light change, a leaf's decay
+                        // check, a block set to what it was), nothing goes to the GPU and Vulkan doesn't rebuild it
+                        int[] lit = upload(chunk, cx & (SLOTS - 1), cz & (SLOTS - 1), slot, slotChunk[slot] == chunk);
+                        if (slotChunk[slot] == chunk) CHANGES[lit != null ? 2 : 3]++;
+                        if (lit == null) { if (slotChunk[slot] == chunk) loadedSlots++; continue; }
+                        slotLights[slot] = lit;
                         slotChunk[slot] = chunk;
                         slotVersion[slot]++;
                         slotCoords[slot * 2] = cx;
                         slotCoords[slot * 2 + 1] = cz;
-                        budget--;
                         uploadsLastFrame++;
                         if (DEBUG_DIRTY) DIRTY_COUNTS[3]++;
                         if (DEBUG_DIRTY) DIRTY_COUNTS[wasNull ? 4 : wasOther ? 5 : 6]++;
@@ -295,10 +305,13 @@ public final class VoxelWorld {
     private final short[] readIds = new short[32768];
     private final byte[] readMeta = new byte[16384];
 
-    private int[] upload(Chunk chunk, int sx, int sz) {
+    private int[] upload(Chunk chunk, int sx, int sz, int slot, boolean onlyIfChanged) {
         short[] ids = readIds;
         byte[] meta = readMeta;
         StationCompat.read(chunk, ids, meta);
+        long hash = contentHash(ids, meta);
+        if (onlyIfChanged && hash == slotHash[slot]) return null;
+        slotHash[slot] = hash;
         if (System.nanoTime() - readsWanted < 1_000_000_000L) reads.put(sx + sz * SLOTS, new Object[]{ids.clone(), meta.clone()});
         int lights = 0;
         chunkData.clear();
@@ -330,6 +343,20 @@ public final class VoxelWorld {
         uploadBiomeTint(chunk, sx, sz);
         totalUploads++;
         return java.util.Arrays.copyOf(lightScratch, lights);
+    }
+
+    private final long[] slotHash = new long[SLOTS * SLOTS];
+
+    /** What the tracers see of a chunk: ids, and metadata (for leaves only the kind: the decay-check bits don't show). */
+    private static long contentHash(short[] ids, byte[] meta) {
+        long h = 0xcbf29ce484222325L;
+        for (int i = 0; i < ids.length; i++) {
+            int id = ids[i] & 0xFFFF;
+            int m = (i & 1) == 0 ? meta[i >> 1] & 15 : meta[i >> 1] >> 4 & 15;
+            if (id == 18) m &= 3;
+            h = (h ^ (id | m << 16)) * 0x100000001b3L;
+        }
+        return h;
     }
 
     /**

@@ -497,7 +497,7 @@ public final class PathTracer {
      * caller then uses the basic upscaler).
      */
     private boolean fsrUpscale(Camera cam, long now) {
-        boolean reset = fsrPrevCam == null || now - fsrLastNanos > 250_000_000L
+        boolean reset = fsrPrevCam == null || lightCut || now - fsrLastNanos > 250_000_000L
                 || Math.abs(cam.x - fsrPrevCam.x) + Math.abs(cam.y - fsrPrevCam.y) + Math.abs(cam.z - fsrPrevCam.z) > 8.0;
         Camera pc = fsrPrevCam != null && !reset ? fsrPrevCam : cam;
         GL20.glUseProgram(fsrInputsProgram);
@@ -534,7 +534,7 @@ public final class PathTracer {
         final int R = GL15.GL_READ_ONLY, W = GL15.GL_WRITE_ONLY;
         int input = light;
         if (denoise) {
-            boolean valid = historyValid && prevCam != null && now - lastPathNanos < 250_000_000L
+            boolean valid = historyValid && !lightCut && prevCam != null && now - lastPathNanos < 250_000_000L
                     && Math.abs(cam.x - prevCam.x) + Math.abs(cam.y - prevCam.y) + Math.abs(cam.z - prevCam.z) < 8.0;
             GL20.glUseProgram(temporalProgram);
             cameraUniforms(temporalProgram, cam);
@@ -629,6 +629,7 @@ public final class PathTracer {
         Camera cam = legacyFrame ? Camera.from(mc.camera, tickDelta) : Camera.fromGl(mc.camera, tickDelta);
         voxels.update(mc.world, cam.x, cam.z);
         lastCam = cam;
+        lightCut = lightingJumped(mc, tickDelta);
 
         timer.begin();
         // M8: FSR needs the camera nudged by a different fraction of a pixel every frame
@@ -798,6 +799,26 @@ public final class PathTracer {
         GL30.glBindBufferBase(GL43.GL_SHADER_STORAGE_BUFFER, 1, palette.buffer());
         GL30.glBindBufferBase(GL43.GL_SHADER_STORAGE_BUFFER, 2, voxels.slotBuffer());
     }
+
+    /**
+     * True when the light changed all at once since last frame: the time jumped (sleeping in a bed, a time command,
+     * the test's midnight shots), the rain switched on or off at once, or another world or dimension. The denoiser and
+     * FSR then start over instead of blending the old light in, which otherwise lingers for a second or more (a
+     * daylit floor at midnight, with dark ghosts where blocks were). Normal time and weather changes are gradual.
+     */
+    private boolean lightingJumped(Minecraft mc, float tickDelta) {
+        long t = mc.world.getTime();
+        float rain = mc.world.getRainGradient(tickDelta);
+        int dim = mc.world.dimension != null ? mc.world.dimension.id : 0;
+        boolean jump = mc.world != cutWorld || dim != cutDim || Math.abs(t - cutTime) > 100 || Math.abs(rain - cutRain) > 0.2f;
+        cutWorld = mc.world; cutDim = dim; cutTime = t; cutRain = rain;
+        return jump;
+    }
+    private boolean lightCut;
+    private Object cutWorld;
+    private int cutDim;
+    private long cutTime;
+    private float cutRain;
 
     /** Uniforms and bindings shared by the flat (M3) and path traced (M4) shaders. */
     private void setupScene(Minecraft mc, Camera cam, float tickDelta, int p) {
