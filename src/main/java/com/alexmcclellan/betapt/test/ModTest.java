@@ -73,6 +73,16 @@ public final class ModTest {
 
     public static void onTick(Minecraft mc) {
         if (!BetaPTConfig.modtest || BetaPTConfig.autotest) return;
+        if (state == State.RUNNING && mp && (mc.world == null || mc.currentScreen instanceof net.minecraft.client.gui.screen.DisconnectedScreen)) {
+            lostConnection(mc);
+            return;
+        }
+        if (state == State.LOADING && !BetaPTConfig.modtestServer.isEmpty() && mc.currentScreen instanceof net.minecraft.client.gui.screen.DisconnectedScreen) {
+            BetaPT.LOGGER.warn("Modpack test: couldn't join {} (the server didn't answer, or dropped the connection while the world loaded)", BetaPTConfig.modtestServer);
+            state = State.DONE;
+            if (BetaPTConfig.modtestQuit) mc.scheduleStop();
+            return;
+        }
         if (state == State.WAIT_TITLE && mc.world == null && mc.currentScreen instanceof TitleScreen && !BetaPTConfig.modtestServer.isEmpty()) {
             // the multiplayer test: join the server (you need to be an op there for its commands)
             String[] hp = BetaPTConfig.modtestServer.split(":");
@@ -992,7 +1002,39 @@ public final class ModTest {
 
     private static void command(Minecraft mc, String cmd) {
         synchronized (chat) { chatMark = chat.size(); }
+        lastCommand = cmd;
+        lastCommandAt = System.nanoTime();
         mc.player.sendChatMessage(cmd);
+    }
+
+    private static String lastCommand;
+    private static long lastCommandAt;
+
+    /**
+     * The server stopped answering and the client gave up (Beta waits 30 s): say so, with the server's words and the
+     * last command sent, and end the test. A frozen server usually explains why in its server.log (EE Balance's
+     * watchdog writes where its thread was stuck).
+     */
+    private static void lostConnection(Minecraft mc) {
+        StringBuilder why = new StringBuilder();
+        if (mc.currentScreen != null)
+            for (java.lang.reflect.Field f : mc.currentScreen.getClass().getDeclaredFields())
+                if (f.getType() == String.class && !java.lang.reflect.Modifier.isStatic(f.getModifiers()))
+                    try {
+                        f.setAccessible(true);
+                        Object v = f.get(mc.currentScreen);
+                        if (v != null && !v.toString().isBlank()) why.append(why.length() > 0 ? ": " : "").append(net.minecraft.client.resource.language.TranslationStorage.getInstance().get(v.toString()));
+                    } catch (Throwable ignored) {}
+        report.append("\nLOST THE CONNECTION to the server");
+        if (why.length() > 0) report.append(" (").append(why).append(')');
+        report.append('\n');
+        if (lastCommand != null)
+            report.append(String.format(Locale.ROOT, "  last command: %s, sent %.0f s before%n", lastCommand, (System.nanoTime() - lastCommandAt) / 1e9));
+        report.append("  steps not run: ").append(steps.size()).append('\n');
+        report.append("  A server that stops answering for 30 s drops you. Its server.log says why: look for \"[EE Balance] Server tick stuck\".\n");
+        steps.clear();
+        BetaPT.LOGGER.warn("Modpack test: lost the connection to the server ({}); last command {}", why, lastCommand);
+        finish(mc);
     }
 
     /** Waits (up to seconds) for a chat line containing text since the last command, and reports it after the label. */
@@ -1005,7 +1047,7 @@ public final class ModTest {
                     for (int i = chatMark; i < chat.size(); i++) if (chat.get(i).contains(text)) { found = chat.get(i); break; }
                 }
                 if (found == null && System.nanoTime() < until) { steps.addFirst(this); return; }
-                report.append("  ").append(label).append(found != null ? found.replaceAll("\u00a7.", "") : "NO ANSWER (not an op, or the server has no EE Balance?)").append('\n');
+                report.append("  ").append(label).append(found != null ? found.replaceAll("\u00a7.", "") : "NO ANSWER in " + seconds + " s (server busy or frozen, not an op, or no EE Balance on the server?)").append('\n');
             }
         });
     }
@@ -1083,8 +1125,8 @@ public final class ModTest {
         long day = startTime - startTime % 24000;
         report.append("\nServer\n");
         arrive(null, 0);
-        steps.add(m -> { command(m, "/pt heldlight"); expect("pt heldlight", "pack commands (/pt, needs EE Balance on the server): ", 4); });
-        steps.add(m -> { command(m, "/time set " + (day + 6000)); expect("time", "op commands (/time set): ", 4); });
+        steps.add(m -> { command(m, "/pt heldlight"); expect("pt heldlight", "pack commands (/pt, needs EE Balance on the server): ", 10); });
+        steps.add(m -> { command(m, "/time set " + (day + 6000)); expect("time", "op commands (/time set): ", 10); });
         steps.add(m -> wait = q(40));
         if (!cmdOnly) threeShots("mp-spawn", List.of(), false);
         if (!cmdOnly) steps.add(m -> timing(m, "spawn Vulkan", true, false, null, true));
@@ -1093,24 +1135,25 @@ public final class ModTest {
         steps.add(m -> mark("server and spawn"));
 
         steps.add(m -> report.append("\nHeld torch\n"));
-        steps.add(m -> { if (!select(m, 50)) { command(m, "/pt give 50"); expect("pt give", "", 4); } });
-        steps.add(new Step() { // the torch arrives from the server: wait up to 5 s for it
-            final long until = System.nanoTime() + 5_000_000_000L;
+        steps.add(m -> { if (!select(m, 50)) { command(m, "/pt give 50"); expect("pt give", "", 10); } });
+        steps.add(new Step() { // the torch arrives from the server: wait up to 15 s for it (from when this step starts)
+            long until;
             @Override public void run(Minecraft m) {
+                if (until == 0) until = System.nanoTime() + 15_000_000_000L;
                 if (select(m, 50)) return;
                 if (System.nanoTime() < until) { steps.addFirst(this); return; }
-                report.append("  no torch in the hotbar after /give (is the hotbar full?)\n");
+                report.append("  no torch in the hotbar 15 s after /pt give (hotbar full, or the server is slow?)\n");
             }
         });
         steps.add(m -> { command(m, "/time set " + (day + 18000)); wait = q(80); }); // midnight
-        steps.add(m -> { command(m, "/pt heldlight"); expect("pt heldlight", "torch in hand: ", 4); });
+        steps.add(m -> { command(m, "/pt heldlight"); expect("pt heldlight", "torch in hand: ", 10); });
         steps.add(m -> report.append("  path tracer: ").append(PathTracer.INSTANCE.lastHeldLights).append(" held light(s) in its light list\n"));
         if (!cmdOnly) steps.add(m -> { PathTracer.INSTANCE.enabled = true; PathTracer.INSTANCE.view = PathTracer.View.VULKAN; wait = q(SETTLE + 8); });
         if (!cmdOnly) steps.add(m -> shot(m, PathTracer.INSTANCE.vkActive ? "mp-night-torch-vk" : "mp-night-torch-gl", List.of(), 2, false));
         steps.add(m -> { if (!select(m, 0)) report.append("  no empty hotbar slot to compare with\n"); wait = q(20); });
-        steps.add(m -> { command(m, "/pt heldlight"); expect("pt heldlight", "empty hand: ", 4); });
+        steps.add(m -> { command(m, "/pt heldlight"); expect("pt heldlight", "empty hand: ", 10); });
         steps.add(m -> report.append("  path tracer: ").append(PathTracer.INSTANCE.lastHeldLights).append(" held light(s) in its light list\n"));
-        steps.add(m -> { command(m, "/pt take 50"); expect("pt take", "", 4); }); // the torch goes back
+        steps.add(m -> { command(m, "/pt take 50"); expect("pt take", "", 10); }); // the torch goes back
         steps.add(m -> { command(m, "/time set " + (day + 6000)); wait = q(40); });
         steps.add(m -> mark("held torch"));
 
