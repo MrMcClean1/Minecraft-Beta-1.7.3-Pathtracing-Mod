@@ -512,6 +512,13 @@ public final class ModTest {
             double dGl = chromaDistance(m[0], m[1]), dVk = chromaDistance(m[0], m[2]);
             boolean flatGl = m[0][3] > 12 && m[1][3] < m[0][3] * 0.25, flatVk = m[0][3] > 12 && m[2][3] < m[0][3] * 0.25;
             String verdict = id < VANILLA_BLOCKS ? "" : (dGl > bar || flatGl ? "GL looks wrong " : "") + (dVk > bar || flatVk ? "VK looks wrong" : "");
+            // a see-through block that gives off light (a portal, glowing glass) shines with its own light in the
+            // tracer and Beta draws it unlit: a different colour is expected there, not a fault
+            if (!verdict.isEmpty() && glowsThrough(id)) {
+                s.append(String.format(Locale.ROOT, "  %4d %-45s colour diff GL %.3f VK %.3f  detail Beta %.0f GL %.0f VK %.0f  glows in the tracer (expected)%n",
+                        id, trim(name(id), 45), dGl, dVk, m[0][3], m[1][3], m[2][3]));
+                continue;
+            }
             s.append(String.format(Locale.ROOT, "  %4d %-45s colour diff GL %.3f VK %.3f  detail Beta %.0f GL %.0f VK %.0f  %s%n",
                     id, trim(name(id), 45), dGl, dVk, m[0][3], m[1][3], m[2][3], verdict));
             if (!verdict.isEmpty()) { flagged.add(id + " " + name(id) + ": " + verdict.trim()); sheet.add(crops.get(e.getKey())); labels.add(id + ""); }
@@ -521,6 +528,18 @@ public final class ModTest {
         for (String f : flagged) s.append("  ").append(f).append('\n');
         if (!sheet.isEmpty()) { contactSheet(sheet, labels, "gallery-flagged", new String[]{"Beta", "OpenGL", "Vulkan"}); s.append("Sheet: gallery-flagged.png (Beta | OpenGL | Vulkan per row)\n"); }
         return s.toString();
+    }
+
+    /** A light-giving block that isn't opaque (see glowsThrough in galleryReport). */
+    private static boolean glowsThrough(int id) {
+        try {
+            int[] lum = com.alexmcclellan.betapt.render.VkBridge.blockLum();
+            boolean light = id < lum.length && (lum[id] & 15) > 0;
+            boolean opaque = id < Block.BLOCKS_OPAQUE.length && Block.BLOCKS_OPAQUE[id];
+            return light && !opaque;
+        } catch (Throwable t) {
+            return false;
+        }
     }
 
     private static String lightsReport() {
@@ -640,6 +659,24 @@ public final class ModTest {
         fxUndo.add(new int[]{x, y, z, mc.world.getBlockId(x, y, z), mc.world.getBlockMeta(x, y, z)});
         mc.world.setBlock(x, y, z, id, meta);
     }
+    /** How high the sun is (degrees) at this world time, by the dimension's own curve (as PathTracer aims it). */
+    private static double sunElevation(Minecraft mc, long time) {
+        double a = mc.world.dimension.getTimeOfDay(time, 0f) * 2.0 * Math.PI;
+        return Math.toDegrees(Math.asin(Math.max(-1, Math.min(1, Math.cos(a)))));
+    }
+    /** The afternoon time (sun on the +Z side, going down) closest to this elevation. */
+    private static long sunTime(Minecraft mc, long day, double elevation) {
+        long best = day + 9000;
+        double bestErr = 1e9;
+        for (long t = day; t < day + 24000; t += 25) {
+            double a = mc.world.dimension.getTimeOfDay(t, 0f) * 2.0 * Math.PI;
+            if (Math.sin(a) <= 0) continue; // the +Z half of the sky
+            double err = Math.abs(sunElevation(mc, t) - elevation);
+            if (err < bestErr) { bestErr = err; best = t; }
+        }
+        return best;
+    }
+
     private static void effectsStart(Minecraft mc) {
         report.append("\nEffects (Path Tracer > Effects..., afternoon sun ahead, leaf roof over the pool)\n");
         PathTracer pt = PathTracer.INSTANCE;
@@ -656,19 +693,35 @@ public final class ModTest {
         for (int h = 0; h < 5; h++) { fxSet(mc, x0 + 5, y + h, z0 + 5, 17, 0); fxSet(mc, x0 + 9, y + h, z0 + 4, 17, 0); } // two trunks
         for (int x = 0; x < 12; x++) for (int z = 2; z < 9; z++)
             if ((x * 7 + z * 3) % 5 != 0) fxSet(mc, x0 + x, y + 5, z0 + z, 18, 0); // leaf roof with gaps (sun shafts)
-        holdTime = holdTime - holdTime % 24000 + 10500; // afternoon: the sun ahead (+Z), about 35 degrees up
+        // afternoon, the sun ahead (+Z) and 40 degrees up: found from the dimension's own sun curve (a fixed time
+        // came out as a sunset in the modpack)
+        holdTime = sunTime(mc, holdTime - holdTime % 24000, 40);
+        report.append(String.format(Locale.ROOT, "  time %d: the sun %.0f degrees up%n", holdTime % 24000, sunElevation(mc, holdTime)));
+        // dropped items from earlier parts (a light test torch) would light the stage
+        for (Object o : new ArrayList<Object>(mc.world.entities))
+            if (o instanceof net.minecraft.entity.ItemEntity it && Math.abs(it.x - (x0 + 6)) < 16 && Math.abs(it.z - (z0 + 4)) < 16) it.markDead();
         holdRain = 0f;
         pt.reflections = Math.max(pt.reflections, PathTracer.REFLECT_WATER);
         look(mc, x0 + 6.0, y + 3.5, z0 - 4.5, 0f, 12f);
         wait = BetaPTConfig.modtestQuick ? 4 : 30;
 
+        // god rays looking up through the leaf roof toward the sun too (VK and GL), then back to the stage view
+        steps.add(m -> { look(m, x0 + 6.0, y + 1.6, z0 + 1.5, 0f, -30f); pt.setEffects(PathTracer.FX_GODRAYS); pt.hardwareRt = true; pt.view = PathTracer.View.VULKAN; wait = SETTLE + 8; });
+        steps.add(m -> shot(m, "fx-godrays-up" + (pt.vkActive ? "-vk" : "-vk-unavailable"), List.of(), 2, false));
+        steps.add(m -> { pt.setEffects(0); wait = SETTLE + 8; });
+        steps.add(m -> shot(m, "fx-off-up" + (pt.vkActive ? "-vk" : "-vk-unavailable"), List.of(), 2, false));
+        steps.add(m -> { look(m, x0 + 6.0, y + 3.5, z0 - 4.5, 0f, 12f); wait = 4; });
         String[] names = {"off", "godrays", "sparkle", "waving-waves"};
         int[] sets = {0, PathTracer.FX_GODRAYS, PathTracer.FX_SPARKLE, PathTracer.FX_WAVING | PathTracer.FX_WAVES};
         for (int i = 0; i < names.length; i++) {
             final int fx = sets[i];
             final String n = names[i];
             steps.add(m -> { pt.setEffects(fx); pt.enabled = true; pt.hardwareRt = true; pt.view = PathTracer.View.VULKAN; wait = SETTLE + 8; });
-            steps.add(m -> shot(m, "fx-" + n + (pt.vkActive ? "-vk" : "-vk-unavailable"), List.of(), 2, false));
+            steps.add(m -> {
+                shot(m, "fx-" + n + (pt.vkActive ? "-vk" : "-vk-unavailable"), List.of(), 2, false);
+                if (fx == 0) report.append(String.format(Locale.ROOT, "  the tracer's sun at that shot: %.0f degrees up (world time %d)%n",
+                        Math.toDegrees(Math.asin(Math.max(-1f, Math.min(1f, pt.sunDir[1])))), m.world.getTime() % 24000));
+            });
             steps.add(m -> { pt.hardwareRt = false; pt.view = PathTracer.View.PATH; wait = SETTLE; });
             steps.add(m -> shot(m, "fx-" + n + "-gl", List.of(), 1, false));
         }

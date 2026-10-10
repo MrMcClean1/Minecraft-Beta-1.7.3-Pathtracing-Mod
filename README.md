@@ -70,16 +70,18 @@ Options > Video Settings > Path Tracer... Changes show straight away and are sav
 |---|---|---|
 | Wet surfaces | ON | While it rains where you are, anything open to the sky darkens and turns glossy; flat ground gets puddles that reflect like still water. Needs Reflect: Water or All for the reflections. Not in snowy or dry biomes |
 | Rain haze | OFF | Rain pulls the fog in, like a storm |
-| God rays | ON | Sunlight scattered by the air, in shafts through leaves and gaps. The costliest effect: 4 extra rays a pixel |
+| God rays | ON | Sunlight scattered by the air, in shafts through leaves and gaps. The costliest effect: up to 4 extra rays a pixel looking toward the sun, 1 looking away (about 1 to 3 ms at 1440p) |
 | Snow sparkle | OFF | A few texels of snow and ice glint in the sun |
 | Waving plants | OFF | Leaves, grass, flowers, saplings, crops and reeds sway, more in rain (the texture moves inside its block) |
 | Water waves | OFF | Ripples on water, so its reflections shimmer |
 
-The same page has the test switch: **Test at title screen: Off / Quick / Full / Multiplayer**. Pick one and go back to the
+The same page has the test switch: **Test at title screen: Off / Quick / Full / Multiplayer / Benchmark**. Pick one and go back to the
 title screen (or start the game next time): the test runs once, then switches itself off and leaves you in the game.
 Quick takes a few minutes (one gallery page, the presets and menus, the effects, the Nether); Full is everything;
-Multiplayer joins `test.server` from `config/betapt.properties` (a quick run). It works the same in the vanilla pack
-and the modpack. Reports and screenshots go to `.minecraft/betapt/modtest/`.
+Multiplayer joins `test.server` from `config/betapt.properties` (a quick run); Benchmark is the timing run (cost of
+each part of a frame, time-of-day shots, then `autotest.server` if set), with effects off so it compares with older
+runs and the effects timed on their own lines. It works the same in the vanilla pack and the modpack. Reports go to
+`.minecraft/betapt/modtest/` (Benchmark: `.minecraft/betapt/runs/`).
 
 **Running slowly?** In order of how much they help: Render scale 67 to 75% with FSR (hard to tell apart at 1440p), Leaves: Fast in forests, a shorter Trace distance (or Beta's render distance on Normal), then Bounces 1. Right after you arrive somewhere new the world is still being generated and read in, so the first seconds are always slower.
 
