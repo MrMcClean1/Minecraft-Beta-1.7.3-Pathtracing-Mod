@@ -118,7 +118,7 @@ extra = {"get-classic-mods.ps1": "\r\n".join(ps1) + "\r\n",
          # Block Helper's "show advanced info" key off Ctrl (IndustrialCraft's suit key) onto left Alt; Beta keeps its
          # own defaults for every setting not in this file
          ".minecraft/options.txt": "key_waila.keybind.showadvanced:56\nkey_Debug Graph:209\n",
-         # the Twilight Forest starts with its own path tracer settings: Fast leaves (its canopies are almost all leaves)
+         # path tracer defaults (from the repo's client instance): render scale 75%, 65% in the Twilight Forest, Leaves Fancy
          ".minecraft/config/betapt-settings.properties": TF_SETTINGS}
 instance_zip(os.path.join(OUT, f"BetaPT-Modpack-{ver}-MultiMC.zip"), "BetaPTModpack",
              instance_cfg("Beta PT Modpack", "Path tracer + StationAPI, Aether, IC2, BuildCraft, RedPower and more. Needs Java 21.", 6144, pre),
