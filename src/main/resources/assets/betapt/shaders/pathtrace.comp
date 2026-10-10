@@ -425,7 +425,7 @@ Hit trace(vec3 o, vec3 d, float maxT, bool primary) {
                     if (any(lessThan(p, vec3(0.0))) || any(greaterThan(p, vec3(1.0)))) continue;
                     vec2 cuv = vec2(k == 0 ? p.x : 1.0 - p.x, 1.0 - p.y);
                     cuv += swayUV(id, cell + uCamBlock, p.y); // Waving plants
-                    if (atlas(blockInfo[entry * 9u + 3u], cuv).a < 0.5) continue;
+                    if (atlas(blockInfo[entry * 9u + 3u], cuv).a <= ALPHA_CUT) continue;
                     best = tp; tHit = tp; uv = cuv; face = 2; found = true;
                     n = normalize(pn) * -sign(dot(d, pn));
                 }
@@ -443,7 +443,7 @@ Hit trace(vec3 o, vec3 d, float maxT, bool primary) {
                 vec4 tex = atlas(tile, uv);
                 if (solidLeaf) tex.a = 1.0;
                 bool translucent = (flags & FLAG_TRANSLUCENT) != 0u;
-                if (tex.a >= 0.5 || (translucent && tex.a > 0.0)) {
+                if (tex.a > ALPHA_CUT || (translucent && tex.a > 0.0)) {
                     vec3 albedo = tex.rgb;
                     if ((tintMask & (1u << uint(face))) != 0u) albedo *= tintFor(tintType, cell, entry);
                     albedo = srgbToLinear(albedo);

@@ -1,4 +1,5 @@
 #version 430
+const float ALPHA_CUT = 0.1; // as Beta's alpha test (pt_base.glsl)
 // M3: primary rays. One ray per pixel from the camera, stepped through the voxel
 // grid one block at a time (Amanatides & Woo DDA) until it hits something solid.
 // The hit is textured from terrain.png with Beta's own per-face textures and biome
@@ -250,7 +251,7 @@ void main() {
                     if (any(lessThan(p, vec3(0.0))) || any(greaterThan(p, vec3(1.0)))) continue;
                     vec2 cuv = vec2(k == 0 ? p.x : 1.0 - p.x, 1.0 - p.y);
                     uint tile = blockInfo[entry * 9u + 1u + 2u];
-                    if (atlas(tile, cuv).a < 0.5) continue;
+                    if (atlas(tile, cuv).a <= ALPHA_CUT) continue;
                     best = tp; tHit = tp; uv = cuv; face = 2; found = true;
                     n = normalize(k == 0 ? vec3(1, 0, -1) : vec3(1, 0, 1)) * -sign(dot(d, k == 0 ? vec3(1, 0, -1) : vec3(1, 0, 1)));
                 }
@@ -268,7 +269,7 @@ void main() {
                 vec4 tex = atlas(tile, uv);
                 if (solidLeaf) tex.a = 1.0;
                 bool translucent = (flags & FLAG_TRANSLUCENT) != 0u;
-                if (tex.a >= 0.5 || (translucent && tex.a > 0.0)) {
+                if (tex.a > ALPHA_CUT || (translucent && tex.a > 0.0)) {
                     vec3 albedo = tex.rgb;
                     if ((tintMask & (1u << uint(face))) != 0u) albedo *= tintFor(tintType, wb, entry);
                     float shade = (shape == CROSS ? 0.9 : faceShade(face)) * (0.2 + 0.8 * uDaylight);

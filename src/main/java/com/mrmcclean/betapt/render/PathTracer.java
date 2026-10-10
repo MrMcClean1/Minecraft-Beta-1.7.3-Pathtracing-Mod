@@ -246,7 +246,9 @@ public final class PathTracer {
     public boolean fxSparkle = false; // snow and ice glint in the sun
     public boolean fxGodRays = true;  // sun shafts through leaves and gaps
     public boolean fxWaving = false;  // leaves, grass, flowers and crops sway
-    public boolean fxWaves = false;   // water ripples (reflections shimmer)
+    public boolean fxWaves = false;
+    /** Effects > Nights: Dark: the picture is dimmed at night (up to 40% at midnight) for Beta's darker nights. */
+    public boolean darkNights = false;   // water ripples (reflections shimmer)
     public static final int FX_WET = 1, FX_HAZE = 2, FX_SPARKLE = 4, FX_GODRAYS = 8, FX_WAVING = 16, FX_WAVES = 32;
 
     /** The effects that are on, as pt_base.glsl's FX_* bits. */
@@ -694,10 +696,13 @@ public final class PathTracer {
             bindTexture(1, GL11.GL_TEXTURE_2D, hdr);
             GL30.glBindBufferBase(GL43.GL_SHADER_STORAGE_BUFFER, 6, exposureBuffer);
             GL20.glUniform1f(loc(exposureProgram, "uDeltaTime"), snapExposure ? 100f : (float) Math.min(0.1, frameMs / 1000.0));
-            GL20.glUniform1f(loc(exposureProgram, "uKey"), 0.5f);
+            // Nights: Dark scales the whole exposure down as the sun sets (not where there's no day: Nether, Twilight Forest)
+            float night = 1f - Math.max(0f, Math.min(1f, sunDir[1] * 2f + 0.5f));
+            float dim = darkNights && mc.world != null && !mc.world.dimension.isNether && fxDayCycle(mc) ? 1f - 0.4f * night : 1f;
+            GL20.glUniform1f(loc(exposureProgram, "uKey"), 0.5f * dim);
             GL20.glUniform1f(loc(exposureProgram, "uAdapt"), look(0.2f, 0.45f, 0.8f));     // eye adjustment: fixed .. strong
-            GL20.glUniform1f(loc(exposureProgram, "uMinExposure"), 0.1f);
-            GL20.glUniform1f(loc(exposureProgram, "uMaxExposure"), look(1.0f, 1.25f, 2.5f)); // how far darkness gets brightened
+            GL20.glUniform1f(loc(exposureProgram, "uMinExposure"), 0.1f * dim);
+            GL20.glUniform1f(loc(exposureProgram, "uMaxExposure"), look(1.0f, 1.25f, 2.5f) * dim); // how far darkness gets brightened
             GL43.glDispatchCompute(1, 1, 1);
             GL42.glMemoryBarrier(GL43.GL_SHADER_STORAGE_BARRIER_BIT);
 
@@ -815,6 +820,14 @@ public final class PathTracer {
         return jump;
     }
     private boolean lightCut;
+
+    /** The world's sun moves (the overworld, the Aether), unlike dimensions with a fixed time of day. */
+    private static boolean fxDayCycle(Minecraft mc) {
+        try {
+            float a = mc.world.dimension.getTimeOfDay(0L, 0f), b = mc.world.dimension.getTimeOfDay(6000L, 0f);
+            return Math.abs(a - b) > 1e-3f;
+        } catch (Throwable t) { return true; }
+    }
     private Object cutWorld;
     private int cutDim;
     private long cutTime;

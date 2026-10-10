@@ -79,6 +79,10 @@ bool gSolidLeaves = false;
 // ---------------------------------------------------------------- optional effects (Path Tracer > Effects...)
 // uEffects bits, set from PathTracer.effects(); uTime in seconds (game ticks / 20), uWind 0..1 (stronger in rain),
 // uWet 0..1 (how much it's raining where the camera is; 0 in snowy and dry biomes).
+// A texture pixel is solid above this alpha, as Beta's own alpha test (GL_GREATER 0.1): BuildCraft's dark pipe
+// pixels sit between 0.1 and 0.5 and used to be holes.
+const float ALPHA_CUT = 0.1;
+
 const int FX_WET = 1, FX_HAZE = 2, FX_SPARKLE = 4, FX_GODRAYS = 8, FX_WAVING = 16, FX_WAVES = 32;
 bool fxOn(int bit) { return (uEffects & bit) != 0; }
 
