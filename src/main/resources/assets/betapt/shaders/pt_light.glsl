@@ -468,8 +468,10 @@ void main() {
         // block of ice or a modded see-through block (an Aether cloud) shows its edges; a water top is lit as before
         vec3 sn = dot(h.waterN, d) > 0.0 ? -h.waterN : h.waterN;
         float faceShade = sn.y > 0.5 ? 1.0 : sn.y < -0.5 ? 0.5 : abs(sn.z) > 0.5 ? 0.8 : 0.6;
+        // and by torches and other light blocks nearby (the steady pick: this layer isn't denoised, so no flicker)
+        vec3 torch = uLightCount > 0 ? lightsSteady(uCamFrac + d * h.waterT + sn * 1e-3, sn) : vec3(0.0);
         vec3 surf = h.waterColor * (skyRadiance(vec3(0, 1, 0)) * (0.25 + 0.75 * uDaylight) * faceShade
-                                    + sunLight() * max(dot(sn, uSunDir), 0.0)) * 0.26;
+                                    + sunLight() * max(dot(sn, uSunDir), 0.0) + torch) * 0.26;
         // (Beta's water texture is nearly pure blue; any brighter and the blue channel
         //  overflows, the tone mapper blends it toward white, and it turns lilac.)
         albedo *= 1.0 - a;
