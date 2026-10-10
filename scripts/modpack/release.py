@@ -117,7 +117,7 @@ extra = {"get-classic-mods.ps1": "\r\n".join(ps1) + "\r\n",
          "licenses/Apron-LICENSE.txt": open(os.path.join(HERE, "licenses", "Apron-LICENSE.txt"), encoding="utf-8").read(),
          # Block Helper's "show advanced info" key off Ctrl (IndustrialCraft's suit key) onto left Alt; Beta keeps its
          # own defaults for every setting not in this file
-         ".minecraft/options.txt": "key_waila.keybind.showadvanced:56\n",
+         ".minecraft/options.txt": "key_waila.keybind.showadvanced:56\nkey_Debug Graph:209\n",
          # the Twilight Forest starts with its own path tracer settings: Fast leaves (its canopies are almost all leaves)
          ".minecraft/config/betapt-settings.properties": TF_SETTINGS}
 instance_zip(os.path.join(OUT, f"BetaPT-Modpack-{ver}-MultiMC.zip"), "BetaPTModpack",
