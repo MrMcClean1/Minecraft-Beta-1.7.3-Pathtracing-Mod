@@ -231,6 +231,9 @@ final class ChunkMesher {
                     } else if (shape == BOX) {
                         int n = info[entry * 9 + 7] & 15, first = info[entry * 9 + 7] >>> 4;
                         boolean boxUvFlag = ((word >> 16) & 2) != 0;
+                        // see-through boxes (a portal's thin slab, Aether portals) tint what's behind, as in the OpenGL
+                        // tracer; they used to go in with the cut-out ones and came out as solid coloured glass
+                        Group bg = clearAt(id, word) ? clear : cutout;
                         for (int k = 0; k < n; k++) {
                             int b = (first + k) * 20;
                             int aw = Math.round(blockBoxes[b + 3]);
@@ -273,7 +276,7 @@ final class ChunkMesher {
                                     float len = (float) Math.sqrt(tx * tx + ty * ty + tz * tz);
                                     nx = tx / len; ny = ty / len; nz = tz / len;
                                 }
-                                cutout.quad(p, uv, id, tile, KIND_FACE, tint(word, f, x, z, grass, foliage, entry), nx, ny, nz);
+                                bg.quad(p, uv, id, tile, KIND_FACE, tint(word, f, x, z, grass, foliage, entry), nx, ny, nz);
                             }
                         }
                     }
