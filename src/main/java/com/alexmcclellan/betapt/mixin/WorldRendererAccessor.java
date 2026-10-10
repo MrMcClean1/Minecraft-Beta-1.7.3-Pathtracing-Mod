@@ -9,4 +9,8 @@ import org.spongepowered.asm.mixin.gen.Accessor;
 public interface WorldRendererAccessor {
     @Accessor("ticks")
     int betapt$getTicks();
+
+    /** Chunk sections Beta still has to rebuild (the test waits for none before Beta's reference shots). */
+    @Accessor("dirtyChunks")
+    java.util.List<?> betapt$getDirtyChunks();
 }
