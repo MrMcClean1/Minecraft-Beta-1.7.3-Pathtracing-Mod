@@ -168,18 +168,23 @@ public final class PathTracer {
      *   Realistic - real light: dark nights and caves, strong eye adjustment, strong cloud shadows
      */
     public enum Preset {
-        BETA("Beta", 0f, 1f, 0f, false, HELD_OFF, HAND_BETA, false, DENOISER_STANDARD, REFLECT_OFF, 1),
-        FAITHFUL("Faithful", DEFAULT_REALISM, 1f, DEFAULT_CLOUD_SHADOWS, true, HELD_EVERYONE, HAND_BETA, true, DENOISER_ADVANCED, REFLECT_WATER, 1),
-        REALISTIC("Realistic", 1f, 1f, 0.85f, true, HELD_EVERYONE, HAND_TRACED, true, DENOISER_ADVANCED, REFLECT_ALL, 2);
+        // effects: FX_* bits (Beta none; Faithful wet surfaces and god rays; Realistic all of them)
+        // Off: Beta's own renderer (the path tracer off); the other settings stay as they are
+        OFF("Off", DEFAULT_REALISM, 1f, DEFAULT_CLOUD_SHADOWS, true, HELD_EVERYONE, HAND_BETA, true, DENOISER_ADVANCED, REFLECT_WATER, 1, 0),
+        BETA("Beta", 0f, 1f, 0f, false, HELD_OFF, HAND_BETA, false, DENOISER_STANDARD, REFLECT_OFF, 1, 0),
+        FAITHFUL("Faithful", DEFAULT_REALISM, 1f, DEFAULT_CLOUD_SHADOWS, true, HELD_EVERYONE, HAND_BETA, true, DENOISER_ADVANCED, REFLECT_WATER, 1,
+                FX_WET | FX_GODRAYS),
+        REALISTIC("Realistic", 1f, 1f, 0.85f, true, HELD_EVERYONE, HAND_TRACED, true, DENOISER_ADVANCED, REFLECT_ALL, 2, 63);
         public final String label;
         final float realism, brightness, clouds;
         final boolean tracedMobs;
         final int held, hand;
         final boolean particles;
-        final int denoiser, reflections, bounces;
+        final int denoiser, reflections, bounces, effects;
         Preset(String label, float realism, float brightness, float clouds, boolean tracedMobs, int held, int hand, boolean particles, int denoiser,
-               int reflections, int bounces) {
+               int reflections, int bounces, int effects) {
             this.bounces = bounces;
+            this.effects = effects;
             this.particles = particles; this.denoiser = denoiser; this.reflections = reflections;
             this.label = label; this.realism = realism; this.brightness = brightness; this.clouds = clouds; this.tracedMobs = tracedMobs;
             this.held = held; this.hand = hand;
@@ -187,6 +192,8 @@ public final class PathTracer {
     }
 
     public void apply(Preset p) {
+        if (p == Preset.OFF) { enabled = false; return; }
+        enabled = true;
         realism = p.realism;
         brightness = p.brightness;
         cloudShadows = p.clouds;
@@ -197,16 +204,24 @@ public final class PathTracer {
         denoiserMode = p.denoiser;
         reflections = p.reflections;
         bounces = p.bounces;
+        setEffects(p.effects);
         denoise = true;
+    }
+
+    /** Turns the effects on and off from FX_* bits. */
+    public void setEffects(int fx) {
+        fxWet = (fx & FX_WET) != 0; fxHaze = (fx & FX_HAZE) != 0; fxSparkle = (fx & FX_SPARKLE) != 0;
+        fxGodRays = (fx & FX_GODRAYS) != 0; fxWaving = (fx & FX_WAVING) != 0; fxWaves = (fx & FX_WAVES) != 0;
     }
 
     /** The preset the current settings match, or null ("Custom"). */
     public Preset preset() {
+        if (!enabled) return Preset.OFF;
         for (Preset p : Preset.values())
-            if (Math.abs(realism - p.realism) < 0.01f && Math.abs(brightness - p.brightness) < 0.01f
+            if (p != Preset.OFF && Math.abs(realism - p.realism) < 0.01f && Math.abs(brightness - p.brightness) < 0.01f
                     && Math.abs(cloudShadows - p.clouds) < 0.01f && entityShadows == p.tracedMobs && heldLights == p.held
                     && handMode == p.hand && particleLight == p.particles && denoiserMode == p.denoiser
-                    && reflections == p.reflections && bounces == p.bounces && denoise) return p;
+                    && reflections == p.reflections && bounces == p.bounces && effects() == p.effects && denoise) return p;
         return null;
     }
     /**
@@ -221,6 +236,28 @@ public final class PathTracer {
      * instead of testing every leaf face they pass.
      */
     public boolean fastLeaves = false;
+
+    /*
+     * Optional effects (Path Tracer > Effects...), each its own switch; the presets set them too.
+     * Wet surfaces and god rays are on by default (Faithful), the rest off.
+     */
+    public boolean fxWet = true;      // rain darkens and wets what's open to the sky; puddles on flat ground
+    public boolean fxHaze = false;    // rain pulls the fog in
+    public boolean fxSparkle = false; // snow and ice glint in the sun
+    public boolean fxGodRays = true;  // sun shafts through leaves and gaps
+    public boolean fxWaving = false;  // leaves, grass, flowers and crops sway
+    public boolean fxWaves = false;   // water ripples (reflections shimmer)
+    public static final int FX_WET = 1, FX_HAZE = 2, FX_SPARKLE = 4, FX_GODRAYS = 8, FX_WAVING = 16, FX_WAVES = 32;
+
+    /** The effects that are on, as pt_base.glsl's FX_* bits. */
+    public int effects() {
+        return (fxWet ? FX_WET : 0) | (fxHaze ? FX_HAZE : 0) | (fxSparkle ? FX_SPARKLE : 0) | (fxGodRays ? FX_GODRAYS : 0)
+                | (fxWaving ? FX_WAVING : 0) | (fxWaves ? FX_WAVES : 0);
+    }
+    /** This frame's effect values: seconds of game time, wind, rain wetness at the camera. */
+    private float fxTime, fxWind, fxWetness;
+    /** How much it was raining where the camera was last frame (0..1; 0 in snowy and dry biomes). */
+    public float lastWetness() { return fxWetness; }
     /** Cloud shadow strength used last frame (0 = off), and the cloud sheet (height, drift, texels per block, v offset). */
     public float cloudStrength;
     public final float[] cloud = new float[4];
@@ -629,6 +666,7 @@ public final class PathTracer {
             GL20.glUniform1f(loc(pathProgram, "uLowSunK"), look(0.2f, 0.45f, 1.0f));       // sunset ground: stays lit .. real angle
             GL20.glUniform1f(loc(pathProgram, "uSkySat"), look(0.4f, 0.6f, 1.0f));         // sky light: soft .. Beta's full blue
             GL20.glUniform1f(loc(pathProgram, "uRain"), mc.world.getRainGradient(tickDelta));
+            effectUniforms(mc, tickDelta, pathProgram);
             float[] sunrise = mc.world.dimension.getBackgroundColor(mc.world.getTime(tickDelta), tickDelta);
             if (sunrise != null) GL20.glUniform4f(loc(pathProgram, "uSunrise"), sunrise[0], sunrise[1], sunrise[2], sunrise[3]);
             else GL20.glUniform4f(loc(pathProgram, "uSunrise"), 0, 0, 0, 0);
@@ -793,8 +831,10 @@ public final class PathTracer {
         GL20.glUniform1f(loc(p, "uMaxDist"), Math.min(viewDist, 248f));
         GL20.glUniform1i(loc(p, "uFastLeaves"), fastLeaves ? 1 : 0);
         maxDist = Math.min(viewDist, 248f);
-        GL20.glUniform1f(loc(p, "uFogStart"), viewDist * 0.25f);
-        GL20.glUniform1f(loc(p, "uFogEnd"), viewDist);
+        // Effects: rain haze pulls the fog in (at full rain it starts at 40% of the usual distance, ends at 65%)
+        float haze = fxHaze && !mc.world.dimension.isNether ? mc.world.getRainGradient(tickDelta) : 0f;
+        GL20.glUniform1f(loc(p, "uFogStart"), viewDist * 0.25f * (1f - 0.6f * haze));
+        GL20.glUniform1f(loc(p, "uFogEnd"), viewDist * (1f - 0.35f * haze));
 
         int terrain = StationCompat.terrainTexture(mc.textureManager.getTextureId("/terrain.png"));
         bindTexture(8, GL11.GL_TEXTURE_2D, palette.pbrSpecular());
@@ -817,6 +857,26 @@ public final class PathTracer {
             GL15.glBindBuffer(GL43.GL_SHADER_STORAGE_BUFFER, 0);
         }
         GL30.glBindBufferBase(GL43.GL_SHADER_STORAGE_BUFFER, 10, blockLumBuffer);
+    }
+
+    /**
+     * The effects' values for this frame. Time runs with the game (paused game: still water). Wetness is the
+     * rain where the camera is: none in snowy biomes (it snows there) or deserts (no rain).
+     */
+    private void effectUniforms(Minecraft mc, float tickDelta, int p) {
+        float rain = mc.world.getRainGradient(tickDelta);
+        fxTime = ((mc.world.getTime() % 72000L) + tickDelta) / 20f;
+        fxWind = 0.35f + 0.65f * rain;
+        float wetHere = 0f;
+        try {
+            net.minecraft.world.biome.Biome b = mc.world.dimension.biomeSource.getBiome((int) Math.floor(mc.camera.x), (int) Math.floor(mc.camera.z));
+            wetHere = b != null && b.canRain() && !b.canSnow() ? 1f : 0f;
+        } catch (Throwable ignored) {}
+        fxWetness = rain * wetHere;
+        GL20.glUniform1i(loc(p, "uEffects"), mc.world.dimension.isNether ? effects() & ~(FX_WET | FX_GODRAYS | FX_HAZE) : effects());
+        GL20.glUniform1f(loc(p, "uTime"), fxTime);
+        GL20.glUniform1f(loc(p, "uWind"), fxWind);
+        GL20.glUniform1f(loc(p, "uWet"), fxWetness);
     }
 
     private static void bindTexture(int unit, int target, int tex) {
@@ -973,7 +1033,7 @@ public final class PathTracer {
     }
 
     private boolean vulkanTrace(Minecraft mc) {
-        float[] f = new float[44];
+        float[] f = new float[48];
         int k = 0;
         for (String[] u : VK_FLOATS) {
             int n = Integer.parseInt(u[1]);
@@ -985,7 +1045,7 @@ public final class PathTracer {
             }
             k += n;
         }
-        int[] iv = new int[12];
+        int[] iv = new int[16];
         String[][] ints = {{"uResolution", "2"}, {"uFrame", "1"}, {"uLightCount", "1"}, {"uCamBlock", "3"}, {"uDebugMask", "1"}};
         k = 0;
         for (String[] u : ints) {
@@ -1003,6 +1063,9 @@ public final class PathTracer {
         iv[9] = reflections;
         iv[10] = pbrActive() ? 1 : 0;
         iv[11] = bounces;
+        // effects (vkpath.comp Params.fx, Params.ifx)
+        f[44] = fxTime; f[45] = fxWind; f[46] = fxWetness;
+        iv[12] = mc.world.dimension.isNether ? effects() & ~(FX_WET | FX_GODRAYS | FX_HAZE) : effects();
         // mobs: the boxes uploaded for this frame just above (none when traced mobs are off)
         int mobCount = entityCount > 0 ? EntityCapture.lastUploadedCount() : 0;
         int[] tex = VkBridge.liveTrace(mc, voxels, blocks.cpuInfo, blocks.cpuBoxes, width, height, f, iv, voxels.lightFloats(),

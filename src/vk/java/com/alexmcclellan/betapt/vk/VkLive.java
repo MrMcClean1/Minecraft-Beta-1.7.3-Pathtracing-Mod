@@ -718,6 +718,9 @@ public final class VkLive extends VkBase {
             ByteBuffer p = MemoryUtil.memByteBuffer(map(params), 256);
             for (int i = 0; i < 44; i++) p.putFloat(i * 4, f[i]);
             for (int i = 0; i < Math.min(iv.length, 12); i++) p.putInt(176 + i * 4, iv[i]);
+            // effects: Params.fx (4 floats) and Params.ifx (4 ints) after the first 224 bytes
+            for (int i = 44; i < Math.min(f.length, 48); i++) p.putFloat(224 + (i - 44) * 4, f[i]);
+            for (int i = 12; i < Math.min(iv.length, 16); i++) p.putInt(240 + (i - 12) * 4, iv[i]);
             unmap(params);
             int nl = Math.min(lights.length / 4, 256);
             if (nl > 0) { MemoryUtil.memFloatBuffer(map(lightBuf), nl * 4).put(lights, 0, nl * 4); unmap(lightBuf); }

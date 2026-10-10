@@ -6,6 +6,7 @@ import net.minecraft.client.Minecraft;
 import org.spongepowered.asm.mixin.Mixin;
 import org.spongepowered.asm.mixin.injection.At;
 import org.spongepowered.asm.mixin.injection.Inject;
+import org.spongepowered.asm.mixin.injection.Redirect;
 import org.spongepowered.asm.mixin.injection.callback.CallbackInfo;
 
 /**
@@ -42,5 +43,11 @@ public class MinecraftMixin {
     private void betapt$afterTick(CallbackInfo ci) {
         AutoTest.afterTick((Minecraft) (Object) this);
         com.alexmcclellan.betapt.test.ModTest.afterTick((Minecraft) (Object) this);
+    }
+
+    /** The frame's lighting updates: a few milliseconds' worth, not up to 500 big ones (ClientLighting). */
+    @Redirect(method = "run", at = @At(value = "INVOKE", target = "Lnet/minecraft/world/World;doLightingUpdates()Z"))
+    private boolean betapt$lighting(net.minecraft.world.World world) {
+        return com.alexmcclellan.betapt.render.ClientLighting.run(world);
     }
 }
