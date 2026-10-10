@@ -54,7 +54,7 @@ public class EffectsScreen extends Screen {
             "",
             "Rain wets what's open to the sky; puddles reflect.",
             "Rain pulls the fog in, like a storm.",
-            "Sun shafts through leaves. The costliest: 4 rays a pixel.",
+            "Sun shafts through leaves. Up to 4 extra rays a pixel.",
             "Snow and ice glint in the sun.",
             "Leaves, grass, flowers and crops sway, more in rain.",
             "Water ripples, so reflections shimmer.",
@@ -72,11 +72,11 @@ public class EffectsScreen extends Screen {
             case 4 -> pt.fxSparkle = !pt.fxSparkle;
             case 5 -> pt.fxWaving = !pt.fxWaving;
             case 6 -> pt.fxWaves = !pt.fxWaves;
-            case 7 -> { // Off -> Quick -> Full -> Multiplayer (if a server is known) -> Off
+            case 7 -> { // Off -> Quick -> Full -> Multiplayer (if a server is known) -> Benchmark -> Off
                 var all = com.mrmcclean.betapt.config.BetaPTConfig.TestMode.values();
                 var next = all[(com.mrmcclean.betapt.config.BetaPTConfig.testMode().ordinal() + 1) % all.length];
                 if (next == com.mrmcclean.betapt.config.BetaPTConfig.TestMode.MULTIPLAYER && com.mrmcclean.betapt.config.BetaPTConfig.testServer.isEmpty())
-                    next = com.mrmcclean.betapt.config.BetaPTConfig.TestMode.OFF;
+                    next = com.mrmcclean.betapt.config.BetaPTConfig.TestMode.BENCHMARK;
                 com.mrmcclean.betapt.config.BetaPTConfig.setTestMode(next);
                 b.text = testText();
                 return;

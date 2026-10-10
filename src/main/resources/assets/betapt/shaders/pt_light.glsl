@@ -301,7 +301,7 @@ bool wettable(uint id) {
 }
 
 // Effects: god rays. Sunlight scattered toward the camera by the air along the ray, from the parts of the
-// ray the sun reaches (vis: the share of 4 jittered points along it that see the sun): shafts through leaves and gaps.
+// ray the sun reaches (vis: the share of 1 to 4 jittered points along it that see the sun): shafts through leaves and gaps.
 vec3 godRays(vec3 d, float tEnd, float vis) {
     float c = dot(d, uSunDir);
     const float g = 0.6;
@@ -330,7 +330,7 @@ void main() {
     vec3 fxO[6], fxD[6];
     float fxT[6];
     bool fxHit[6];
-    int fxN = 0, iWet = -1, iSpark = -1, iGod = -1;
+    int fxN = 0, iWet = -1, iSpark = -1, iGod = -1, godN = 0;
     float sparkle = 0.0, godEnd = 0.0;
     vec3 hp = uCamFrac + d * h.t, hn = dot(h.n, d) > 0.0 ? -h.n : h.n;
     if (h.hit && fxOn(FX_WET) && uWet > 0.01 && h.ent == 0u && wettable(h.id)) {
@@ -347,10 +347,13 @@ void main() {
         }
     }
     if (fxOn(FX_GODRAYS) && uSunDir.y > 0.02) {
-        godEnd = min(h.hit ? h.t : uMaxDist, 48.0);
+        // points along the ray: 4 looking toward the sun (where the scattering is strong), 2 across, 1 away from it
+        float cs = dot(d, uSunDir);
+        godN = cs > 0.5 ? 4 : cs > 0.0 ? 2 : 1;
+        godEnd = min(h.hit ? h.t : uMaxDist, 40.0);
         float jit = rnd();
         iGod = fxN;
-        for (int i = 0; i < 4; i++) { fxO[fxN] = uCamFrac + d * (godEnd * (float(i) + jit) * 0.25); fxD[fxN] = uSunDir; fxT[fxN] = 96.0; fxN++; }
+        for (int i = 0; i < godN; i++) { fxO[fxN] = uCamFrac + d * (godEnd * (float(i) + jit) / float(godN)); fxD[fxN] = uSunDir; fxT[fxN] = 64.0; fxN++; }
     }
     for (int i = 0; i < fxN; i++) fxHit[i] = traceShadow(fxO[i], fxD[i], fxT[i]).hit;
     vec3 light = vec3(0.0), albedo = vec3(0.0), extra = vec3(0.0);
@@ -490,12 +493,12 @@ void main() {
         if (!h.hit) skyFog.rgb = skyFog.rgb * (1.0 - F) + F * R;
     }
 
-    // Effects: god rays, up to 48 blocks out (in the light for surfaces, so the denoiser smooths them; on the sky
+    // Effects: god rays, up to 40 blocks out (in the light for surfaces, so the denoiser smooths them; on the sky
     // directly, scaled to the sky's display brightness)
     if (iGod >= 0) {
         float vis = 0.0;
-        for (int i = 0; i < 4; i++) if (!fxHit[iGod + i]) vis += 1.0 - uCloudShadow * cloudCover(fxO[iGod + i], uSunDir);
-        vec3 rays = godRays(d, godEnd, vis * 0.25);
+        for (int i = 0; i < godN; i++) if (!fxHit[iGod + i]) vis += 1.0 - uCloudShadow * cloudCover(fxO[iGod + i], uSunDir);
+        vec3 rays = godRays(d, godEnd, vis / float(godN));
         if (h.hit) light += rays / max(albedo, vec3(0.05));
         else skyFog.rgb += rays * 0.35;
     }
