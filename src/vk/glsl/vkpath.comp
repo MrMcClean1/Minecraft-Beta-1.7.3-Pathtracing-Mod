@@ -179,7 +179,7 @@ Hit trace(vec3 o, vec3 d, float maxT, bool anyHit, bool primary) {
             Tri t = triAt(rayQueryGetIntersectionInstanceCustomIndexEXT(q, false), rayQueryGetIntersectionGeometryIndexEXT(q, false),
                           rayQueryGetIntersectionPrimitiveIndexEXT(q, false));
             if (!counts(t, d)) continue;
-            if (solidLeafTri(t) || texel(t, rayQueryGetIntersectionBarycentricsEXT(q, false), o + d * (rayQueryGetIntersectionTEXT(q, false) + 1e-3)).a >= 0.5) rayQueryConfirmIntersectionEXT(q);
+            if (solidLeafTri(t) || texel(t, rayQueryGetIntersectionBarycentricsEXT(q, false), o + d * (rayQueryGetIntersectionTEXT(q, false) + 1e-3)).a > ALPHA_CUT) rayQueryConfirmIntersectionEXT(q);
             else if (primary && (t.a.x & 4095u) == 20u && kindOf(t) != KIND_MOB) {
                 // M9: a clear glass pixel: the ray goes on, but remember the nearest one (it reflects a little)
                 float tc = rayQueryGetIntersectionTEXT(q, false);

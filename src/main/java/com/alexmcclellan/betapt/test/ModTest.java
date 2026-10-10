@@ -268,6 +268,18 @@ public final class ModTest {
             steps.add(m -> { look(m, startPos[0], startPos[1], startPos[2], (float) startPos[3], 8f); wait = 10; }); // level, where you stood
             steps.add(m -> { PathTracer.INSTANCE.fastLeaves = false; timing(m, "overworld Vulkan", true, false, "overworld-vk", true); });
             steps.add(m -> timing(m, "overworld OpenGL", false, false, "overworld-gl", false));
+            // how the two tracers hand the picture over: GPU semaphores (normal) against the CPU waiting, to see what
+            // the hand-off costs on this PC; and how the Vulkan chunk memory is doing
+            steps.add(m -> {
+                String info = VkBridge.liveInfo;
+                java.util.regex.Matcher sm = java.util.regex.Pattern.compile("sync=([^,}]*)").matcher(info), cm = java.util.regex.Pattern.compile("chunkMemory=([^,}]*)").matcher(info);
+                if (sm.find()) report.append("  Vulkan hand-off: ").append(sm.group(1)).append(cm.find() ? "; chunk memory " + cm.group(1) : "").append('\n');
+                if (!PathTracer.INSTANCE.vkActive && VkBridge.failed()) return;
+                System.setProperty("betapt.vk.cpuSync", "true");
+                VkBridge.reopen();
+            });
+            steps.add(m -> { if (System.getProperty("betapt.vk.cpuSync") != null) timing(m, "overworld Vulkan, CPU hand-off (compare)", true, false, null, false); });
+            steps.add(m -> { if (System.clearProperty("betapt.vk.cpuSync") != null) VkBridge.reopen(); });
             steps.add(m -> { PathTracer.INSTANCE.fastLeaves = savedFastLeaves; mark("overworld"); });
         }
         steps.add(m -> clearArea(m, 0));
@@ -352,16 +364,17 @@ public final class ModTest {
                 int near = 0; // only the sections around the page matter (far ones can take a long time on a slow PC)
                 if (dirty != null) for (Object o : new ArrayList<>(dirty))
                     if (o instanceof net.minecraft.client.render.chunk.ChunkBuilder c
-                            && Math.abs(c.x + 8 - (baseX + PER_PAGE_X * SPACING / 2)) < 40 && Math.abs(c.z + 8 - (baseZ + PER_PAGE_Z * SPACING / 2)) < 40) near++;
+                            && c.y <= baseY && baseY < c.y + 16 // the sections holding the page's row (in view, so Beta does rebuild them)
+                            && c.x + 16 > baseX - 1 && c.x <= baseX + PER_PAGE_X * SPACING && c.z + 16 > baseZ - 1 && c.z <= baseZ + PER_PAGE_Z * SPACING) near++;
                 if (near > 0 && frames++ < 240) { steps.addFirst(this); return; }
                 if (near > 0) report.append("  (Beta was still rebuilding ").append(near).append(" chunk sections by the page at the ").append(name).append(" shot)\n");
             }
         });
-        steps.add(m -> shot(m, name + "-beta", ids, 0, lightsTest));
+        steps.add(m -> { gone(m, ids); shot(m, name + "-beta", ids, 0, lightsTest); });
         steps.add(m -> { PathTracer.INSTANCE.enabled = true; PathTracer.INSTANCE.hardwareRt = false; PathTracer.INSTANCE.view = PathTracer.View.PATH; wait = SETTLE; });
-        steps.add(m -> shot(m, name + "-gl", ids, 1, lightsTest));
+        steps.add(m -> { gone(m, ids); shot(m, name + "-gl", ids, 1, lightsTest); });
         steps.add(m -> { PathTracer.INSTANCE.view = PathTracer.View.VULKAN; wait = SETTLE + (BetaPTConfig.modtestQuick ? 0 : 8); });
-        steps.add(m -> shot(m, name + (PathTracer.INSTANCE.vkActive ? "-vk" : "-vk-unavailable"), ids, 2, lightsTest));
+        steps.add(m -> { gone(m, ids); shot(m, name + (PathTracer.INSTANCE.vkActive ? "-vk" : "-vk-unavailable"), ids, 2, lightsTest); });
     }
 
     private static void look(Minecraft mc, double x, double y, double z, float yaw, float pitch) {
@@ -385,10 +398,23 @@ public final class ModTest {
             for (int z = baseZ - 1; z < baseZ + PER_PAGE_Z * SPACING + 1; z++)
                 for (int y = baseY; y < baseY + 3; y++) if (mc.world.getBlockId(x, y, z) != 0) mc.world.setBlock(x, y, z, 0);
         for (Object o : new ArrayList<>(mc.world.entities))
-            if (o instanceof net.minecraft.entity.ItemEntity it && Math.abs(it.x - baseX) < 30 && Math.abs(it.z - baseZ) < 30) it.markDead();
+            if ((o instanceof net.minecraft.entity.ItemEntity || (o instanceof net.minecraft.entity.LivingEntity && o != mc.player))
+                    && Math.abs(((net.minecraft.entity.Entity) o).x - baseX) < 40 && Math.abs(((net.minecraft.entity.Entity) o).z - baseZ) < 40)
+                ((net.minecraft.entity.Entity) o).markDead(); // dropped items, and creatures wandering onto the page (an Aether Mimic did)
     }
 
     private static final List<String> placeProblems = new ArrayList<>();
+    /** Blocks that broke on their own during their page's shots (a Reactor Chamber away from a reactor): not compared. */
+    private static final java.util.Set<Integer> vanished = new java.util.HashSet<>();
+
+    private static void gone(Minecraft mc, List<Integer> ids) {
+        if (layout.isEmpty() || mc.world == null) return;
+        for (int i = 0; i < ids.size(); i++) {
+            int id = ids.get(i), x = baseX + (i % PER_PAGE_X) * SPACING, z = baseZ + (i / PER_PAGE_X) * SPACING;
+            if (layout.get(cell(x, baseY, z)) == null || mc.world.getBlockId(x, baseY, z) == id || !vanished.add(id)) continue;
+            placeProblems.add(id + " " + name(id) + ": broke on its own during the shots (it needs something next to it)");
+        }
+    }
 
     private static void placePage(Minecraft mc, List<Integer> ids) {
         clearPage(mc);
@@ -545,6 +571,7 @@ public final class ModTest {
         for (var e : measured.entrySet()) {
             if (!e.getKey().startsWith("B")) continue;
             int id = Integer.parseInt(e.getKey().substring(1));
+            if (vanished.contains(id)) continue;
             double[][] m = e.getValue();
             double dGl = chromaDistance(m[0], m[1]), dVk = chromaDistance(m[0], m[2]);
             boolean flatGl = m[0][3] > 12 && m[1][3] < m[0][3] * 0.25, flatVk = m[0][3] > 12 && m[2][3] < m[0][3] * 0.25;
@@ -1609,7 +1636,7 @@ public final class ModTest {
     public static void rearm() {
         if (state == State.LOADING || state == State.RUNNING) return;
         state = State.WAIT_TITLE;
-        steps.clear(); report.setLength(0); partTimes.setLength(0); measured.clear(); crops.clear(); placeProblems.clear();
+        steps.clear(); report.setLength(0); partTimes.setLength(0); measured.clear(); crops.clear(); placeProblems.clear(); vanished.clear();
         synchronized (chat) { chat.clear(); }
         chatMark = 0; written = 0; wait = 0; holdTime = -1; holdRain = -1f; mp = false; lastCommand = null;
         mpRow.clear(); fxUndo.clear(); layout.clear();

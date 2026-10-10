@@ -609,9 +609,9 @@ public final class VkLive extends VkBase {
         try (MemoryStack stack = MemoryStack.stackPush()) {
             long vBytes = quads * 48L, iBytes = quads * 24L, nBytes = (long) quads * 2 * ChunkMesher.INTS_PER_TRI * 4;
             long iOff = vBytes, nOff = (vBytes + iBytes + 15) / 16 * 16;
-            long[] geo = fastHostBuffer(nOff + nBytes, VK_BUFFER_USAGE_ACCELERATION_STRUCTURE_BUILD_INPUT_READ_ONLY_BIT_KHR
-                    | VK_BUFFER_USAGE_SHADER_DEVICE_ADDRESS_BIT | VK_BUFFER_USAGE_STORAGE_BUFFER_BIT);
-            long ptr = map(geo);
+            long[] geo = chunkMem().buffer(nOff + nBytes, VK_BUFFER_USAGE_ACCELERATION_STRUCTURE_BUILD_INPUT_READ_ONLY_BIT_KHR
+                    | VK_BUFFER_USAGE_SHADER_DEVICE_ADDRESS_BIT | VK_BUFFER_USAGE_STORAGE_BUFFER_BIT, ChunkMemory.KIND_HOST);
+            long ptr = geo[2]; // its block stays mapped
             int q0 = 0;
             for (ChunkMesher.Group g : groups) { // groups one after the other; indices shifted to the shared vertex list
                 MemoryUtil.memFloatBuffer(ptr + q0 * 48L, g.quads * 12).put(g.v, 0, g.quads * 12);
@@ -622,7 +622,6 @@ public final class VkLive extends VkBase {
                         .put(g.tri, 0, g.quads * 2 * ChunkMesher.INTS_PER_TRI);
                 q0 += g.quads;
             }
-            unmap(geo);
             long base = address(geo[0]);
 
             int nGeo = 0;
@@ -637,8 +636,8 @@ public final class VkLive extends VkBase {
                     .geometryCount(nGeo).pGeometries(gb);
             VkAccelerationStructureBuildSizesInfoKHR sizes = VkAccelerationStructureBuildSizesInfoKHR.calloc(stack).sType$Default();
             vkGetAccelerationStructureBuildSizesKHR(device, VK_ACCELERATION_STRUCTURE_BUILD_TYPE_DEVICE_KHR, info.get(0), counts, sizes);
-            long[] storage = buffer(sizes.accelerationStructureSize(),
-                    VK_BUFFER_USAGE_ACCELERATION_STRUCTURE_STORAGE_BIT_KHR | VK_BUFFER_USAGE_SHADER_DEVICE_ADDRESS_BIT, VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT);
+            long[] storage = chunkMem().buffer(sizes.accelerationStructureSize(),
+                    VK_BUFFER_USAGE_ACCELERATION_STRUCTURE_STORAGE_BIT_KHR | VK_BUFFER_USAGE_SHADER_DEVICE_ADDRESS_BIT, ChunkMemory.KIND_DEVICE);
             LongBuffer lp = stack.mallocLong(1);
             check(vkCreateAccelerationStructureKHR(device, VkAccelerationStructureCreateInfoKHR.calloc(stack).sType$Default()
                     .buffer(storage[0]).size(sizes.accelerationStructureSize()).type(VK_ACCELERATION_STRUCTURE_TYPE_BOTTOM_LEVEL_KHR), null, lp), "BLAS");
@@ -710,11 +709,35 @@ public final class VkLive extends VkBase {
         for (long[] r : retired) {
             if (r.length >= 6) {
                 vkDestroyAccelerationStructureKHR(device, r[4], null);
-                freeBuffer(new long[]{r[2], r[3]});
+                release(r[2], r[3]);
             }
-            freeBuffer(new long[]{r[0], r[1]});
+            release(r[0], r[1]);
         }
         retired.clear();
+    }
+
+    /** Chunk buffers come from a few big blocks of memory (see ChunkMemory). */
+    private volatile ChunkMemory chunkMemory;
+    private ChunkMemory chunkMem() {
+        ChunkMemory m = chunkMemory;
+        if (m == null) synchronized (this) {
+            if (chunkMemory == null) {
+                final int host = VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT | VK_MEMORY_PROPERTY_HOST_COHERENT_BIT;
+                chunkMemory = new ChunkMemory(device, (bits, kind) -> switch (kind) {
+                    case ChunkMemory.KIND_HOST -> memoryType(bits, host | VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT, host);
+                    case ChunkMemory.KIND_DEVICE -> memoryType(bits, VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT);
+                    default -> memoryType(bits, host);
+                });
+            }
+            m = chunkMemory;
+        }
+        return m;
+    }
+
+    /** Frees a chunk buffer, pooled or not. */
+    private void release(long buffer, long memory) {
+        if (buffer != 0 && chunkMemory != null && chunkMemory.owns(buffer)) chunkMemory.free(buffer);
+        else freeBuffer(new long[]{buffer, memory});
     }
 
     /** The table the shader reads: where each chunk part's triangle info is. */
@@ -729,6 +752,7 @@ public final class VkLive extends VkBase {
         }
         unmap(chunkTable);
         out.put("chunks", count());
+        if (chunkMemory != null) out.put("chunkMemory", chunkMemory.info());
     }
 
     private int count() {
@@ -953,6 +977,7 @@ public final class VkLive extends VkBase {
             if (glMem[i] != 0) EXTMemoryObject.glDeleteMemoryObjectsEXT(glMem[i]);
             glTex[i] = glMem[i] = 0;
         }
+        if (chunkMemory != null && device != null) { chunkMemory.close(); chunkMemory = null; } // the pooled chunk buffers and their blocks
         cleanup(); // frees every buffer and memory, the device and the instance
         device = null;
     }

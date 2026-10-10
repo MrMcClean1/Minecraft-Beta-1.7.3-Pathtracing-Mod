@@ -74,6 +74,7 @@ Options > Video Settings > Path Tracer... Changes show straight away and are sav
 | Snow sparkle | OFF | A few texels of snow and ice glint in the sun |
 | Waving plants | OFF | Leaves, grass, flowers, saplings, crops and reeds sway, more in rain (the texture moves inside its block) |
 | Water waves | OFF | Ripples on water, so its reflections shimmer |
+| Nights | Bright | Dark dims the picture as the sun sets (up to 40% at midnight) for Beta's darker nights. Not in the Nether or the Twilight Forest, which have no night |
 
 The same page has the test switch: **Test at title screen: Off / Quick / Full / Multiplayer / Benchmark**. Pick one and go back to the
 title screen (or start the game next time): the test runs once, then switches itself off and leaves you in the game.
@@ -90,6 +91,8 @@ Hotkeys (change them in Options, Controls): F4 steps through the presets (Off, B
 **Fancy leaves, cheaper:** the light that bounces around (and the effects' extra rays) sees leaves as solid blocks, the way Leaves: Fast draws them; what you look at directly, the sun's dappled shadow on it and reflections keep Fancy leaves. That was most of what Fancy leaves cost in forests.
 
 **A world that keeps changing** (snow settling while it snows, leaves decaying, crops, water, machines switching on and off) re-reads a whole chunk for each change. Changes within 2 chunks of you show at once; farther ones a few a frame (a far snow layer shows a moment late). The vanilla test had dropped to 7 fps with Vulkan while snow fell.
+
+**Vulkan chunk memory:** chunk buffers come from a few 64 MB blocks of video memory rather than one allocation each (Windows drivers cap a program at about 4,096 allocations, and a Far render distance came close). The buffers and search trees are made on a background thread, and a chunk flagged as changed whose blocks are all the same (a light change, a leaf's decay check) isn't sent again.
 
 **Smoother arriving somewhere new:** Beta works through up to 500 queued lighting updates a frame, each up to 32,768 blocks, however long that takes, so a teleport or new terrain could freeze the game for seconds. The mod caps it at 6 ms a frame (big updates cut into slices); the same blocks get lit over a few more frames.
 
@@ -122,9 +125,9 @@ the time of day and the tracer timings, and says the rest needs EE Balance.
 
 - OptiFine / OptiBabric: don't run it alongside this mod; both replace Beta's world rendering.
 - Other mods that change how the world, sky or entities are drawn will likely clash the same way.
-- StationAPI (the modpack's loader): supported. Vanilla blocks trace normally; blocks from other mods that use
-  their own shapes or texture sheets show up with wrong textures or as plain cubes for now, and block IDs
-  above 255 show as stone.
+- StationAPI (the modpack's loader): supported. Modded blocks (IDs up to 4095) are traced with the shapes and
+  textures Beta's own renderer draws, including custom-rendered ones (RedPower gates, BuildCraft pipes and
+  engines); modded light blocks glow in their own colour; modded mobs are traced from their model boxes.
 
 ## Known limits
 

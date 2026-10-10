@@ -195,6 +195,9 @@ public final class BlockTable {
                         if ((c & 0xFFFFFF) != 0xFFFFFF) { tint = TINT_CONSTANT; tintMask = 63; constTint = c & 0xFFFFFF; }
                     }
                 }
+                // a modded cube Beta calls solid whose texture still has see-through pixels (BuildCraft's render block):
+                // Beta's alpha test lets you see through them, so Vulkan has to test its pixels too
+                if (id >= 97 && shape == CUBE && (flags & (FLAG_TRANSLUCENT | FLAG_CUTOUT)) == 0 && hasHoles(tex)) flags |= FLAG_CUTOUT;
                 if (shape == AIR || shape == SKIP) parts = java.util.List.of();
                 if (parts.size() > MAX_BOXES) parts = parts.subList(0, MAX_BOXES);
                 info.put(shape | tint << 4 | tintMask << 8 | flags << 16);
@@ -225,6 +228,21 @@ public final class BlockTable {
         infoBuffer = upload(info, null);
         boxBuffer = upload(null, boxes);
         BetaPT.LOGGER.info("Block table built for {} block types ({} multi-box shapes, {} boxes)", counted / 16, multi, boxList.size());
+    }
+
+    /** True if any of these atlas tiles has a pixel Beta's alpha test drops (alpha 0.1 or less). */
+    private static boolean hasHoles(int[] tiles) {
+        int[] atlas = BlockPalette.ATLAS;
+        if (atlas == null || BlockPalette.ATLAS_W < 16) return false;
+        int ts = BlockPalette.ATLAS_W / 16;
+        for (int t : tiles) {
+            int x0 = (t & 15) * ts, y0 = (t >> 4) * ts;
+            if (y0 + ts > BlockPalette.ATLAS_H) continue;
+            for (int y = 0; y < ts; y++)
+                for (int x = 0; x < ts; x++)
+                    if ((atlas[(y0 + y) * BlockPalette.ATLAS_W + x0 + x] >>> 24) <= 25) return true;
+        }
+        return false;
     }
 
     /** The boxes that make up a block's shape. Multi-part shapes are built here; single boxes come from boundsFor. */
