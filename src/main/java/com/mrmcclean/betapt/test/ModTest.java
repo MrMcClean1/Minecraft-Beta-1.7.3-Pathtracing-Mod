@@ -344,6 +344,19 @@ public final class ModTest {
     /** Beta's renderer, then the OpenGL tracer, then Vulkan: same view, each settled before the shot. */
     private static void threeShots(String name, List<Integer> ids, boolean lightsTest) {
         steps.add(m -> { PathTracer.INSTANCE.enabled = false; wait = BetaPTConfig.modtestQuick ? 4 : 30; }); // a few ticks: block entities (engines) settle their facing first
+        steps.add(new Step() { // and until Beta has rebuilt the changed chunks: in a quick run its shot showed the page before
+            int frames;
+            @Override public void run(Minecraft m) {
+                java.util.List<?> dirty = null;
+                try { dirty = ((com.mrmcclean.betapt.mixin.WorldRendererAccessor) m.worldRenderer).betapt$getDirtyChunks(); } catch (Throwable ignored) {}
+                int near = 0; // only the sections around the page matter (far ones can take a long time on a slow PC)
+                if (dirty != null) for (Object o : new ArrayList<>(dirty))
+                    if (o instanceof net.minecraft.client.render.chunk.ChunkBuilder c
+                            && Math.abs(c.x + 8 - (baseX + PER_PAGE_X * SPACING / 2)) < 40 && Math.abs(c.z + 8 - (baseZ + PER_PAGE_Z * SPACING / 2)) < 40) near++;
+                if (near > 0 && frames++ < 240) { steps.addFirst(this); return; }
+                if (near > 0) report.append("  (Beta was still rebuilding ").append(near).append(" chunk sections by the page at the ").append(name).append(" shot)\n");
+            }
+        });
         steps.add(m -> shot(m, name + "-beta", ids, 0, lightsTest));
         steps.add(m -> { PathTracer.INSTANCE.enabled = true; PathTracer.INSTANCE.hardwareRt = false; PathTracer.INSTANCE.view = PathTracer.View.PATH; wait = SETTLE; });
         steps.add(m -> shot(m, name + "-gl", ids, 1, lightsTest));
