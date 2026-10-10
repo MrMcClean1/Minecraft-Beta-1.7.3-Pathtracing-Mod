@@ -245,7 +245,31 @@ public final class ModTest {
                 blocks.size(), beyond, lights.size(), items.size()));
         BetaPT.LOGGER.info("Modpack test: {} blocks, {} lights, {} items", blocks.size(), lights.size(), items.size());
 
+        // a test world saved in another dimension (the last run ended in the Twilight Forest) ran every part there:
+        // the gallery, lights and effects belong in the overworld, so go there first and call that home
+        if (mc.world.dimension.id != 0 && overworldId() != null) {
+            report.append("Started in dimension ").append(mc.world.dimension.id).append(": moving to the overworld first\n");
+            startDimId = overworldId();
+            steps.add(m -> switchTo(m, overworldId()));
+            steps.add(m -> steps.addFirst(this_wait()));
+            steps.add(m -> {
+                // stand on the ground there (the overworld timing looks from here)
+                int gx = (int) Math.floor(m.player.x), gz = (int) Math.floor(m.player.z), gy = 126;
+                while (gy > 1 && m.world.getBlockId(gx, gy, gz) == 0) gy--;
+                startPos = new double[]{m.player.x, gy + 1 + 1.62, m.player.z, m.player.yaw, 8f};
+                look(m, startPos[0], startPos[1], startPos[2], (float) startPos[3], 8f);
+                wait = 40;
+            });
+        }
         steps.add(m -> partStart = System.nanoTime());
+        // the overworld where you are: how fast your normal view runs (Leaves: Fancy), both tracers
+        if (part("overworld")) {
+            steps.add(m -> report.append("\nOverworld (your spot, your settings, Leaves: Fancy)\n"));
+            steps.add(m -> { look(m, startPos[0], startPos[1], startPos[2], (float) startPos[3], 8f); wait = 10; }); // level, where you stood
+            steps.add(m -> { PathTracer.INSTANCE.fastLeaves = false; timing(m, "overworld Vulkan", true, false, "overworld-vk", true); });
+            steps.add(m -> timing(m, "overworld OpenGL", false, false, "overworld-gl", false));
+            steps.add(m -> { PathTracer.INSTANCE.fastLeaves = savedFastLeaves; mark("overworld"); });
+        }
         steps.add(m -> clearArea(m, 0));
         if (!part("gallery")) { blocks.clear(); report.append("modtest.only=").append(BetaPTConfig.modtestOnly).append('\n'); }
         if (!part("lights")) lights.clear();
@@ -853,6 +877,8 @@ public final class ModTest {
                 String s = id.toString();
                 if (!s.equals("minecraft:overworld") && dimWanted(s)) dims.add(id);
             }
+        } catch (ClassNotFoundException e) {
+            report.append("  none to visit: switching dimensions needs StationAPI (the modpack has it, the vanilla pack doesn't)\n");
         } catch (Throwable t) {
             report.append("  couldn't list StationAPI's dimensions: ").append(t).append('\n');
         }
@@ -881,6 +907,17 @@ public final class ModTest {
     }
 
     private static int lastDimId;
+
+    /** A step that waits a frame for the dimension switch (and puts itself back until it's done, 10 s at most). */
+    private static long switchWaitStart;
+    private static Step this_wait() {
+        if (switchWaitStart == 0) switchWaitStart = System.nanoTime();
+        return m -> {
+            if (m.world.dimension.id != 0 && System.nanoTime() - switchWaitStart < 10_000_000_000L) { steps.addFirst(this_wait()); return; }
+            switchWaitStart = 0;
+            if (m.world.dimension.id != 0) report.append("  couldn't get to the overworld: the test ran where you were\n");
+        };
+    }
 
     private static Object overworldId() {
         try {
