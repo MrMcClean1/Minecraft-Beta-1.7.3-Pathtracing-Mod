@@ -62,8 +62,11 @@ final class ModInterop {
         for (net.minecraft.client.option.KeyBinding k : mc.options.allKeys)
             if (k.code > 0) byCode.computeIfAbsent(k.code, c -> new ArrayList<>()).add(k.translationKey);
         StringBuilder b = new StringBuilder();
-        for (Map.Entry<Integer, List<String>> e : byCode.entrySet())
+        for (Map.Entry<Integer, List<String>> e : byCode.entrySet()) {
+            // meant to share a key: Equivalent Exchange's Liquid Jump is the jump key, used while standing on a liquid
+            e.getValue().removeIf(k -> k.equals("Liquid Jump") && e.getValue().contains("key.jump"));
             if (e.getValue().size() > 1) b.append("    ").append(org.lwjgl.input.Keyboard.getKeyName(e.getKey())).append(": ").append(e.getValue()).append('\n');
+        }
         r.append("  keys bound twice:").append(b.length() == 0 ? " none\n" : "\n" + b);
     }
 
@@ -301,7 +304,7 @@ final class ModInterop {
             if (it == null) continue;
             String n;
             try { n = name(new ItemStack(it)); } catch (Throwable t) { n = "null.name"; }
-            if (n.contains("null") || n.contains("#")) perMod.computeIfAbsent(modOf(owner(it)), k -> new ArrayList<>()).add(n.replace(".name", ""));
+            if (n.contains("null") || n.contains("#")) perMod.computeIfAbsent(modOf(owner(it)), k -> new ArrayList<>()).add(n.replace(".name", "") + " " + owner(it).getClass().getSimpleName());
         }
         int total = 0;
         StringBuilder b = new StringBuilder();
