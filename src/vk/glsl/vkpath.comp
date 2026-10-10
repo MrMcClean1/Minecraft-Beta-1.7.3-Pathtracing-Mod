@@ -147,6 +147,16 @@ vec4 texel(Tri t, vec2 bary, vec3 wp) {
     if ((t.a.y & (1u << 24)) != 0u) tex.rgb *= vec3((t.a.y >> 16) & 255u, (t.a.y >> 8) & 255u, t.a.y & 255u) / 255.0;
     return tex;
 }
+// Leaves while gSolidLeaves (the bounce light, the effects' rays): Beta's solid leaf texture, the tile after
+// the see-through one (as Leaves: Fast meshes them), tinted the same way
+bool solidLeafTri(Tri t) { return gSolidLeaves && kindOf(t) != KIND_MOB && (t.a.x & 4095u) == 18u; }
+vec4 solidLeafTexel(Tri t, vec2 bary) {
+    vec2 uv = t.uv0 * (1.0 - bary.x - bary.y) + t.uv1 * bary.x + t.uv2 * bary.y;
+    vec4 tex = atlas((t.a.x >> 16) + 1u, uv);
+    if ((t.a.y & (1u << 24)) != 0u) tex.rgb *= vec3((t.a.y >> 16) & 255u, (t.a.y >> 8) & 255u, t.a.y & 255u) / 255.0;
+    return vec4(tex.rgb, 1.0);
+}
+
 // A see-through face counts only where the ray goes into its block through it, like the OpenGL grid walk,
 // which only looks at a cell's entry side (two leaf blocks touching share one face, not two).
 // Mobs: Beta draws every face of a box, so a far face shows through see-through pixels (chicken legs).
@@ -169,7 +179,7 @@ Hit trace(vec3 o, vec3 d, float maxT, bool anyHit, bool primary) {
             Tri t = triAt(rayQueryGetIntersectionInstanceCustomIndexEXT(q, false), rayQueryGetIntersectionGeometryIndexEXT(q, false),
                           rayQueryGetIntersectionPrimitiveIndexEXT(q, false));
             if (!counts(t, d)) continue;
-            if (texel(t, rayQueryGetIntersectionBarycentricsEXT(q, false), o + d * (rayQueryGetIntersectionTEXT(q, false) + 1e-3)).a >= 0.5) rayQueryConfirmIntersectionEXT(q);
+            if (solidLeafTri(t) || texel(t, rayQueryGetIntersectionBarycentricsEXT(q, false), o + d * (rayQueryGetIntersectionTEXT(q, false) + 1e-3)).a >= 0.5) rayQueryConfirmIntersectionEXT(q);
             else if (primary && (t.a.x & 4095u) == 20u && kindOf(t) != KIND_MOB) {
                 // M9: a clear glass pixel: the ray goes on, but remember the nearest one (it reflects a little)
                 float tc = rayQueryGetIntersectionTEXT(q, false);
@@ -183,7 +193,8 @@ Hit trace(vec3 o, vec3 d, float maxT, bool anyHit, bool primary) {
         if (!anyHit) {
             Tri t = triAt(rayQueryGetIntersectionInstanceCustomIndexEXT(q, true), rayQueryGetIntersectionGeometryIndexEXT(q, true),
                           rayQueryGetIntersectionPrimitiveIndexEXT(q, true));
-            vec4 tex = texel(t, rayQueryGetIntersectionBarycentricsEXT(q, true), o + d * (h.t + 1e-3));
+            vec4 tex = solidLeafTri(t) ? solidLeafTexel(t, rayQueryGetIntersectionBarycentricsEXT(q, true))
+                                       : texel(t, rayQueryGetIntersectionBarycentricsEXT(q, true), o + d * (h.t + 1e-3));
             h.n = faceNormal(t, d);
             h.albedo = srgbToLinear(tex.rgb);
             h.id = kindOf(t) == KIND_MOB ? 0u : t.a.x & 4095u;

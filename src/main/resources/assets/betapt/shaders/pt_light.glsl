@@ -199,6 +199,7 @@ vec3 secondBounce(vec3 p, vec3 n) {
 
 // One bounce: sky light, or light reflected off whatever the bounce ray hits.
 vec3 bounceLight(vec3 p, vec3 n) {
+    gSolidLeaves = true; // the bounce, its sun ray and the second bounce: leaves as solid blocks
     vec3 indirect = vec3(0.0);
     vec3 bdir = cosineSample(n);
     Hit b;
@@ -219,6 +220,7 @@ vec3 bounceLight(vec3 p, vec3 n) {
         if (uBounces >= 2) atB += secondBounce(bp, bn);
         indirect = (emission(b.id) * b.albedo * 1.5 * b.glow + b.albedo * atB) * b.transmit;
     }
+    gSolidLeaves = false;
     return indirect;
 }
 
@@ -355,7 +357,9 @@ void main() {
         iGod = fxN;
         for (int i = 0; i < godN; i++) { fxO[fxN] = uCamFrac + d * (godEnd * (float(i) + jit) / float(godN)); fxD[fxN] = uSunDir; fxT[fxN] = 64.0; fxN++; }
     }
+    gSolidLeaves = true; // wet sky check, sparkle and god rays: leaves as solid blocks
     for (int i = 0; i < fxN; i++) fxHit[i] = traceShadow(fxO[i], fxD[i], fxT[i]).hit;
+    gSolidLeaves = false;
     vec3 light = vec3(0.0), albedo = vec3(0.0), extra = vec3(0.0);
     vec4 geom = vec4(0.0, 0.0, 0.0, 0.0);
     vec4 skyFog = vec4(0.0);

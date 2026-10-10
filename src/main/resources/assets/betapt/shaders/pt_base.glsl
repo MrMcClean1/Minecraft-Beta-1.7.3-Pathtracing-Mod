@@ -69,6 +69,13 @@ vec4 material(uint id) {
 float fresnel(float f0, float cosT) { return f0 + (1.0 - f0) * pow(1.0 - clamp(cosT, 0.0, 1.0), 5.0); }
 
 
+// ---------------------------------------------------------------- leaves for the light that bounces around
+// True while tracing the bounce light and the effects' rays: leaves count as solid blocks there (no test of
+// each leaf pixel), the way Leaves: Fast draws them. Rays you see directly (the camera, the sun's shadow on what
+// you look at, reflections) keep Fancy leaves, so the dappled light under trees stays. Leafy views ran at about
+// 60% of the speed of Fast leaves, mostly in these rays.
+bool gSolidLeaves = false;
+
 // ---------------------------------------------------------------- optional effects (Path Tracer > Effects...)
 // uEffects bits, set from PathTracer.effects(); uTime in seconds (game ticks / 20), uWind 0..1 (stronger in rain),
 // uWet 0..1 (how much it's raining where the camera is; 0 in snowy and dry biomes).
