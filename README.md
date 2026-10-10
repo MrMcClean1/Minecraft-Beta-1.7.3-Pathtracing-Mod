@@ -84,6 +84,7 @@ modpack test joins that server instead (you must be an op there, and the server 
 commands). It times both tracers at spawn, lists the modded blocks and block entities the server sent, checks held
 torch light on the server and in the tracer (gives itself a torch in an empty hotbar slot, at midnight, and takes it
 back), then visits the Nether, the Aether and the Skylands and times each. It puts the time of day back at the end.
+If the server drops the connection, the report says so, with the last command sent, and the test stops there.
 
 ## Other mods
 
