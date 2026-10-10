@@ -68,3 +68,40 @@ vec4 material(uint id) {
 }
 float fresnel(float f0, float cosT) { return f0 + (1.0 - f0) * pow(1.0 - clamp(cosT, 0.0, 1.0), 5.0); }
 
+
+// ---------------------------------------------------------------- optional effects (Path Tracer > Effects...)
+// uEffects bits, set from PathTracer.effects(); uTime in seconds (game ticks / 20), uWind 0..1 (stronger in rain),
+// uWet 0..1 (how much it's raining where the camera is; 0 in snowy and dry biomes).
+const int FX_WET = 1, FX_HAZE = 2, FX_SPARKLE = 4, FX_GODRAYS = 8, FX_WAVING = 16, FX_WAVES = 32;
+bool fxOn(int bit) { return (uEffects & bit) != 0; }
+
+// Waving plants: the texture slides a little inside its square, so the cut-out shape sways while the block
+// stays where it is (rays, shadows and the denoiser all see the same moving shape). Leaves drift as a whole;
+// grass, flowers, saplings, crops and reeds bend from the bottom (height 0) to the top (height 1).
+bool sways(uint id) { return id == 18u || id == 31u || id == 32u || id == 37u || id == 38u || id == 6u || id == 59u || id == 83u; }
+vec2 swayUV(uint id, ivec3 worldCell, float height) {
+    if (!fxOn(FX_WAVING) || !sways(id)) return vec2(0.0);
+    float ph = float(worldCell.x) * 0.71 + float(worldCell.z) * 0.93 + float(worldCell.y) * 0.37;
+    float s = sin(uTime * 1.6 + ph) * 0.65 + sin(uTime * 2.7 + ph * 1.9) * 0.35;
+    float amp = (0.6 + uWind) * (id == 18u ? 0.03 : 0.07 * clamp(height, 0.0, 1.0));
+    return vec2(s * amp, id == 18u ? cos(uTime * 1.2 + ph) * amp * 0.6 : 0.0);
+}
+
+// Smooth 2D noise in 0..1 (puddles).
+float hash21(vec2 c) { return float(pcg(uint(int(c.x)) * 1597334677u ^ uint(int(c.y)) * 3812015801u)) * (1.0 / 4294967296.0); }
+float valueNoise(vec2 x) {
+    vec2 i = floor(x), f = fract(x);
+    vec2 u = f * f * (3.0 - 2.0 * f);
+    return mix(mix(hash21(i), hash21(i + vec2(1, 0)), u.x), mix(hash21(i + vec2(0, 1)), hash21(i + vec2(1, 1)), u.x), u.y);
+}
+
+// Water waves: three travelling ripples summed; returns the tilted surface normal at world x, z.
+vec3 waveNormal(vec2 xz) {
+    vec2 g = vec2(0.0);
+    const vec2 D0 = vec2(0.8, 0.6), D1 = vec2(-0.5, 0.86), D2 = vec2(0.2, -0.98);
+    g += D0 * 0.045 * cos(dot(D0, xz) * 1.9 + uTime * 1.5);
+    g += D1 * 0.035 * cos(dot(D1, xz) * 3.1 + uTime * 2.2);
+    g += D2 * 0.020 * cos(dot(D2, xz) * 5.3 + uTime * 3.1);
+    g *= 0.7 + uWind;
+    return normalize(vec3(-g.x, 1.0, -g.y));
+}

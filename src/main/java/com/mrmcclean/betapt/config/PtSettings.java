@@ -91,6 +91,13 @@ public final class PtSettings {
             // older settings files saved an on/off switch
             pt.cloudShadows = cs.equals("true") ? PathTracer.DEFAULT_CLOUD_SHADOWS : cs.equals("false") ? 0f : clamp(Float.parseFloat(cs), 0f, 1f);
             pt.sharpen = clamp(Float.parseFloat(p.getProperty("sharpen", Float.toString(pt.sharpen))), 0f, 1f);
+            // effects (Effects... page)
+            pt.fxWet = Boolean.parseBoolean(p.getProperty("fx.wet", Boolean.toString(pt.fxWet)));
+            pt.fxHaze = Boolean.parseBoolean(p.getProperty("fx.rainHaze", Boolean.toString(pt.fxHaze)));
+            pt.fxSparkle = Boolean.parseBoolean(p.getProperty("fx.snowSparkle", Boolean.toString(pt.fxSparkle)));
+            pt.fxGodRays = Boolean.parseBoolean(p.getProperty("fx.godRays", Boolean.toString(pt.fxGodRays)));
+            pt.fxWaving = Boolean.parseBoolean(p.getProperty("fx.wavingPlants", Boolean.toString(pt.fxWaving)));
+            pt.fxWaves = Boolean.parseBoolean(p.getProperty("fx.waterWaves", Boolean.toString(pt.fxWaves)));
         } catch (Exception e) {
             BetaPT.LOGGER.error("Bad value in {}", file(), e);
         }
@@ -118,6 +125,12 @@ public final class PtSettings {
         p.setProperty("bounces", Integer.toString(pt.bounces));
         p.setProperty("denoiser", pt.denoiserMode == PathTracer.DENOISER_STANDARD ? "standard" : "advanced");
         p.setProperty("hand", pt.handMode == PathTracer.HAND_TRACED ? "traced" : "beta");
+        p.setProperty("fx.wet", Boolean.toString(pt.fxWet));
+        p.setProperty("fx.rainHaze", Boolean.toString(pt.fxHaze));
+        p.setProperty("fx.snowSparkle", Boolean.toString(pt.fxSparkle));
+        p.setProperty("fx.godRays", Boolean.toString(pt.fxGodRays));
+        p.setProperty("fx.wavingPlants", Boolean.toString(pt.fxWaving));
+        p.setProperty("fx.waterWaves", Boolean.toString(pt.fxWaves));
         return p;
     }
 

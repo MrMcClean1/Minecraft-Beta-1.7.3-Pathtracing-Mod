@@ -33,6 +33,7 @@ public class GameRendererMixin {
     @Unique private static boolean betapt$cutawayHeld;
     @Unique private static boolean betapt$denoiseHeld;
     @Unique private static boolean betapt$lookHeld;
+    @org.spongepowered.asm.mixin.Unique private static boolean betapt$presetHeld;
 
     /**
      * Autotest cost probe only ("old frame order"): draw the way M4/M5 did, cancelling Beta's
@@ -161,6 +162,19 @@ public class GameRendererMixin {
             com.mrmcclean.betapt.config.PtSettings.save();
         }
         betapt$lookHeld = f10;
+
+        // F4 steps through the presets (Off -> Beta -> Faithful -> Realistic -> Off), saved, named on screen
+        boolean f4 = keysAllowed && Keyboard.isKeyDown(com.mrmcclean.betapt.config.BetaPTKeys.PRESET.code);
+        if (f4 && !betapt$presetHeld) {
+            PathTracer.Preset p = PathTracer.INSTANCE.preset();
+            PathTracer.Preset[] all = PathTracer.Preset.values();
+            PathTracer.Preset next = p == null ? PathTracer.Preset.FAITHFUL : all[(p.ordinal() + 1) % all.length];
+            PathTracer.INSTANCE.apply(next);
+            com.mrmcclean.betapt.config.PtSettings.save();
+            if (this.client.inGameHud != null) this.client.inGameHud.addChatMessage("Path tracer preset: " + next.label
+                    + (next == PathTracer.Preset.OFF ? " (Beta's renderer)" : ""));
+        }
+        betapt$presetHeld = f4;
 
         AutoTest.afterWorld(this.client);
         com.mrmcclean.betapt.test.ModTest.afterWorld(this.client);
