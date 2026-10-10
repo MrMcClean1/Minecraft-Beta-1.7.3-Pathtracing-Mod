@@ -127,6 +127,9 @@ public final class AutoTest {
             new Probe("camera + sun shadow rays", 2 | 4 | 8, false), // M8b: compare with the Vulkan probe
             new Probe("no cloud shadows", 128, false, 1f, "clouds-off"), // M8: compare with scale-100
             new Probe("mobs drawn by Beta (not traced)", 32, false, 1f, "mobs-beta"),
+            // the Effects page (256: god rays alone, 512: all six; wet surfaces only cost anything in rain)
+            new Probe("+ god rays (Effects)", 256, false, 1f, "fx-godrays"),
+            new Probe("+ all six effects", 512, false),
             // M7 render scale: same view traced at fewer pixels and upscaled (screenshots for the quality check)
             new Probe("render scale 85%", 0, false, 0.85f, "scale-85"),
             new Probe("render scale 75%", 0, false, 0.75f, "scale-75"),
@@ -153,7 +156,9 @@ public final class AutoTest {
         }
         int vd = PROBES[probeIndex].viewDistance;
         mc.options.viewDistance = vd >= 0 ? vd : probeSavedViewDistance;
-        PathTracer.INSTANCE.debugMask = PROBES[probeIndex].mask & ~(32 | 64 | 128);
+        PathTracer.INSTANCE.debugMask = PROBES[probeIndex].mask & ~(32 | 64 | 128 | 256 | 512);
+        int m = PROBES[probeIndex].mask;
+        PathTracer.INSTANCE.setEffects((m & 512) != 0 ? 63 : (m & 256) != 0 ? PathTracer.FX_GODRAYS : 0);
         PathTracer.INSTANCE.cloudShadows = (PROBES[probeIndex].mask & 128) == 0 ? PathTracer.DEFAULT_CLOUD_SHADOWS : 0f;
         PathTracer.INSTANCE.upscaler = (PROBES[probeIndex].mask & 64) != 0 ? PathTracer.UPSCALER_BASIC : PathTracer.UPSCALER_FSR;
         PathTracer.INSTANCE.entityShadows = (PROBES[probeIndex].mask & 32) == 0;
@@ -265,6 +270,9 @@ public final class AutoTest {
                             PathTracer.INSTANCE.renderScale, PathTracer.INSTANCE.sharpen, PathTracer.INSTANCE.upscaler,
                             PathTracer.INSTANCE.cloudShadows, PathTracer.INSTANCE.traceDistance};
                     PathTracer.INSTANCE.traceDistance = 0; // Auto: follows the render distance the probes set
+                    // effects off, so timings compare with runs from before they existed; the probes time them separately
+                    savedEffects = PathTracer.INSTANCE.effects();
+                    PathTracer.INSTANCE.setEffects(0);
                     PathTracer.INSTANCE.cloudShadows = PathTracer.DEFAULT_CLOUD_SHADOWS;
                     PathTracer.INSTANCE.renderScale = 1f;
                     PathTracer.INSTANCE.upscaler = PathTracer.UPSCALER_FSR;
@@ -728,6 +736,7 @@ public final class AutoTest {
 
     static void finish(Minecraft mc) {
         stage = Stage.DONE;
+        if (BetaPTConfig.autotestOnce) BetaPTConfig.setTestMode(BetaPTConfig.TestMode.OFF); // started from the menu: once
         restore(mc);
         waitForScreenshots();
         try {
@@ -772,7 +781,10 @@ public final class AutoTest {
         stageEndNanos = now + 500_000_000L;
     }
 
+    static int savedEffects = -1;
+
     static void restore(Minecraft mc) {
+        if (savedEffects >= 0) { PathTracer.INSTANCE.setEffects(savedEffects); savedEffects = -1; }
         if (worldTimeAtStart >= 0 && mc.world != null) mc.world.setTime(worldTimeAtStart);
         worldTimeAtStart = -1;
         flashMobs = false;

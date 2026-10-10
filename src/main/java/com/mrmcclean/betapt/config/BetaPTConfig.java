@@ -35,6 +35,8 @@ public final class BetaPTConfig {
     public static boolean modtest = false, modtestQuit = false, modtestQuick = false;
     /** modtest.once: switch the test back off when it finishes (tests started from the menu) */
     public static boolean modtestOnce = false;
+    /** autotest.once: switch the benchmark back off when it finishes (started from the menu) */
+    public static boolean autotestOnce = false;
     /** test.server: the server the menu's "Multiplayer" test joins (remembered while the test is off) */
     public static String testServer = "";
     /** modtest.only: run just some parts of the modpack test, e.g. "dims" or "gallery,lights" (empty = everything) */
@@ -85,6 +87,7 @@ public final class BetaPTConfig {
         modtestOnly = p.getProperty("modtest.only", modtestOnly).trim().toLowerCase(java.util.Locale.ROOT);
         modtestServer = p.getProperty("modtest.server", modtestServer).trim();
         modtestOnce = bool(p, "modtest.once", modtestOnce);
+        autotestOnce = bool(p, "autotest.once", autotestOnce);
         testServer = p.getProperty("test.server", "").trim();
         if (testServer.isEmpty()) testServer = !modtestServer.isEmpty() ? modtestServer : p.getProperty("autotest.server", "").trim();
         autotestMpTracer = bool(p, "autotest.mpTracer", autotestMpTracer);
@@ -94,12 +97,13 @@ public final class BetaPTConfig {
 
     // ------------------------------------------------------------------ the menu's test switch
 
-    public enum TestMode { OFF("Off"), QUICK("Quick"), FULL("Full"), MULTIPLAYER("Multiplayer");
+    public enum TestMode { OFF("Off"), QUICK("Quick"), FULL("Full"), MULTIPLAYER("Multiplayer"), BENCHMARK("Benchmark");
         public final String label; TestMode(String l) { label = l; } }
 
     /** The test that runs at the next title screen, as the menu shows it. */
     public static TestMode testMode() {
-        if (!modtest || autotest) return TestMode.OFF;
+        if (autotest) return TestMode.BENCHMARK;
+        if (!modtest) return TestMode.OFF;
         if (!modtestServer.isEmpty()) return TestMode.MULTIPLAYER;
         return modtestQuick ? TestMode.QUICK : TestMode.FULL;
     }
@@ -110,6 +114,16 @@ public final class BetaPTConfig {
      * it switches itself back off when it finishes, and the game stays open.
      */
     public static void setTestMode(TestMode m) {
+        boolean bench = m == TestMode.BENCHMARK;
+        if (bench || autotest) {
+            // the benchmark (AutoTest: timings, cost probes, time-of-day shots; joins autotest.server if set)
+            autotest = bench; autotestOnce = bench; autotestQuit = false;
+            java.util.Map<String, String> a = new java.util.LinkedHashMap<>();
+            a.put("autotest", Boolean.toString(bench)); a.put("autotest.once", Boolean.toString(bench)); a.put("autotest.quit", "false");
+            setProperties(a);
+            // (a benchmark that already ran this session runs again at the next launch)
+            if (bench) { modtest = false; setProperties(java.util.Map.of("modtest", "false")); return; }
+        }
         modtest = m != TestMode.OFF;
         modtestQuick = m == TestMode.QUICK || m == TestMode.MULTIPLAYER;
         modtestServer = m == TestMode.MULTIPLAYER ? testServer : "";
@@ -125,6 +139,7 @@ public final class BetaPTConfig {
         v.put("modtest.only", "");
         if (!testServer.isEmpty()) v.put("test.server", testServer);
         if (modtest) { autotest = false; v.put("autotest", "false"); }
+        if (m == TestMode.OFF) { autotest = false; v.put("autotest", "false"); }
         setProperties(v);
         if (modtest) com.mrmcclean.betapt.test.ModTest.rearm();
     }
