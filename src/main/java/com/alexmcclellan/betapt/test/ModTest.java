@@ -1160,7 +1160,10 @@ public final class ModTest {
         steps.add(m -> report.append("\nDimensions\n"));
         steps.add(m -> { lastDimId = m.world.dimension.id; command(m, "/pt dim overworld"); expect("pt dim", "start from the overworld: ", 30); });
         steps.add(m -> arrive("overworld", lastDimId));
-        for (String d : BetaPTConfig.modtestQuick ? List.of("nether") : List.of("nether", "aether", "skylands")) {
+        // not the Skylands: nothing in the pack goes there, and its lighting swamps a Raspberry Pi server for minutes
+        // (300,000+ queued updates in the Pi's server.log); -Dbetapt.mpSkylands=true adds it
+        List<String> dims = BetaPTConfig.modtestQuick ? List.of("nether") : Boolean.getBoolean("betapt.mpSkylands") ? List.of("nether", "aether", "skylands") : List.of("nether", "aether");
+        for (String d : dims) {
             steps.add(m -> { lastDimId = m.world.dimension.id; command(m, "/pt dim " + d); expect("pt dim", "/pt dim " + d + ": ", 30); }); // a new dimension can take a while to generate
             steps.add(m -> arrive(d, lastDimId));
             if (!cmdOnly) threeShots("mp-dim-" + d, List.of(), false);
