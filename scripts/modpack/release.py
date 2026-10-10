@@ -109,8 +109,8 @@ ps1 = ["# Downloads the classic Beta 1.7.3 mods that can't be re-shared (Industr
        "    Invoke-WebRequest -UseBasicParsing -Uri ($base + $f) -OutFile $dest",
        "  }",
        "}"]
-TF_SETTINGS = ("# Beta Path Tracer in-game settings. dim.<number>.* = one dimension's own settings (Path Tracer menu, top button)\n"
-               "dim.7.name=Twilight Forest\ndim.7.leaves=fast\n")
+TF_SETTINGS = open(os.path.join(ROOT, "modpack-repo", "client", "instance", ".minecraft", "config", "betapt-settings.properties"),
+                   encoding="utf-8").read()  # the modpack's defaults (render scale, the Twilight Forest's own settings)
 pre = 'powershell -NoProfile -ExecutionPolicy Bypass -File "$INST_DIR/get-classic-mods.ps1"'
 extra = {"get-classic-mods.ps1": "\r\n".join(ps1) + "\r\n",
          "CREDITS.md": credits(open_mods, "Beta PT Modpack"),

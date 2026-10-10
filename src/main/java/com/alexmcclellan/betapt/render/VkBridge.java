@@ -126,6 +126,16 @@ public final class VkBridge {
     private static boolean sentFastLeaves;
     private static int liveW, liveH;
     private static final int[] sentVersion = new int[VoxelWorld.SLOTS * VoxelWorld.SLOTS];
+    /** The chunk each slot held when it was last sent: same chunk again = a block changed in it, not a new chunk. */
+    private static final Object[] sentChunk = new Object[VoxelWorld.SLOTS * VoxelWorld.SLOTS];
+    /**
+     * Changed chunks re-meshed a frame (beyond the ones next to you, which always go at once). Every block change
+     * re-meshes a whole chunk (about 3 ms of CPU each), and the world never stops changing: snow settling while
+     * it snows, leaves decaying, crops, water, machines switching on and off. The vanilla test showed 40 chunks a
+     * frame and 7 fps while snow fell. A far chunk whose snow layer shows a second late costs nothing to look at.
+     */
+    private static final int CHANGES_PER_FRAME = 3;
+    private static int changeStart;
     private static boolean liveFailed;
     /** True once the Vulkan tracer couldn't start or stopped; the OpenGL tracer is used from then on. */
     public static boolean failed() { return liveFailed || simulated; }
@@ -193,6 +203,7 @@ public final class VkBridge {
                     AnimatedTiles.reset();
                     liveW = w; liveH = h;
                     java.util.Arrays.fill(sentVersion, -1);
+                    java.util.Arrays.fill(sentChunk, null);
                     sentSkins = 0;
                 }
                 if (skinPx != null) { if (skinPx.length > 0) mSetSkins.invoke(live, skinPx, skinPx.length / (64 * 32)); sentSkins = skins; }
@@ -203,13 +214,24 @@ public final class VkBridge {
                     mSetFastLeaves.invoke(live, fast);
                     sentFastLeaves = fast;
                     java.util.Arrays.fill(sentVersion, -1);
+                    java.util.Arrays.fill(sentChunk, null); // every chunk again, all at once
                 }
                 // chunks that are new, changed or gone since we last sent them
-                int sent = 0;
-                for (int s = 0; s < sentVersion.length && sent < CHUNKS_PER_FRAME; s++) {
+                int sent = 0, changes = 0;
+                int pcx = mc.player != null ? (int) Math.floor(mc.player.x) >> 4 : 0, pcz = mc.player != null ? (int) Math.floor(mc.player.z) >> 4 : 0;
+                int n = sentVersion.length;
+                changeStart = (changeStart + 37) % n; // a different first slot each frame, so far changes take turns
+                for (int i = 0; i < n && sent < CHUNKS_PER_FRAME; i++) {
+                    int s = (changeStart + i) % n;
                     int v = voxels.slotVersion[s];
                     if (v == sentVersion[s]) continue;
                     net.minecraft.world.chunk.Chunk ch = voxels.chunkIn(s);
+                    if (ch != null && ch == sentChunk[s]) { // a change in a chunk Vulkan already has
+                        boolean near = Math.abs(ch.x - pcx) <= 2 && Math.abs(ch.z - pcz) <= 2;
+                        if (!near && changes >= CHANGES_PER_FRAME) continue; // next frame
+                        if (!near) changes++;
+                    }
+                    sentChunk[s] = ch;
                     if (ch == null) mDropChunk.invoke(live, s);
                     else {
                         Object[] read = voxels.takeRead(s); // already read this frame for the OpenGL copy

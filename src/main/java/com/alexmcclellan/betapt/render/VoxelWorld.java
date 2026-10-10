@@ -184,6 +184,7 @@ public final class VoxelWorld {
         int pcx = (int) Math.floor(camX) >> 4;
         int pcz = (int) Math.floor(camZ) >> 4;
         int budget = UPLOADS_PER_FRAME;
+        int changeBudget = 8; // changed chunks more than 2 away (snow settling, leaf decay...): a few a frame, the rest later
         long frameStart = System.nanoTime();
         uploadsLastFrame = 0;
         loadedSlots = 0;
@@ -211,6 +212,10 @@ public final class VoxelWorld {
                         continue;
                     }
                     boolean stale = slotChunk[slot] != chunk || DIRTY.contains(chunk) || DIRTY_AT.contains(key(cx, cz));
+                    if (stale && slotChunk[slot] == chunk && ring > 2) { // a change, not a new chunk: stays flagged until its turn
+                        if (changeBudget <= 0) stale = false;
+                        else changeBudget--;
+                    }
                     // StationAPI chunks are read block by block: cap the time spent per frame instead of the count
                     if (stale && budget > 0 && !StationCompat.legacy(chunk) && System.nanoTime() - frameStart > 4_000_000L) budget = 0;
                     if (stale && budget > 0) {

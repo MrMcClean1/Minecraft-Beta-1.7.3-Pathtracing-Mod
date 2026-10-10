@@ -44,7 +44,7 @@ Copy `build/libs/betapt-<version>.jar` into the instance's `.minecraft/mods/` fo
 
 Options > Video Settings > Path Tracer... Changes show straight away and are saved when you press Done.
 
-**Per-dimension settings:** the button at the top says whose settings you're changing. "Settings for: every dimension" is the shared set. Click it while you're in a dimension (the Nether, the Twilight Forest, the Aether) to give that dimension its own copy: it starts as the settings you have now, and whatever you change there is saved for that dimension only and comes back every time you go there. Click it again to drop them and use the shared set. Everything on the screen is included, the path tracer on/off and Vulkan/OpenGL choice too. The modpack starts the Twilight Forest with Leaves: Fast.
+**Per-dimension settings:** the button at the top says whose settings you're changing. "Settings for: every dimension" is the shared set. Click it while you're in a dimension (the Nether, the Twilight Forest, the Aether) to give that dimension its own copy: it starts as the settings you have now, and whatever you change there is saved for that dimension only and comes back every time you go there. Click it again to drop them and use the shared set. Everything on the screen is included, the path tracer on/off and Vulkan/OpenGL choice too. The modpack starts the Twilight Forest with its own Render scale (65%), Leaves: Fancy.
 
 | Setting | What it does |
 |---|---|
@@ -83,9 +83,13 @@ each part of a frame, time-of-day shots, then `autotest.server` if set), with ef
 runs and the effects timed on their own lines. It works the same in the vanilla pack and the modpack. Reports go to
 `.minecraft/betapt/modtest/` (Benchmark: `.minecraft/betapt/runs/`).
 
-**Running slowly?** In order of how much they help: Render scale 67 to 75% with FSR (hard to tell apart at 1440p), Leaves: Fast in forests, a shorter Trace distance (or Beta's render distance on Normal), then Bounces 1. Right after you arrive somewhere new the world is still being generated and read in, so the first seconds are always slower.
+**Running slowly?** The modpack starts at Render scale 75% (65% in the Twilight Forest) with Leaves: Fancy. In order of how much they help: Render scale 67 to 75% with FSR (hard to tell apart at 1440p), Leaves: Fast in forests, a shorter Trace distance (or Beta's render distance on Normal), then Bounces 1. Right after you arrive somewhere new the world is still being generated and read in, so the first seconds are always slower.
 
 Hotkeys (change them in Options, Controls): F4 steps through the presets (Off, Beta, Faithful, Realistic; the name shows in chat), F7 path tracer on/off, F8 cycles the view (traced, debug maps), F9 denoiser, F10 look, F3 shows timings. If another mod already uses one of these keys, the path tracer's key moves to F6, F12, Home, End, Insert or Page Up (the log says which); in the modpack, Block Helper takes F7 and F9.
+
+**Fancy leaves, cheaper:** the light that bounces around (and the effects' extra rays) sees leaves as solid blocks, the way Leaves: Fast draws them; what you look at directly, the sun's dappled shadow on it and reflections keep Fancy leaves. That was most of what Fancy leaves cost in forests.
+
+**A world that keeps changing** (snow settling while it snows, leaves decaying, crops, water, machines switching on and off) re-reads a whole chunk for each change. Changes within 2 chunks of you show at once; farther ones a few a frame (a far snow layer shows a moment late). The vanilla test had dropped to 7 fps with Vulkan while snow fell.
 
 **Smoother arriving somewhere new:** Beta works through up to 500 queued lighting updates a frame, each up to 32,768 blocks, however long that takes, so a teleport or new terrain could freeze the game for seconds. The mod caps it at 6 ms a frame (big updates cut into slices); the same blocks get lit over a few more frames.
 

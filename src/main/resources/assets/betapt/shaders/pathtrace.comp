@@ -436,7 +436,7 @@ Hit trace(vec3 o, vec3 d, float maxT, bool primary) {
                     uint above = voxel(cell + ivec3(0, 1, 0)) & 4095u;
                     if (above == 78u || above == 80u) tile = 68u;
                 }
-                bool solidLeaf = uFastLeaves != 0 && id == 18u;
+                bool solidLeaf = (uFastLeaves != 0 || gSolidLeaves) && id == 18u;
                 if (solidLeaf) tile += 1u;
                 else if (id == 18u) uv += swayUV(id, cell + uCamBlock, 0.0); // Waving leaves
                 vec4 tex = atlas(tile, uv);
