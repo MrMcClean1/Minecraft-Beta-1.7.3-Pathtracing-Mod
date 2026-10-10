@@ -26,6 +26,8 @@ layout(set = 0, binding = 6, r32f)    uniform writeonly image2D outDepth;
 layout(set = 0, binding = 7, std140) uniform Params {
     vec4 v[11];
     ivec4 iv[3];
+    vec4 fx;   // effects: time (s), wind, rain wetness here, spare
+    ivec4 ifx; // effects: FX_* bits, spare
 } P;
 layout(set = 0, binding = 8, std430) readonly buffer Lights { vec4 lights[]; };
 // per triangle (ChunkMesher): id (12 bits) | kind << 12 | tile << 16, tint (0xRRGGBB | 1 << 24 if tinted), packed normal, spare,
@@ -72,6 +74,10 @@ layout(set = 0, binding = 15) uniform sampler2D uAtlasN;     // M9: LabPBR norma
 #define uReflections  P.iv[2].y
 #define uPbr          P.iv[2].z
 #define uBounces      P.iv[2].w
+#define uTime         P.fx.x
+#define uWind         P.fx.y
+#define uWet          P.fx.z
+#define uEffects      P.ifx.x
 const uint MASK_SOLID = 1u, MASK_CLEAR = 2u;
 const uint KIND_CROSS = 1u, KIND_MOB = 2u, KIND_FACE2 = 3u; // FACE2: one square between two touching see-through blocks
 
@@ -132,8 +138,10 @@ vec4 mobTexel(Tri t, vec2 uv, out vec3 linearColour) {
     return tex;
 }
 
-vec4 texel(Tri t, vec2 bary) {
+vec4 texel(Tri t, vec2 bary, vec3 wp) {
     vec2 uv = t.uv0 * (1.0 - bary.x - bary.y) + t.uv1 * bary.x + t.uv2 * bary.y;
+    // Waving plants (Effects): wp is the hit point (camera block at the origin), nudged into the block hit
+    if (kindOf(t) != KIND_MOB) uv += swayUV(t.a.x & 4095u, ivec3(floor(wp)) + uCamBlock, fract(wp.y));
     if (kindOf(t) == KIND_MOB) { vec3 c; vec4 m = mobTexel(t, uv, c); return vec4(pow(c, vec3(1.0 / 2.2)), m.a); }
     vec4 tex = atlas((t.a.x >> 16), uv);
     if ((t.a.y & (1u << 24)) != 0u) tex.rgb *= vec3((t.a.y >> 16) & 255u, (t.a.y >> 8) & 255u, t.a.y & 255u) / 255.0;
@@ -161,7 +169,7 @@ Hit trace(vec3 o, vec3 d, float maxT, bool anyHit, bool primary) {
             Tri t = triAt(rayQueryGetIntersectionInstanceCustomIndexEXT(q, false), rayQueryGetIntersectionGeometryIndexEXT(q, false),
                           rayQueryGetIntersectionPrimitiveIndexEXT(q, false));
             if (!counts(t, d)) continue;
-            if (texel(t, rayQueryGetIntersectionBarycentricsEXT(q, false)).a >= 0.5) rayQueryConfirmIntersectionEXT(q);
+            if (texel(t, rayQueryGetIntersectionBarycentricsEXT(q, false), o + d * (rayQueryGetIntersectionTEXT(q, false) + 1e-3)).a >= 0.5) rayQueryConfirmIntersectionEXT(q);
             else if (primary && (t.a.x & 4095u) == 20u && kindOf(t) != KIND_MOB) {
                 // M9: a clear glass pixel: the ray goes on, but remember the nearest one (it reflects a little)
                 float tc = rayQueryGetIntersectionTEXT(q, false);
@@ -175,7 +183,7 @@ Hit trace(vec3 o, vec3 d, float maxT, bool anyHit, bool primary) {
         if (!anyHit) {
             Tri t = triAt(rayQueryGetIntersectionInstanceCustomIndexEXT(q, true), rayQueryGetIntersectionGeometryIndexEXT(q, true),
                           rayQueryGetIntersectionPrimitiveIndexEXT(q, true));
-            vec4 tex = texel(t, rayQueryGetIntersectionBarycentricsEXT(q, true));
+            vec4 tex = texel(t, rayQueryGetIntersectionBarycentricsEXT(q, true), o + d * (h.t + 1e-3));
             h.n = faceNormal(t, d);
             h.albedo = srgbToLinear(tex.rgb);
             h.id = kindOf(t) == KIND_MOB ? 0u : t.a.x & 4095u;
@@ -204,7 +212,7 @@ Hit trace(vec3 o, vec3 d, float maxT, bool anyHit, bool primary) {
         uint id = t.a.x & 4095u;
         bool isWater = id == 8u || id == 9u;
         if (dot(d, unpackNormal(t.a.z)) < 0.0) {             // going in
-            vec4 tex = texel(t, rayQueryGetIntersectionBarycentricsEXT(q, false));
+            vec4 tex = texel(t, rayQueryGetIntersectionBarycentricsEXT(q, false), o + d * (tc + 1e-3));
             vec3 alb = srgbToLinear(tex.rgb);
             float a = clamp(tex.a, 0.35, 0.9);
             h.transmit *= mix(vec3(1.0), alb * 1.4, a);

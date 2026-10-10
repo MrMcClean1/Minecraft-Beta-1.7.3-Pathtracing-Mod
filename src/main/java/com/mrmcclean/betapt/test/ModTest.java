@@ -55,6 +55,7 @@ public final class ModTest {
     private static double lockX, lockY, lockZ;
     private static float lockYaw, lockPitch;
     private static long holdTime = -1;
+    private static float holdRain = -1f; // the effects part holds the rain at this (-1 = the weather's own)
     private static int baseX, baseY, baseZ;
     private static final java.util.concurrent.ExecutorService WRITER = java.util.concurrent.Executors.newSingleThreadExecutor(r -> {
         Thread t = new Thread(r, "betapt-modtest-writer");
@@ -118,6 +119,7 @@ public final class ModTest {
         mc.player.velocityX = mc.player.velocityY = mc.player.velocityZ = 0;
         ((com.mrmcclean.betapt.mixin.EntityAccessor) mc.player).betapt$setFallDistance(0f);
         if (holdTime >= 0 && mc.world != null) mc.world.setTime(holdTime);
+        if (holdRain >= 0f && mc.world != null) { mc.world.getProperties().setRaining(holdRain > 0f); mc.world.setRainGradient(holdRain); }
         keepPage(mc);
     }
 
@@ -270,6 +272,8 @@ public final class ModTest {
             steps.add(m -> report.append(lightsReport()));
             steps.add(m -> mark("lights"));
         }
+        if (part("effects")) steps.add(m -> inline(m, ModTest::effectsStart)); // Path Tracer > Effects...
+        if (part("effects")) steps.add(m -> mark("effects"));
         if (part("mobs")) steps.add(m -> inline(m, ModTest::mobsStart)); // the mods' creatures, traced
         if (part("mobs")) steps.add(m -> mark("mobs"));
         if (part("interop")) steps.add(m -> report.append(ModInterop.report(m))); // do the mods get in each other's way?
@@ -607,9 +611,9 @@ public final class ModTest {
             m.setScreen(null);
             List<Step> presetSteps = new ArrayList<>();
             for (PathTracer.Preset p : PathTracer.Preset.values()) {
-                presetSteps.add(n -> { PathTracer.INSTANCE.apply(p); PathTracer.INSTANCE.enabled = true; PathTracer.INSTANCE.view = PathTracer.View.VULKAN; wait = SETTLE + 8; });
+                presetSteps.add(n -> { PathTracer.INSTANCE.apply(p); PathTracer.INSTANCE.view = PathTracer.View.VULKAN; wait = q(SETTLE + 8); });
                 presetSteps.add(n -> {
-                    shot(n, "preset-" + p.label.toLowerCase(Locale.ROOT), List.of(), 2, false);
+                    shot(n, "preset-" + p.label.toLowerCase(Locale.ROOT), List.of(), p == PathTracer.Preset.OFF ? 0 : 2, false);
                     report.append("  preset ").append(p.label).append(": applied, the menu reads it back as ")
                             .append(PathTracer.INSTANCE.preset() == p ? p.label : "Custom (PROBLEM)").append('\n');
                 });
@@ -624,6 +628,75 @@ public final class ModTest {
         steps.addFirst(m -> { hudShot = "menu-options"; wait = 2; }); // Options too: the pack's Equivalent Exchange setting lives there
         mc.setScreen(new net.minecraft.client.gui.screen.option.OptionsScreen(null, mc.options));
         wait = 4;
+    }
+
+    /**
+     * Path Tracer > Effects...: a small stage on the test platform (snow and ice, plants, a pool, a leaf roof on
+     * two logs) in the afternoon sun, shot with each effect on its own in both tracers, then in rain, then timed
+     * with every effect off and every one on. Everything placed is put back afterwards, and so are the effects.
+     */
+    private static final List<int[]> fxUndo = new ArrayList<>(); // x, y, z, id, meta as they were
+    private static void fxSet(Minecraft mc, int x, int y, int z, int id, int meta) {
+        fxUndo.add(new int[]{x, y, z, mc.world.getBlockId(x, y, z), mc.world.getBlockMeta(x, y, z)});
+        mc.world.setBlock(x, y, z, id, meta);
+    }
+    private static void effectsStart(Minecraft mc) {
+        report.append("\nEffects (Path Tracer > Effects..., afternoon sun ahead, leaf roof over the pool)\n");
+        PathTracer pt = PathTracer.INSTANCE;
+        final int savedFx = pt.effects(), savedReflect = pt.reflections;
+        clearPage(mc);
+        fxUndo.clear();
+        int x0 = baseX, z0 = baseZ, y = baseY;
+        for (int x = 0; x < 3; x++) for (int z = 0; z < 2; z++) fxSet(mc, x0 + x, y - 1, z0 + z, 80, 0); // snow blocks
+        for (int x = 3; x < 5; x++) for (int z = 0; z < 2; z++) fxSet(mc, x0 + x, y - 1, z0 + z, 79, 0); // ice
+        int[][] plants = {{31, 1}, {37, 0}, {38, 0}, {31, 1}};
+        for (int i = 0; i < plants.length; i++) { fxSet(mc, x0 + 6 + i, y - 1, z0, 2, 0); fxSet(mc, x0 + 6 + i, y, z0, plants[i][0], plants[i][1]); }
+        for (int i = 0; i < 2; i++) { fxSet(mc, x0 + 6 + i, y - 1, z0 + 1, 60, 7); fxSet(mc, x0 + 6 + i, y, z0 + 1, 59, 7); } // wheat
+        for (int x = 1; x < 5; x++) for (int z = 3; z < 6; z++) { fxSet(mc, x0 + x, y - 2, z0 + z, 1, 0); fxSet(mc, x0 + x, y - 1, z0 + z, 9, 0); } // pool
+        for (int h = 0; h < 5; h++) { fxSet(mc, x0 + 5, y + h, z0 + 5, 17, 0); fxSet(mc, x0 + 9, y + h, z0 + 4, 17, 0); } // two trunks
+        for (int x = 0; x < 12; x++) for (int z = 2; z < 9; z++)
+            if ((x * 7 + z * 3) % 5 != 0) fxSet(mc, x0 + x, y + 5, z0 + z, 18, 0); // leaf roof with gaps (sun shafts)
+        holdTime = holdTime - holdTime % 24000 + 10500; // afternoon: the sun ahead (+Z), about 35 degrees up
+        holdRain = 0f;
+        pt.reflections = Math.max(pt.reflections, PathTracer.REFLECT_WATER);
+        look(mc, x0 + 6.0, y + 3.5, z0 - 4.5, 0f, 12f);
+        wait = BetaPTConfig.modtestQuick ? 4 : 30;
+
+        String[] names = {"off", "godrays", "sparkle", "waving-waves"};
+        int[] sets = {0, PathTracer.FX_GODRAYS, PathTracer.FX_SPARKLE, PathTracer.FX_WAVING | PathTracer.FX_WAVES};
+        for (int i = 0; i < names.length; i++) {
+            final int fx = sets[i];
+            final String n = names[i];
+            steps.add(m -> { pt.setEffects(fx); pt.enabled = true; pt.hardwareRt = true; pt.view = PathTracer.View.VULKAN; wait = SETTLE + 8; });
+            steps.add(m -> shot(m, "fx-" + n + (pt.vkActive ? "-vk" : "-vk-unavailable"), List.of(), 2, false));
+            steps.add(m -> { pt.hardwareRt = false; pt.view = PathTracer.View.PATH; wait = SETTLE; });
+            steps.add(m -> shot(m, "fx-" + n + "-gl", List.of(), 1, false));
+        }
+        // rain: off, then wet surfaces and haze
+        steps.add(m -> { holdRain = 1f; pt.setEffects(0); pt.hardwareRt = true; pt.view = PathTracer.View.VULKAN; wait = SETTLE + 20; });
+        steps.add(m -> shot(m, "fx-rain-off" + (pt.vkActive ? "-vk" : "-vk-unavailable"), List.of(), 2, false));
+        steps.add(m -> { pt.setEffects(PathTracer.FX_WET | PathTracer.FX_HAZE); wait = SETTLE + 8; });
+        steps.add(m -> {
+            shot(m, "fx-rain-wet-haze" + (pt.vkActive ? "-vk" : "-vk-unavailable"), List.of(), 2, false);
+            report.append(String.format(Locale.ROOT, "  rain here: %.2f wet (0 = this biome snows or stays dry: no wet surfaces)%n", pt.lastWetness()));
+        });
+        steps.add(m -> { pt.hardwareRt = false; pt.view = PathTracer.View.PATH; wait = SETTLE; });
+        steps.add(m -> shot(m, "fx-rain-wet-haze-gl", List.of(), 1, false));
+        // cost: every effect off, then all six on (clear weather, so god rays and sparkle run)
+        steps.add(m -> { holdRain = 0f; wait = 4; });
+        steps.add(m -> { pt.setEffects(0); timing(m, "effects off, Vulkan", true, false, null, false); });
+        steps.add(m -> { pt.setEffects(63); timing(m, "all effects on, Vulkan", true, false, null, false); });
+        steps.add(m -> { pt.setEffects(0); timing(m, "effects off, OpenGL", false, false, null, false); });
+        steps.add(m -> { pt.setEffects(63); timing(m, "all effects on, OpenGL", false, false, null, false); });
+        steps.add(m -> {
+            pt.setEffects(savedFx);
+            pt.reflections = savedReflect;
+            holdRain = -1f;
+            for (int i = fxUndo.size() - 1; i >= 0; i--) { int[] u = fxUndo.get(i); m.world.setBlock(u[0], u[1], u[2], u[3], u[4]); }
+            fxUndo.clear();
+            holdTime = holdTime - holdTime % 24000 + 6000;
+            wait = BetaPTConfig.modtestQuick ? 2 : 10;
+        });
     }
 
     private static void restoreLook() {
@@ -997,7 +1070,11 @@ public final class ModTest {
     /** Every chat line (ChatCaptureMixin): the server's answers to the test's commands. */
     public static void onChat(String message) {
         if (state != State.RUNNING) return;
-        synchronized (chat) { chat.add(message); }
+        synchronized (chat) {
+            // Beta adds a long line, then again in pieces to wrap it: keep the whole line, not the pieces
+            if (!chat.isEmpty() && chat.get(chat.size() - 1).startsWith(message)) return;
+            chat.add(message);
+        }
     }
 
     private static void command(Minecraft mc, String cmd) {
@@ -1050,6 +1127,188 @@ public final class ModTest {
                 report.append("  ").append(label).append(found != null ? found.replaceAll("\u00a7.", "") : "NO ANSWER in " + seconds + " s (server busy or frozen, not an op, or no EE Balance on the server?)").append('\n');
             }
         });
+    }
+
+    /** Like expect, but reports every line with that text the answer brought (/pt tps answers in several). */
+    private static void expectAll(String text, String label, int seconds) {
+        final long until = System.nanoTime() + seconds * 1_000_000_000L;
+        steps.addFirst(new Step() {
+            long settle;
+            @Override public void run(Minecraft m) {
+                List<String> found = new ArrayList<>();
+                synchronized (chat) { for (int i = chatMark; i < chat.size(); i++) if (chat.get(i).contains(text)) found.add(chat.get(i).replaceAll("\u00a7.", "")); }
+                if (found.isEmpty() && System.nanoTime() < until) { steps.addFirst(this); return; }
+                if (!found.isEmpty() && settle == 0) { settle = System.nanoTime() + 500_000_000L; steps.addFirst(this); return; } // the rest of its lines
+                if (!found.isEmpty() && System.nanoTime() < settle) { steps.addFirst(this); return; }
+                if (found.isEmpty()) report.append("  ").append(label).append("NO ANSWER in ").append(seconds).append(" s\n");
+                for (String f : found) report.append("  ").append(label).append(f).append('\n');
+            }
+        });
+    }
+
+    /** Runs check every frame until it returns a report line (or null on time out after seconds, then timeout is reported). */
+    private interface Check { String run(Minecraft m, double secs); }
+    private static Step poll(int seconds, String timeout, Check check) {
+        return new Step() {
+            long t0;
+            @Override public void run(Minecraft m) {
+                if (t0 == 0) t0 = System.nanoTime();
+                double secs = (System.nanoTime() - t0) / 1e9;
+                String line = m.world != null && m.player != null ? check.run(m, secs) : null;
+                if (line == null && secs < seconds) { steps.addFirst(this); return; }
+                report.append("  ").append(line != null ? line : timeout).append('\n');
+            }
+        };
+    }
+
+    /** True if a chat line since the last command contains this text. */
+    private static boolean chatHas(String text) {
+        synchronized (chat) { for (int i = chatMark; i < chat.size(); i++) if (chat.get(i).contains(text)) return true; }
+        return false;
+    }
+
+    private static void serverHealth(String label) {
+        steps.add(m -> { if (packServer()) { command(m, "/pt tps"); expectAll("pt tps", label, 10); } });
+    }
+
+    /** True once the server answered /pt heldlight: it runs the modpack's EE Balance (a plain Beta server doesn't). */
+    private static boolean packServer() {
+        synchronized (chat) { for (String c : chat) if (c.contains("pt heldlight:")) return true; }
+        return false;
+    }
+
+    /**
+     * Modded blocks over multiplayer: ops place a row of the pack's solid modded blocks (two from each mod, eight
+     * at most; nothing explosive) four blocks ahead with /pt setblock, the test checks the client got every one,
+     * shoots them in both tracers, then puts back what was there.
+     */
+    private static final List<int[]> mpRow = new ArrayList<>(); // x, y, z, id, old id, old meta
+    private static void mpModdedRow(Minecraft mc, boolean cmdOnly) {
+        mpRow.clear();
+        java.util.Map<String, Integer> perMod = new java.util.HashMap<>();
+        java.util.regex.Pattern unsafe = java.util.regex.Pattern.compile("(?i)explos|nuke|tnt|reactor|portal|fluid|liquid|oil|fire|bomb|mine");
+        int fx = (int) Math.floor(mc.player.x), fy = (int) Math.floor(mc.player.boundingBox.minY), fz = (int) Math.floor(mc.player.z);
+        for (int id = VANILLA_BLOCKS; id < Block.BLOCKS.length && mpRow.size() < 8; id++) {
+            Block b = Block.BLOCKS[id];
+            // plain cubes only: a block with its own renderer can need a particular meta (RedPower's crash on 0)
+            if (b == null) continue;
+            int rt;
+            try { rt = b.getRenderType(); } catch (Throwable t) { continue; }
+            if (rt != 0 || b == null || id >= Block.BLOCKS_OPAQUE.length || !Block.BLOCKS_OPAQUE[id] || unsafe.matcher(b.getClass().getName()).find()) continue;
+            String mod = ModInterop.modOf(b);
+            if (perMod.merge(mod, 1, Integer::sum) > 2) continue;
+            int x = fx - 3 + mpRow.size(), y = Math.min(fy + 1, 126), z = fz + 4;
+            mpRow.add(new int[]{x, y, z, id, mc.world.getBlockId(x, y, z), mc.world.getBlockMeta(x, y, z)});
+        }
+        if (mpRow.isEmpty()) { report.append("  no modded solid blocks to place\n"); return; }
+        lockYaw = 0f; lockPitch = 12f;
+        int mark;
+        synchronized (chat) { mark = chat.size(); }
+        for (int[] r : mpRow) command(mc, "/pt setblock " + r[0] + " " + r[1] + " " + r[2] + " " + r[3]);
+        synchronized (chat) { chatMark = mark; } // every answer counts, not just the last one's
+        steps.addFirst(poll(15, "modded blocks: NOT ALL ARRIVED in 15 s", (m, secs) -> {
+            // done when every block is here, or the server said it hasn't got it (a client-only block)
+            int ok = 0, missing = 0;
+            StringBuilder names = new StringBuilder(), notOnServer = new StringBuilder(), wrong = new StringBuilder();
+            for (int[] r : mpRow) {
+                boolean none = chatHas("no block " + r[3] + " ");
+                int got = m.world.getBlockId(r[0], r[1], r[2]);
+                if (got == r[3]) { ok++; names.append(names.length() > 0 ? ", " : "").append(name(r[3])); }
+                else if (none) { missing++; notOnServer.append(' ').append(r[3]).append(' ').append(name(r[3])).append(';'); }
+                else wrong.append(' ').append(r[3]).append(' ').append(name(r[3])).append(" (client sees ").append(got).append(");");
+            }
+            if (ok + missing < mpRow.size() && secs < 15) return null;
+            String line = String.format(Locale.ROOT, "modded blocks: %d of %d arrived after %.1f s (%s)", ok, mpRow.size(), secs, trim(names.toString(), 140));
+            if (missing > 0) line += "\n  not on this server (the client has them, the server doesn't):" + notOnServer;
+            if (wrong.length() > 0) line += "\n  DIDN'T ARRIVE:" + wrong;
+            return line;
+        }));
+        if (!cmdOnly) {
+            List<Step> shots = new ArrayList<>();
+            shots.add(m -> { PathTracer.INSTANCE.enabled = true; PathTracer.INSTANCE.hardwareRt = true; PathTracer.INSTANCE.view = PathTracer.View.VULKAN; wait = q(SETTLE + 8); });
+            shots.add(m -> shot(m, PathTracer.INSTANCE.vkActive ? "mp-modded-vk" : "mp-modded-vk-unavailable", List.of(), 2, false));
+            shots.add(m -> { PathTracer.INSTANCE.hardwareRt = false; PathTracer.INSTANCE.view = PathTracer.View.PATH; wait = q(SETTLE); });
+            shots.add(m -> shot(m, "mp-modded-gl", List.of(), 1, false));
+            shots.add(m -> { PathTracer.INSTANCE.hardwareRt = true; PathTracer.INSTANCE.view = PathTracer.View.VULKAN; });
+            // after the arrival check (which is first in the queue now)
+            Step arrival = steps.pollFirst();
+            for (int i = shots.size() - 1; i >= 0; i--) steps.addFirst(shots.get(i));
+            steps.addFirst(arrival);
+        }
+    }
+    private static void mpModdedRowBack(Minecraft mc) {
+        for (int[] r : mpRow) command(mc, "/pt setblock " + r[0] + " " + r[1] + " " + r[2] + " " + r[4] + " " + r[5]);
+        steps.addFirst(poll(15, "put back: NOT ALL in 15 s", (m, secs) -> {
+            for (int[] r : mpRow) if (m.world.getBlockId(r[0], r[1], r[2]) != r[4]) return null;
+            return String.format(Locale.ROOT, "put back what was there after %.1f s", secs);
+        }));
+    }
+
+    /** Light and weather sync: a torch placed and taken away by the server, then rain started and stopped. */
+    private static int[] mpTorch; // x, y, z
+    private static boolean isOpaque(int id) { return id > 0 && id < Block.BLOCKS_OPAQUE.length && Block.BLOCKS_OPAQUE[id]; }
+    private static int lightsBefore;
+    private static void mpTorchPlace(Minecraft mc) {
+        int fx = (int) Math.floor(mc.player.x), fy = (int) Math.floor(mc.player.boundingBox.minY), fz = (int) Math.floor(mc.player.z);
+        mpTorch = null;
+        for (int[] r : mpRow) // on a block of the modded row that arrived
+            if (mpTorch == null && mc.world.getBlockId(r[0], r[1], r[2]) == r[3] && r[1] < 126 && mc.world.getBlockId(r[0], r[1] + 1, r[2]) == 0
+                    && mc.world.getBlockId(r[0] + 1, r[1] + 1, r[2]) == 0)
+                mpTorch = new int[]{r[0], r[1] + 1, r[2]};
+        if (mpTorch == null)
+        search:
+        for (int r = 2; r <= 6; r++) for (int dx = -r; dx <= r; dx++) for (int dz = -r; dz <= r; dz++) for (int dy = -2; dy <= 2; dy++) {
+            if (Math.max(Math.abs(dx), Math.abs(dz)) != r) continue;
+            int x = fx + dx, y = fy + dy, z = fz + dz;
+            if (mc.world.getBlockId(x, y, z) == 0 && mc.world.getBlockId(x + 1, y, z) == 0 && isOpaque(mc.world.getBlockId(x, y - 1, z))) { mpTorch = new int[]{x, y, z}; break search; }
+        }
+        if (mpTorch == null) { report.append("  torch: no open spot on solid ground ahead to put one\n"); return; }
+        int before = mc.world.getBrightness(net.minecraft.world.LightType.BLOCK, mpTorch[0] + 1, mpTorch[1], mpTorch[2]);
+        lightsBefore = PathTracer.INSTANCE.voxels.lightCount;
+        command(mc, "/pt setblock " + mpTorch[0] + " " + mpTorch[1] + " " + mpTorch[2] + " 50 5");
+        steps.addFirst(poll(10, "torch: NOT on the client after 10 s", (m, secs) -> {
+            int l = m.world.getBrightness(net.minecraft.world.LightType.BLOCK, mpTorch[0] + 1, mpTorch[1], mpTorch[2]);
+            if (m.world.getBlockId(mpTorch[0], mpTorch[1], mpTorch[2]) != 50 || l < 12) return null;
+            return String.format(Locale.ROOT, "torch placed by the server: on the client after %.1f s, block light beside it %d (was %d)", secs, l, before);
+        }));
+    }
+    private static void mpTorchRemove(Minecraft mc) {
+        if (mpTorch == null) return;
+        report.append(String.format(Locale.ROOT, "  path tracer light list: %d with the torch (%d before)%n", PathTracer.INSTANCE.voxels.lightCount, lightsBefore));
+        command(mc, "/pt setblock " + mpTorch[0] + " " + mpTorch[1] + " " + mpTorch[2] + " 0");
+        steps.addFirst(poll(10, "torch removed: light NOT back down after 10 s", (m, secs) -> {
+            int l = m.world.getBrightness(net.minecraft.world.LightType.BLOCK, mpTorch[0] + 1, mpTorch[1], mpTorch[2]);
+            if (m.world.getBlockId(mpTorch[0], mpTorch[1], mpTorch[2]) != 0 || l >= 12) return null;
+            return String.format(Locale.ROOT, "torch removed: gone after %.1f s, block light beside it back to %d", secs, l);
+        }));
+    }
+
+    /** Travel: the server moves you somewhere new; how long until the ground, then the whole view, arrives. */
+    private static double[] travelFrom;
+    private static String travelGo;
+    private static void mpTravel(Minecraft mc, boolean cmdOnly) {
+        travelFrom = new double[]{mc.player.x, mc.player.z};
+        int dz = (int) ((System.currentTimeMillis() / 60000L) % 21L) * 64 - 640; // somewhere new most runs
+        travelGo = "300 " + dz;
+        command(mc, "/pt go " + travelGo);
+        expect("pt go", "/pt go " + travelGo + ": ", 30);
+        steps.add(poll(40, "new ground: NOT LOADED in 40 s", new Check() {
+            double ground = -1;
+            @Override public String run(Minecraft m, double secs) {
+                if (Math.abs(m.player.x - travelFrom[0]) < 200) return null; // not moved yet
+                if (ground < 0 && blocksAround(m) > 0) ground = secs;
+                if (ground < 0) return null;
+                int cx = (int) Math.floor(m.player.x) >> 4, cz = (int) Math.floor(m.player.z) >> 4, in = 0;
+                for (int i = -4; i <= 4; i++) for (int j = -4; j <= 4; j++) if (m.world.getChunkSource().isChunkLoaded(cx + i, cz + j)) in++;
+                if (in < 73) return null; // 90% of the 9 x 9 chunks around
+                return String.format(Locale.ROOT, "new ground: under you after %.1f s, 9 x 9 chunks around after %.1f s", ground, secs);
+            }
+        }));
+        if (!cmdOnly) steps.add(m -> timing(m, "new ground Vulkan", true, false, null, true));
+        serverHealth("server after new ground: ");
+        steps.add(m -> { command(m, "/pt go -300 " + (-Integer.parseInt(travelGo.split(" ")[1]))); expect("pt go", "back: ", 30); });
+        steps.add(poll(40, "back: ground NOT LOADED in 40 s", (m, secs) ->
+                Math.abs(m.player.x - travelFrom[0]) > 20 || blocksAround(m) == 0 ? null : String.format(Locale.ROOT, "back: ground under you after %.1f s", secs)));
     }
 
     /** Around the player, how many blocks aren't air (the server has sent the world here). */
@@ -1132,7 +1391,16 @@ public final class ModTest {
         if (!cmdOnly) steps.add(m -> timing(m, "spawn Vulkan", true, false, null, true));
         if (!cmdOnly) steps.add(m -> timing(m, "spawn OpenGL", false, false, null, false));
         steps.add(ModTest::mpBlocks);
+        serverHealth("");
         steps.add(m -> mark("server and spawn"));
+        // a plain Beta server (the vanilla pack's, or any without EE Balance): the rest needs the /pt commands
+        steps.add(m -> {
+            if (packServer()) return;
+            steps.clear();
+            report.append("\nThis server has no EE Balance (a plain Beta server, fine for the vanilla pack): the held torch, modded block,\n"
+                    + "sync, travel and dimension parts need its /pt commands, so they were skipped. Joining, the time of day and the\n"
+                    + "tracer timings above are what a plain server can show.\n");
+        });
 
         steps.add(m -> report.append("\nHeld torch\n"));
         steps.add(m -> { if (!select(m, 50)) { command(m, "/pt give 50"); expect("pt give", "", 10); } });
@@ -1157,6 +1425,37 @@ public final class ModTest {
         steps.add(m -> { command(m, "/time set " + (day + 6000)); wait = q(40); });
         steps.add(m -> mark("held torch"));
 
+        // the rest of the tour starts in the overworld (a run that began in the Nether goes there first)
+        steps.add(m -> {
+            if (m.world.dimension.id == 0) { lastDimId = 0; return; }
+            lastDimId = m.world.dimension.id;
+            command(m, "/pt dim overworld");
+            expect("pt dim", "to the overworld first: ", 30);
+        });
+        steps.add(m -> { if (lastDimId != 0) arrive("overworld", lastDimId); });
+        steps.add(m -> report.append("\nModded blocks over multiplayer\n"));
+        steps.add(m -> mpModdedRow(m, cmdOnly));
+        steps.add(m -> mark("modded blocks"));
+
+        steps.add(m -> report.append("\nLight and weather sync\n"));
+        steps.add(ModTest::mpTorchPlace);   // on top of the modded row when there is one
+        steps.add(ModTest::mpTorchRemove);
+        steps.add(ModTest::mpModdedRowBack);
+        steps.add(m -> { command(m, "/pt weather rain"); expect("pt weather", "", 10); });
+        steps.add(poll(25, "rain: NOT on the client after 25 s", (m, secs) -> m.world.getRainGradient(1f) < 0.95f ? null
+                : String.format(Locale.ROOT, "rain: falling fully on the client after %.1f s%s", secs,
+                        cmdOnly ? "" : String.format(Locale.ROOT, " (tracer wetness here %.2f)", PathTracer.INSTANCE.lastWetness()))));
+        if (!cmdOnly) steps.add(m -> { PathTracer.INSTANCE.enabled = true; PathTracer.INSTANCE.hardwareRt = true; PathTracer.INSTANCE.view = PathTracer.View.VULKAN; wait = q(SETTLE + 8); });
+        if (!cmdOnly) steps.add(m -> shot(m, PathTracer.INSTANCE.vkActive ? "mp-rain-vk" : "mp-rain-gl", List.of(), 2, false));
+        steps.add(m -> { command(m, "/pt weather clear"); expect("pt weather", "", 10); });
+        steps.add(poll(25, "clear: rain NOT stopped on the client after 25 s", (m, secs) -> m.world.getRainGradient(1f) > 0.05f ? null
+                : String.format(Locale.ROOT, "clear: rain stopped on the client after %.1f s", secs)));
+        steps.add(m -> mark("light and weather"));
+
+        steps.add(m -> report.append("\nTravel\n"));
+        steps.add(m -> inline(m, mm -> mpTravel(mm, cmdOnly))); // its steps next, before the dimensions
+        steps.add(m -> mark("travel"));
+
         steps.add(m -> report.append("\nDimensions\n"));
         steps.add(m -> { lastDimId = m.world.dimension.id; command(m, "/pt dim overworld"); expect("pt dim", "start from the overworld: ", 30); });
         steps.add(m -> arrive("overworld", lastDimId));
@@ -1174,6 +1473,8 @@ public final class ModTest {
         Object home = startDimId;
         steps.add(m -> { lastDimId = m.world.dimension.id; command(m, "/pt dim " + (home != null ? home.toString() : "overworld")); expect("pt dim", "home: ", 30); });
         steps.add(m -> arrive("home", lastDimId));
+        steps.add(m -> report.append("\nServer at the end\n"));
+        serverHealth("");
     }
 
     /** StationAPI's identifier for the dimension you're in (for the trip home), or null. */
@@ -1194,9 +1495,20 @@ public final class ModTest {
         return null;
     }
 
+    /** Ready to run again at the next title screen (the menu's test switch). */
+    public static void rearm() {
+        if (state == State.LOADING || state == State.RUNNING) return;
+        state = State.WAIT_TITLE;
+        steps.clear(); report.setLength(0); partTimes.setLength(0); measured.clear(); crops.clear(); placeProblems.clear();
+        synchronized (chat) { chat.clear(); }
+        chatMark = 0; written = 0; wait = 0; holdTime = -1; holdRain = -1f; mp = false; lastCommand = null;
+        mpRow.clear(); fxUndo.clear(); layout.clear();
+    }
+
     private static void finish(Minecraft mc) {
         layout.clear();
         state = State.DONE;
+        if (BetaPTConfig.modtestOnce) BetaPTConfig.setTestMode(BetaPTConfig.TestMode.OFF); // a menu-started test runs once
         restoreLook();
         if (mc.currentScreen != null) mc.setScreen(null);
         holdTime = -1;

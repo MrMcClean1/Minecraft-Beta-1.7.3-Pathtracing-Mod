@@ -72,6 +72,8 @@ uniform float uCloudShadow;  // 0 = off .. 1 = a cloud blocks all direct sunligh
 uniform float uLavaGlow;
 uniform int   uReflections;
 uniform int   uPbr;
+uniform int   uEffects;      // optional effects, FX_* bits (pt_base.glsl)
+uniform float uTime, uWind, uWet; // seconds of game time, wind 0..1, rain wetness here 0..1
 uniform int   uBounces;      // 1 or 2 bounces of light          // M9: 1 = use the texture pack's LabPBR maps  // M9: 0 off, 1 water and glass, 2 also metals, diamond, obsidian     // lava's own glow as seen, set from last frame's exposure (PathTracer.lavaGlow)
 
 const int SIZE = 512, SLOTS = 32;
@@ -421,6 +423,7 @@ Hit trace(vec3 o, vec3 d, float maxT, bool primary) {
                     vec3 p = lo + d * tp;
                     if (any(lessThan(p, vec3(0.0))) || any(greaterThan(p, vec3(1.0)))) continue;
                     vec2 cuv = vec2(k == 0 ? p.x : 1.0 - p.x, 1.0 - p.y);
+                    cuv += swayUV(id, cell + uCamBlock, p.y); // Waving plants
                     if (atlas(blockInfo[entry * 9u + 3u], cuv).a < 0.5) continue;
                     best = tp; tHit = tp; uv = cuv; face = 2; found = true;
                     n = normalize(pn) * -sign(dot(d, pn));
@@ -435,6 +438,7 @@ Hit trace(vec3 o, vec3 d, float maxT, bool primary) {
                 }
                 bool solidLeaf = uFastLeaves != 0 && id == 18u;
                 if (solidLeaf) tile += 1u;
+                else if (id == 18u) uv += swayUV(id, cell + uCamBlock, 0.0); // Waving leaves
                 vec4 tex = atlas(tile, uv);
                 if (solidLeaf) tex.a = 1.0;
                 bool translucent = (flags & FLAG_TRANSLUCENT) != 0u;

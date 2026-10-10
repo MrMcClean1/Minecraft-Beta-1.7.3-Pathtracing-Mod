@@ -295,6 +295,20 @@ vec3 glossy(vec3 r, vec3 n, float rough) {
     return dot(g, n) > 0.0 ? g : r;
 }
 
+// Effects: what rain can wet (not water, lava, glass, ice or snow, which have their own look)
+bool wettable(uint id) {
+    return id != 0u && id != 8u && id != 9u && id != 10u && id != 11u && id != 20u && id != 78u && id != 79u && id != 80u;
+}
+
+// Effects: god rays. Sunlight scattered toward the camera by the air along the ray, from the parts of the
+// ray the sun reaches (vis: the share of 4 jittered points along it that see the sun): shafts through leaves and gaps.
+vec3 godRays(vec3 d, float tEnd, float vis) {
+    float c = dot(d, uSunDir);
+    const float g = 0.6;
+    float phase = (1.0 - g * g) / (4.0 * PI * pow(1.0 + g * g - 2.0 * g * c, 1.5)); // forward scattering: brightest toward the sun
+    return sunLight() * vis * phase * 0.006 * tEnd;
+}
+
 void main() {
 #ifdef PT_PROBE
     if (uProbeOnly != 0) { probeMain(); return; }
@@ -308,6 +322,37 @@ void main() {
     vec3 d = normalize(uCamForward + ndc.x * uTanHalfFov * aspect * uCamRight + ndc.y * uTanHalfFov * uCamUp);
 
     Hit h = traceRay(uCamFrac, d, uMaxDist, true);
+
+    // Effects: their extra shadow rays all go through one loop. The tracer is inlined wherever it's called, so
+    // every new call site makes the shader much bigger (slower to build, more registers): one site for all.
+    //   wet surfaces: is the spot open to the sky?  snow sparkle: does a glinting texel see the sun?
+    //   god rays: which of 4 points along the camera ray see the sun?
+    vec3 fxO[6], fxD[6];
+    float fxT[6];
+    bool fxHit[6];
+    int fxN = 0, iWet = -1, iSpark = -1, iGod = -1;
+    float sparkle = 0.0, godEnd = 0.0;
+    vec3 hp = uCamFrac + d * h.t, hn = dot(h.n, d) > 0.0 ? -h.n : h.n;
+    if (h.hit && fxOn(FX_WET) && uWet > 0.01 && h.ent == 0u && wettable(h.id)) {
+        iWet = fxN; fxO[fxN] = hp + hn * 1e-3; fxD[fxN] = vec3(0.0, 1.0, 0.0); fxT[fxN] = 128.0; fxN++;
+    }
+    if (h.hit && fxOn(FX_SPARKLE) && (h.id == 78u || h.id == 79u || h.id == 80u) && hn.y > 0.5 && uSunDir.y > 0.02) {
+        // a few texels of snow and ice, each its own slightly tilted mirror
+        ivec3 sc = ivec3(floor((hp + vec3(uCamBlock)) * 16.0));
+        uint hs = pcg(uint(sc.x) * 73856093u ^ uint(sc.y) * 19349663u ^ uint(sc.z) * 83492791u);
+        if ((hs & 255u) < 16u) {
+            vec3 jn = normalize(hn + vec3(float((hs >> 8) & 255u) / 127.5 - 1.0, 0.0, float((hs >> 16) & 255u) / 127.5 - 1.0) * 0.45);
+            sparkle = pow(max(dot(reflect(d, jn), uSunDir), 0.0), 150.0);
+            if (sparkle > 0.02) { iSpark = fxN; fxO[fxN] = hp + hn * 1e-3; fxD[fxN] = uSunDir; fxT[fxN] = 128.0; fxN++; }
+        }
+    }
+    if (fxOn(FX_GODRAYS) && uSunDir.y > 0.02) {
+        godEnd = min(h.hit ? h.t : uMaxDist, 48.0);
+        float jit = rnd();
+        iGod = fxN;
+        for (int i = 0; i < 4; i++) { fxO[fxN] = uCamFrac + d * (godEnd * (float(i) + jit) * 0.25); fxD[fxN] = uSunDir; fxT[fxN] = 96.0; fxN++; }
+    }
+    for (int i = 0; i < fxN; i++) fxHit[i] = traceShadow(fxO[i], fxD[i], fxT[i]).hit;
     vec3 light = vec3(0.0), albedo = vec3(0.0), extra = vec3(0.0);
     vec4 geom = vec4(0.0, 0.0, 0.0, 0.0);
     vec4 skyFog = vec4(0.0);
@@ -336,6 +381,19 @@ void main() {
             if (sp.r > 0.0 || g > 0.5) m = vec4(pow(1.0 - sp.r, 2.0), g >= 229.5 ? 1.0 : sp.g, g >= 229.5 ? 1.0 : 0.0, 1.0);
             if (sp.a < 0.999) pbrGlow = h.albedo * sp.a * 3.0;
         }
+        // Effects: wet surfaces. While it rains here, whatever is open to the sky darkens and turns glossy, and
+        // flat ground gathers puddles (smooth noise over the world) that reflect like still water.
+        float wet = 0.0, puddle = 0.0;
+        if (iWet >= 0) {
+            if (!fxHit[iWet]) {
+                wet = uWet * (gn.y > 0.7 ? 1.0 : 0.45);
+                if (gn.y > 0.9) {
+                    vec2 wxz = p.xz + vec2(uCamBlock.xz);
+                    float nz = valueNoise(wxz * 0.15) * 0.7 + valueNoise(wxz * 0.6) * 0.3;
+                    puddle = smoothstep(0.58, 0.70, nz) * smoothstep(0.35, 0.9, uWet);
+                }
+            }
+        }
         vec3 emit = emission(h.id) * h.albedo * 1.5 * h.glow; // glow follows the texture: a torch's flame shines, its stick doesn't
         // lava as seen: its own texture colours at about 90% after exposure (uLavaGlow = 0.9 / last frame's
         // exposure). Any brighter and the red channel overflows, the tone mapper blends it toward white, and
@@ -355,11 +413,22 @@ void main() {
         if (lum > 12.0) light *= 12.0 / lum;
         // lava shows only its own glow: sunlight on top of it pushed it past white at midday
         if (h.id == 10u || h.id == 11u) light = vec3(0.0);
-        albedo = h.albedo * h.transmit;
+        albedo = h.albedo * h.transmit * (1.0 - 0.45 * wet); // wet things are darker
         extra = (emit + pbrGlow) * h.transmit;
+
+        // Effects: snow sparkle: a glinting texel that sees the sun, drawn sharp on top
+        if (iSpark >= 0 && !fxHit[iSpark]) extra += sunLight() * sparkle * 8.0 * h.transmit;
 
         // M9 reflections (Reflections setting: 1 = water and glass, 2 = also metals, diamond, obsidian;
         // a LabPBR pack's surfaces count as 1)
+        // Effects: the wet sheen and puddles reflect like water (Reflect: Water or All), through the same
+        // reflection as shiny blocks (one call site: see the effect rays above); a shiny block keeps its own
+        float wetR = max(wet * 0.6, puddle), refScale = 1.0;
+        if (!(m.x < 0.9 && float(uReflections) >= m.w) && wetR > 0.0 && uReflections >= 1) {
+            m = vec4(mix(0.3, 0.0, puddle), 0.02, 0.0, 1.0);
+            refScale = wetR;
+            if (puddle > 0.5) n = gn; // puddles are flat
+        }
         if (m.x < 0.9 && float(uReflections) >= m.w) {
             vec3 r = glossy(reflect(d, n), n, m.x);
             vec3 R = reflectedLight(p + gn * 1e-3, r);
@@ -367,7 +436,7 @@ void main() {
                 // metal: mostly mirror, tinted by its own colour (albedo), so it stays in the denoised light
                 light = mix(light, R, 0.8);
             } else {
-                float F = fresnel(m.y, dot(-d, n));
+                float F = fresnel(m.y, dot(-d, n)) * refScale;
                 if (m.x > 0.15) {
                     // a blurry reflection is grainy: send it through the denoiser with the rest of the light
                     light = light * (1.0 - F) + F * R / max(h.albedo, vec3(0.05));
@@ -398,8 +467,14 @@ void main() {
         if (uReflections >= 1 && d.y < -0.01) {
             vec3 wn = vec3(0.0, 1.0, 0.0);
             vec3 wp = uCamFrac + d * h.waterT + wn * 1e-3;
-            float F = fresnel(0.02, -d.y);
-            vec3 R = reflectedLight(wp, reflect(d, wn));
+            vec3 rd = reflect(d, wn);
+            if (fxOn(FX_WAVES)) { // Effects: water waves tilt the surface; a ray bent below it keeps the flat one
+                vec3 ww = waveNormal(wp.xz + vec2(uCamBlock.xz));
+                vec3 r2 = reflect(d, ww);
+                if (r2.y > 0.02) { wn = ww; rd = r2; }
+            }
+            float F = fresnel(0.02, dot(-d, wn));
+            vec3 R = reflectedLight(wp, rd);
             albedo *= 1.0 - F;
             extra = extra * (1.0 - F) + F * R;
             if (!h.hit) skyFog.rgb = skyFog.rgb * (1.0 - F) + F * R;
@@ -413,6 +488,16 @@ void main() {
         albedo *= 1.0 - F;
         extra = extra * (1.0 - F) + F * R;
         if (!h.hit) skyFog.rgb = skyFog.rgb * (1.0 - F) + F * R;
+    }
+
+    // Effects: god rays, up to 48 blocks out (in the light for surfaces, so the denoiser smooths them; on the sky
+    // directly, scaled to the sky's display brightness)
+    if (iGod >= 0) {
+        float vis = 0.0;
+        for (int i = 0; i < 4; i++) if (!fxHit[iGod + i]) vis += 1.0 - uCloudShadow * cloudCover(fxO[iGod + i], uSunDir);
+        vec3 rays = godRays(d, godEnd, vis * 0.25);
+        if (h.hit) light += rays / max(albedo, vec3(0.05));
+        else skyFog.rgb += rays * 0.35;
     }
 
     imageStore(outLight, px, vec4(max(light, vec3(0.0)), 1.0));

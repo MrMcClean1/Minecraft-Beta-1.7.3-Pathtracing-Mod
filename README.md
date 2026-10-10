@@ -61,11 +61,31 @@ Options > Video Settings > Path Tracer... Changes show straight away and are sav
 | Torch | Torches (and glowstone, jack o'lanterns, lava buckets) carried by you, by everyone, or dropped, light the world |
 | Hand | Drawn by Beta in the traced light's colour, or fully traced (casts shadows, may poke into walls up close) |
 | Reflect | OFF, Water (water, ice, glass), or All (also iron, gold, diamond blocks and obsidian) |
-| Preset | Beta, Faithful or Realistic sets all of the look-related settings at once; "Custom" once you change one |
+| Preset | Off (Beta's own renderer), Beta, Faithful or Realistic sets all of the look-related settings and effects at once; "Custom" once you change one. F4 steps through them in game |
+| Effects... | The optional effects page, below |
+
+**Effects** (Path Tracer... > Effects..., each its own switch; the presets set them too: Beta none, Faithful wet surfaces and god rays, Realistic all six):
+
+| Effect | Default | What it does |
+|---|---|---|
+| Wet surfaces | ON | While it rains where you are, anything open to the sky darkens and turns glossy; flat ground gets puddles that reflect like still water. Needs Reflect: Water or All for the reflections. Not in snowy or dry biomes |
+| Rain haze | OFF | Rain pulls the fog in, like a storm |
+| God rays | ON | Sunlight scattered by the air, in shafts through leaves and gaps. The costliest effect: 4 extra rays a pixel |
+| Snow sparkle | OFF | A few texels of snow and ice glint in the sun |
+| Waving plants | OFF | Leaves, grass, flowers, saplings, crops and reeds sway, more in rain (the texture moves inside its block) |
+| Water waves | OFF | Ripples on water, so its reflections shimmer |
+
+The same page has the test switch: **Test at title screen: Off / Quick / Full / Multiplayer**. Pick one and go back to the
+title screen (or start the game next time): the test runs once, then switches itself off and leaves you in the game.
+Quick takes a few minutes (one gallery page, the presets and menus, the effects, the Nether); Full is everything;
+Multiplayer joins `test.server` from `config/betapt.properties` (a quick run). It works the same in the vanilla pack
+and the modpack. Reports and screenshots go to `.minecraft/betapt/modtest/`.
 
 **Running slowly?** In order of how much they help: Render scale 67 to 75% with FSR (hard to tell apart at 1440p), Leaves: Fast in forests, a shorter Trace distance (or Beta's render distance on Normal), then Bounces 1. Right after you arrive somewhere new the world is still being generated and read in, so the first seconds are always slower.
 
-Hotkeys (change them in Options, Controls): F7 path tracer on/off, F8 cycles the view (traced, debug maps), F9 denoiser, F10 look, F3 shows timings. If another mod already uses one of these keys, the path tracer's key moves to F6, F12, Home or End (the log says which); in the modpack, Block Helper takes F7 and F9.
+Hotkeys (change them in Options, Controls): F4 steps through the presets (Off, Beta, Faithful, Realistic; the name shows in chat), F7 path tracer on/off, F8 cycles the view (traced, debug maps), F9 denoiser, F10 look, F3 shows timings. If another mod already uses one of these keys, the path tracer's key moves to F6, F12, Home, End, Insert or Page Up (the log says which); in the modpack, Block Helper takes F7 and F9.
+
+**Smoother arriving somewhere new:** Beta works through up to 500 queued lighting updates a frame, each up to 32,768 blocks, however long that takes, so a teleport or new terrain could freeze the game for seconds. The mod caps it at 6 ms a frame (big updates cut into slices); the same blocks get lit over a few more frames.
 
 ## Texture packs and LabPBR
 
@@ -76,8 +96,9 @@ test pack.
 
 ## Multiplayer
 
-Client side only: it works on any b1.7.3 server and nothing needs installing on the server. Other players'
-held torches light the world too, because the server already tells every client what players are holding.
+Client side only: it works on any b1.7.3 server and nothing needs installing on the server (the vanilla pack needs no
+server mods at all). Other players' held torches light the world too, because the server already tells every client
+what players are holding. The effects are drawn on your side too; rain comes from the server's weather.
 
 **Multiplayer test (modpack):** with `modtest=true` and `modtest.server=host:port` in `config/betapt.properties`, the
 modpack test joins that server instead (you must be an op there, and the server needs EE Balance for its `/pt`
@@ -85,6 +106,11 @@ commands). It times both tracers at spawn, lists the modded blocks and block ent
 torch light on the server and in the tracer (gives itself a torch in an empty hotbar slot, at midnight, and takes it
 back), then visits the Nether and the Aether and times each (`-Dbetapt.mpSkylands=true` adds the Skylands). It puts the time of day back at the end.
 If the server drops the connection, the report says so, with the last command sent, and the test stops there.
+It also checks server health (`/pt tps`: ticks a second, tick times, memory, lighting queues), places a row of the
+pack's modded blocks with `/pt setblock` and checks the client got them (then puts back what was there), puts a torch
+on them and checks the light reaches the client, starts and stops rain (`/pt weather`), and travels 300 blocks
+(`/pt go`) timing how long new ground takes to arrive. On a plain Beta server (the vanilla pack's) it tests joining,
+the time of day and the tracer timings, and says the rest needs EE Balance.
 
 ## Other mods
 

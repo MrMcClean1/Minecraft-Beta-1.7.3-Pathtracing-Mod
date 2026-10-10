@@ -58,10 +58,11 @@ public class PathTracerOptionsScreen extends Screen {
         this.buttons.add(new ButtonWidget(18, left + 158, top + 144, 76, 20, leavesText()));
         this.buttons.add(new ButtonWidget(200, left + 238, top + 144, 72, 20, "Done"));
         // below Done: newer options (the help text that used to sit here is on F3 / in the README)
-        // three to a row: torch light, hand, reflections
-        this.buttons.add(new ButtonWidget(13, left, top + 168, 100, 20, heldText()));
-        this.buttons.add(new ButtonWidget(14, left + 105, top + 168, 100, 20, handText()));
-        this.buttons.add(new ButtonWidget(16, left + 210, top + 168, 100, 20, reflectText()));
+        // four to a row, like the row above: torch light, hand, reflections, the Effects page
+        this.buttons.add(new ButtonWidget(13, left, top + 168, 74, 20, heldText()));
+        this.buttons.add(new ButtonWidget(14, left + 78, top + 168, 76, 20, handText()));
+        this.buttons.add(new ButtonWidget(16, left + 158, top + 168, 76, 20, reflectText()));
+        this.buttons.add(new ButtonWidget(20, left + 238, top + 168, 72, 20, "Effects..."));
     }
 
     private String dimName() { return this.minecraft.world == null ? "this dimension" : PtSettings.dimensionName(this.minecraft.world.dimension); }
@@ -80,7 +81,7 @@ public class PathTracerOptionsScreen extends Screen {
 
     private String heldText() {
         int h = PathTracer.INSTANCE.heldLights;
-        return "Torch: " + (h == PathTracer.HELD_EVERYONE ? "Everyone" : h == PathTracer.HELD_MINE ? "Yours" : "OFF");
+        return "Torch: " + (h == PathTracer.HELD_EVERYONE ? "All" : h == PathTracer.HELD_MINE ? "Yours" : "OFF");
     }
 
     private ButtonWidget presetButton;
@@ -142,6 +143,7 @@ public class PathTracerOptionsScreen extends Screen {
                 b.text = denoiseText();
             }
             case 8 -> { pt.entityShadows = !pt.entityShadows; b.text = mobText(); }
+            case 20 -> this.minecraft.setScreen(new EffectsScreen(this));
             case 17 -> { pt.bounces = pt.bounces == 1 ? 2 : 1; b.text = bounceText(); }
             case 19 -> { // this dimension's own settings on (a copy of what's showing) or off (back to the shared ones)
                 PtSettings.setOwnSettings(!PtSettings.ownSettings(), dimName());
@@ -177,6 +179,7 @@ public class PathTracerOptionsScreen extends Screen {
                 pt.denoiserMode = PathTracer.DENOISER_ADVANCED;
                 pt.reflections = PathTracer.REFLECT_WATER;
                 pt.bounces = 1;
+                pt.setEffects(PathTracer.FX_WET | PathTracer.FX_GODRAYS);
                 this.init(); // rebuild the widgets so they show the new values
             }
             case 200 -> {
