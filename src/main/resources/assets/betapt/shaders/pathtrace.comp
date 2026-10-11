@@ -111,6 +111,14 @@ bool armOk(uint cond, ivec3 c, uint id) {
     return joins(voxel(c + d) & 4095u, id);
 }
 
+// bits from BlockCapture.orientation: 1 swap u and v, 2 flip u, 4 flip v
+vec2 orientUV(vec2 uv, uint o) {
+    if ((o & 1u) != 0u) uv = uv.yx;
+    if ((o & 2u) != 0u) uv.x = 1.0 - uv.x;
+    if ((o & 4u) != 0u) uv.y = 1.0 - uv.y;
+    return uv;
+}
+
 vec4 atlas(uint tile, vec2 uv) {
     ivec2 t = ivec2(int(tile & 15u), int(tile >> 4)) * uTileSize;
     ivec2 px = t + clamp(ivec2(floor(uv * float(uTileSize))), ivec2(0), ivec2(uTileSize - 1));
@@ -425,14 +433,16 @@ Hit trace(vec3 o, vec3 d, float maxT, bool primary) {
                     if (any(lessThan(p, vec3(0.0))) || any(greaterThan(p, vec3(1.0)))) continue;
                     vec2 cuv = vec2(k == 0 ? p.x : 1.0 - p.x, 1.0 - p.y);
                     cuv += swayUV(id, cell + uCamBlock, p.y); // Waving plants
-                    if (atlas(blockInfo[entry * 9u + 3u], cuv).a <= ALPHA_CUT) continue;
+                    if (atlas(blockInfo[entry * 9u + 3u] & 0xFFFFu, cuv).a <= ALPHA_CUT) continue;
                     best = tp; tHit = tp; uv = cuv; face = 2; found = true;
                     n = normalize(pn) * -sign(dot(d, pn));
                 }
             }
 
             if (found) {
-                uint tile = tileOverride >= 0 ? uint(tileOverride) : blockInfo[entry * 9u + 1u + uint(face)];
+                uint tw = tileOverride >= 0 ? uint(tileOverride) : blockInfo[entry * 9u + 1u + uint(face)];
+                uint tile = tw & 0xFFFFu;
+                uv = orientUV(uv, tw >> 16u); // a face whose texture the block's model turns
                 if (id == 2u && face >= 2) {
                     uint above = voxel(cell + ivec3(0, 1, 0)) & 4095u;
                     if (above == 78u || above == 80u) tile = 68u;

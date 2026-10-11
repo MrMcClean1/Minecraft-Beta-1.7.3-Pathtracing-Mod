@@ -119,6 +119,16 @@ final class ChunkMesher {
             {{1, 0, 0}, {1, 1, 0}, {1, 1, 1}, {1, 0, 1}},   // east (+x)
     };
 
+    /** pathtrace.comp's orientUV: bits from BlockCapture.orientation (1 swap, 2 flip u, 4 flip v). */
+    static float[] orient(float[] uv, int o) {
+        if (o == 0) return uv;
+        float u = uv[0], v = uv[1];
+        if ((o & 1) != 0) { float t = u; u = v; v = t; }
+        if ((o & 2) != 0) u = 1 - u;
+        if ((o & 4) != 0) v = 1 - v;
+        return new float[]{u, v};
+    }
+
     /** pathtrace.comp's faceUV: where a block-space point lands on the face's texture. */
     static float[] faceUV(int face, float x, float y, float z) {
         switch (face) {
@@ -182,12 +192,12 @@ final class ChunkMesher {
                                 if ((f & 1) == 0) continue; // the neighbour's square covers this side
                                 kind = KIND_FACE2;
                             }
-                            int tile = info[entry * 9 + 1 + f] & 0xFFFF;
+                            int tile = info[entry * 9 + 1 + f] & 0xFFFF, turn = info[entry * 9 + 1 + f] >>> 16 & 7;
                             if (id == 18 && fastLeaves) tile++; // Beta's solid leaf texture sits next to the see-through one
                             if (id == 2 && f >= 2 && (id(x, y + 1, z) == 78 || id(x, y + 1, z) == 80)) tile = 68; // snowy grass side
                             for (int c = 0; c < 4; c++) {
                                 p[c][0] = x + CORNER[f][c][0]; p[c][1] = y + CORNER[f][c][1]; p[c][2] = z + CORNER[f][c][2];
-                                uv[c] = faceUV(f, CORNER[f][c][0], CORNER[f][c][1], CORNER[f][c][2]);
+                                uv[c] = orient(faceUV(f, CORNER[f][c][0], CORNER[f][c][1], CORNER[f][c][2]), turn);
                             }
                             g.quad(p, uv, id, tile, kind, tint(word, f, x, z, grass, foliage, entry), N[f][0], N[f][1], N[f][2]);
                         }
@@ -255,13 +265,14 @@ final class ChunkMesher {
                             float ccx = (lo[0] + hi[0]) * 0.5f, ccz = (lo[2] + hi[2]) * 0.5f;
                             for (int f = 0; f < 6; f++) {
                                 int tile = tileOverride >= 0 ? tileOverride : info[entry * 9 + 1 + f] & 0xFFFF;
+                                int turn = tileOverride >= 0 ? 0 : info[entry * 9 + 1 + f] >>> 16 & 7;
                                 for (int c = 0; c < 4; c++) {
                                     float lx = CORNER[f][c][0] == 0 ? lo[0] : hi[0];
                                     float ly = CORNER[f][c][1] == 0 ? lo[1] : hi[1];
                                     float lz = CORNER[f][c][2] == 0 ? lo[2] : hi[2];
                                     float hx = lx, hy = ly, hz = lz;
                                     if (stick) { hx = lx - ccx + 0.5f; hy = ly - lo[1]; hz = lz - ccz + 0.5f; }
-                                    uv[c] = faceUV(f, hx, hy, hz);
+                                    uv[c] = orient(faceUV(f, hx, hy, hz), turn);
                                     if (tilted) { // block space = M^-1 * local + pivot
                                         float wx = (float) (inv[0] * lx + inv[1] * ly + inv[2] * lz) + m0[3];
                                         float wy = (float) (inv[3] * lx + inv[4] * ly + inv[5] * lz) + m1[3];
