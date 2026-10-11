@@ -308,6 +308,7 @@ public final class PathTracer {
     /** Cost probe: draw the pre-M6 way, cancelling Beta's frame (see GameRendererMixin). */
     public boolean legacyFrame;
     private long lastFrameNanos;
+    private boolean resumed; // the tracer was off last frame
     // Every 10 s of play (not during the autotest), one line in latest.log: how fast and why, so lag can be read back
     private long perfStart;
     private int perfFrames, perfSlow;
@@ -631,7 +632,8 @@ public final class PathTracer {
         Camera cam = legacyFrame ? Camera.from(mc.camera, tickDelta) : Camera.fromGl(mc.camera, tickDelta);
         voxels.update(mc.world, cam.x, cam.z);
         lastCam = cam;
-        lightCut = lightingJumped(mc, tickDelta);
+        lightCut = lightingJumped(mc, tickDelta) || resumed;
+        resumed = false;
 
         timer.begin();
         // M8: FSR needs the camera nudged by a different fraction of a pixel every frame
@@ -1135,6 +1137,9 @@ public final class PathTracer {
 
     /** Start of a frame, before Beta reads the mouse. */
     public void beginFrame() {
+        // off (F6, the Off preset): the time away isn't a frame, and the history from before it is stale
+        // (the tests switch it off for Beta's shot of a still scene, where that history is still right)
+        if (!active()) { lastFrameNanos = 0; resumed = !com.mrmcclean.betapt.test.ModTest.running() && !com.mrmcclean.betapt.test.AutoTest.running(); }
         if (lastFrameFence == null) return;
         long t0 = System.nanoTime();
         org.lwjgl.opengl.GL32.glClientWaitSync(lastFrameFence, org.lwjgl.opengl.GL32.GL_SYNC_FLUSH_COMMANDS_BIT, 100_000_000L);
