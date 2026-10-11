@@ -329,9 +329,9 @@ void main() {
     // every new call site makes the shader much bigger (slower to build, more registers): one site for all.
     //   wet surfaces: is the spot open to the sky?  snow sparkle: does a glinting texel see the sun?
     //   god rays: which of 4 points along the camera ray see the sun?
-    vec3 fxO[6], fxD[6];
-    float fxT[6];
-    bool fxHit[6];
+    vec3 fxO[11], fxD[11];
+    float fxT[11];
+    bool fxHit[11];
     int fxN = 0, iWet = -1, iSpark = -1, iGod = -1, godN = 0;
     float sparkle = 0.0, godEnd = 0.0;
     vec3 hp = uCamFrac + d * h.t, hn = dot(h.n, d) > 0.0 ? -h.n : h.n;
@@ -357,8 +357,41 @@ void main() {
         iGod = fxN;
         for (int i = 0; i < godN; i++) { fxO[fxN] = uCamFrac + d * (godEnd * (float(i) + jit) / float(godN)); fxD[fxN] = uSunDir; fxT[fxN] = 64.0; fxN++; }
     }
-    gSolidLeaves = true; // wet sky check, sparkle and god rays: leaves as solid blocks
-    for (int i = 0; i < fxN; i++) fxHit[i] = traceShadow(fxO[i], fxD[i], fxT[i]).hit;
+    // the first see-through surface the camera ray went through (water, ice, an Aether cloud): is it under open sky,
+    // does it see the sun, and does it see the brightest light block near it? (A shadow ray called anywhere else
+    // in main() turned these surfaces black: one call site for every extra ray.)
+    int iWSky = -1, iWSun = -1, iWTorch = -1;
+    vec3 wsn = vec3(0.0, 1.0, 0.0), wTorch = vec3(0.0);
+    if (h.water) {
+        wsn = dot(h.waterN, d) > 0.0 ? -h.waterN : h.waterN;
+        vec3 wsp = uCamFrac + d * h.waterT + wsn * 1e-3;
+        // three sky rays: straight up, and up at 45 degrees toward the camera and away from it (water under a roof
+        // that's open at the side still sees some sky; water in a cave sees none)
+        vec2 hz = normalize(vec2(d.x, d.z) + vec2(1e-5));
+        iWSky = fxN;
+        fxO[fxN] = wsp; fxD[fxN] = vec3(0.0, 1.0, 0.0); fxT[fxN] = 128.0; fxN++;
+        fxO[fxN] = wsp; fxD[fxN] = normalize(vec3(-hz.x, 1.0, -hz.y)); fxT[fxN] = 64.0; fxN++;
+        fxO[fxN] = wsp; fxD[fxN] = normalize(vec3(hz.x, 1.0, hz.y)); fxT[fxN] = 64.0; fxN++;
+        if (uSunDir.y > 0.0 && dot(wsn, uSunDir) > 0.0) { iWSun = fxN; fxO[fxN] = wsp; fxD[fxN] = uSunDir; fxT[fxN] = 128.0; fxN++; }
+        int bk = -1; float bw = 0.0;
+        for (int k = 0; k < min(uLightCount, 16); k++) {
+            vec3 toL = lights[k].xyz + vec3(0.5, 0.45, 0.5) - wsp;
+            float d2 = max(dot(toL, toL), 0.25);
+            float w = dot(emission(uint(lights[k].w)), vec3(0.3, 0.6, 0.1)) * max(dot(wsn, toL * inversesqrt(d2)), 0.0) / (d2 + 1.0);
+            if (w > bw) { bw = w; bk = k; }
+        }
+        if (bk >= 0 && bw > 0.004) {
+            vec3 toL = lights[bk].xyz + vec3(0.5, 0.45, 0.5) - wsp;
+            float dist = length(toL);
+            vec3 l = toL / dist;
+            wTorch = emission(uint(lights[bk].w)) * max(dot(wsn, l), 0.0) / (max(dist * dist, 0.25) + 1.0);
+            iWTorch = fxN; fxO[fxN] = wsp; fxD[fxN] = l; fxT[fxN] = max(dist - 0.6, 0.0); fxN++;
+        }
+    }
+    // wet sky check, sparkle and god rays see leaves as solid blocks; the see-through surface's rays (from iWSky on)
+    // see Fancy leaves, so water under a tree isn't taken for water in a cave
+    int leafSolidUntil = iWSky >= 0 ? iWSky : fxN;
+    for (int i = 0; i < fxN; i++) { gSolidLeaves = i < leafSolidUntil; fxHit[i] = traceShadow(fxO[i], fxD[i], fxT[i]).hit; }
     gSolidLeaves = false;
     vec3 light = vec3(0.0), albedo = vec3(0.0), extra = vec3(0.0);
     vec4 geom = vec4(0.0, 0.0, 0.0, 0.0);
@@ -466,12 +499,16 @@ void main() {
         float a = h.waterAlpha * 0.85;
         // lit by the face it was seen through, with Beta's face shading (top 1, sides 0.8 / 0.6, bottom 0.5), so a
         // block of ice or a modded see-through block (an Aether cloud) shows its edges; a water top is lit as before
-        vec3 sn = dot(h.waterN, d) > 0.0 ? -h.waterN : h.waterN;
+        vec3 sn = wsn;
         float faceShade = sn.y > 0.5 ? 1.0 : sn.y < -0.5 ? 0.5 : abs(sn.z) > 0.5 ? 0.8 : 0.6;
-        // and by torches and other light blocks nearby (the steady pick: this layer isn't denoised, so no flicker)
-        vec3 torch = uLightCount > 0 ? lightsSteady(uCamFrac + d * h.waterT + sn * 1e-3, sn) : vec3(0.0);
-        vec3 surf = h.waterColor * (skyRadiance(vec3(0, 1, 0)) * (0.25 + 0.75 * uDaylight) * faceShade
-                                    + sunLight() * max(dot(sn, uSunDir), 0.0) + torch) * 0.26;
+        // sky light only where the sky is open above it (water in a cave used to glow with it), the sun only where
+        // it reaches, and the nearest bright light block (its ray from the batch above)
+        float open = iWSky < 0 ? 3.0 : (fxHit[iWSky] ? 0.0 : 1.0) + (fxHit[iWSky + 1] ? 0.0 : 1.0) + (fxHit[iWSky + 2] ? 0.0 : 1.0);
+        float skyVis = open < 0.5 ? 0.03 : mix(0.15, 1.0, open * open / 9.0);
+        vec3 sunW = iWSun >= 0 && !fxHit[iWSun] ? sunLight() * dot(sn, uSunDir) : vec3(0.0);
+        vec3 torch = iWTorch >= 0 && !fxHit[iWTorch] ? wTorch : vec3(0.0);
+        vec3 surf = h.waterColor * (skyRadiance(vec3(0, 1, 0)) * (0.25 + 0.75 * uDaylight) * faceShade * skyVis
+                                    + sunW + torch) * 0.26;
         // (Beta's water texture is nearly pure blue; any brighter and the blue channel
         //  overflows, the tone mapper blends it toward white, and it turns lilac.)
         albedo *= 1.0 - a;

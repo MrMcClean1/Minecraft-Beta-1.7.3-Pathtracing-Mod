@@ -285,7 +285,7 @@ public final class ModTest {
         steps.add(m -> clearArea(m, 0));
         if (!part("gallery")) { blocks.clear(); report.append("modtest.only=").append(BetaPTConfig.modtestOnly).append('\n'); }
         if (!part("lights")) lights.clear();
-        if (part("gallery") || part("parity")) {
+        if ((part("gallery") && !BetaPTConfig.modtestOnly.contains("match=")) || part("parity")) { // match=: just those blocks
         // page 0: Beta's own blocks, as a reference (they should match between the renderers)
         final List<Integer> reference = List.of(1, 2, 3, 4, 5, 12, 13, 17, 18, 20, 24, 35, 41, 42, 45, 47, 48, 49, 57, 79, 80, 82, 87, 89);
         steps.add(m -> placePage(m, reference));
@@ -375,7 +375,27 @@ public final class ModTest {
         steps.add(m -> { gone(m, ids); shot(m, name + "-gl", ids, 1, lightsTest); });
         steps.add(m -> { PathTracer.INSTANCE.view = PathTracer.View.VULKAN; wait = SETTLE + (BetaPTConfig.modtestQuick ? 0 : 8); });
         steps.add(m -> { gone(m, ids); shot(m, name + (PathTracer.INSTANCE.vkActive ? "-vk" : "-vk-unavailable"), ids, 2, lightsTest); });
+        if (lightsTest || !name.startsWith("gallery")) return;
+        // the same blocks with a torch beside each: lit by block light, nothing may go dark (a see-through block's
+        // surface lit by a torch once turned black)
+        final List<long[]> torches = new ArrayList<>();
+        steps.add(m -> {
+            for (int i = 0; i < ids.size(); i++) {
+                int x = baseX + (i % PER_PAGE_X) * SPACING + 1, z = baseZ + (i / PER_PAGE_X) * SPACING;
+                if (m.world.getBlockId(x, baseY, z) == 0) { m.world.setBlock(x, baseY, z, 50, 5); layout.put(cell(x, baseY, z), 50); torches.add(new long[]{x, z}); }
+            }
+            PathTracer.INSTANCE.hardwareRt = false; PathTracer.INSTANCE.view = PathTracer.View.PATH; wait = SETTLE + 4;
+        });
+        steps.add(m -> { shotKey = "T"; shot(m, name + "-torches-gl", ids, 1, false); shotKey = null; });
+        steps.add(m -> { PathTracer.INSTANCE.view = PathTracer.View.VULKAN; wait = SETTLE + (BetaPTConfig.modtestQuick ? 0 : 8); });
+        steps.add(m -> {
+            if (PathTracer.INSTANCE.vkActive) { shotKey = "T"; shot(m, name + "-torches-vk", ids, 2, false); shotKey = null; }
+            for (long[] t : torches) { m.world.setBlock((int) t[0], baseY, (int) t[1], 0); layout.remove(cell((int) t[0], baseY, (int) t[1])); }
+        });
     }
+
+    /** When set, shot() files its measurements under this key prefix ("T": the torch-lit gallery shots). */
+    private static String shotKey;
 
     private static void look(Minecraft mc, double x, double y, double z, float yaw, float pitch) {
         lockX = x; lockY = y; lockZ = z; lockYaw = yaw; lockPitch = pitch;
@@ -428,6 +448,12 @@ public final class ModTest {
                 placeProblems.add(id + " " + name(id) + ": placing it threw " + t);
             }
         }
+        // betapt.modtestTorches: torches between the blocks, to see them lit by block light too
+        if (Boolean.getBoolean("betapt.modtestTorches"))
+            for (int i = 0; i < ids.size(); i++) {
+                int x = baseX + (i % PER_PAGE_X) * SPACING + 1, z = baseZ + (i / PER_PAGE_X) * SPACING;
+                if (mc.world.getBlockId(x, baseY, z) == 0) { mc.world.setBlock(x, baseY, z, 50, 5); layout.put(cell(x, baseY, z), 50); }
+            }
         look(mc, baseX + (PER_PAGE_X - 1) * SPACING / 2.0 + 0.5, baseY + 6.2, baseZ - 4.5, 0f, 45f);
         wait = BetaPTConfig.modtestQuick ? 1 : 8;
     }
@@ -510,7 +536,7 @@ public final class ModTest {
             int[] c = project(mc, bx, baseY + 0.5, bz), e = project(mc, bx + 0.5, baseY + 0.5, bz);
             if (c == null || e == null) continue;
             int r = Math.max(3, Math.abs(e[0] - c[0]) / 2);
-            String key = (lightsTest ? "L" : "B") + id;
+            String key = (shotKey != null ? shotKey : lightsTest ? "L" : "B") + id;
             double[][] m = measured.computeIfAbsent(key, k -> new double[3][6]);
             m[renderer] = stats(px, w, h, c[0], c[1], r);
             if (lightsTest) { // the floor one block in front of the light (towards the camera)
@@ -576,6 +602,11 @@ public final class ModTest {
             double dGl = chromaDistance(m[0], m[1]), dVk = chromaDistance(m[0], m[2]);
             boolean flatGl = m[0][3] > 12 && m[1][3] < m[0][3] * 0.25, flatVk = m[0][3] > 12 && m[2][3] < m[0][3] * 0.25;
             String verdict = id < VANILLA_BLOCKS ? "" : (dGl > bar || flatGl ? "GL looks wrong " : "") + (dVk > bar || flatVk ? "VK looks wrong" : "");
+            double[][] lit = measured.get("T" + id); // with a torch beside it: darker than without means a bug
+            if (lit != null) {
+                boolean darkGl = m[1][4] > 30 && lit[1][4] < m[1][4] * 0.6, darkVk = m[2][4] > 30 && lit[2][4] > 0 && lit[2][4] < m[2][4] * 0.6;
+                if (darkGl || darkVk) verdict = (verdict + " goes dark beside a torch (" + (darkGl ? "GL" : "") + (darkGl && darkVk ? ", " : "") + (darkVk ? "VK" : "") + ")").trim();
+            }
             // a see-through block that gives off light (a portal, glowing glass) shines with its own light in the
             // tracer and Beta draws it unlit: a different colour is expected there, not a fault
             if (!verdict.isEmpty() && glowsThrough(id)) {
@@ -757,6 +788,14 @@ public final class ModTest {
         for (int h = 0; h < 5; h++) { fxSet(mc, x0 + 5, y + h, z0 + 5, 17, 0); fxSet(mc, x0 + 9, y + h, z0 + 4, 17, 0); } // two trunks
         for (int x = 0; x < 12; x++) for (int z = 2; z < 9; z++)
             if ((x * 7 + z * 3) % 5 != 0) fxSet(mc, x0 + x, y + 5, z0 + z, 18, 0); // leaf roof with gaps (sun shafts)
+        // a pool in a stone hut, open only at the front: water out of the sky's reach (a cave pool) must stay dark
+        for (int x = -4; x <= 0; x++) for (int z = 2; z <= 6; z++) {
+            boolean wall = x == -4 || x == 0 || z == 6, front = z == 2;
+            fxSet(mc, x0 + x, y - 2, z0 + z, 1, 0);
+            fxSet(mc, x0 + x, y - 1, z0 + z, wall || front ? 1 : 9, 0);
+            for (int h = 0; h < 2; h++) fxSet(mc, x0 + x, y + h, z0 + z, wall ? 1 : 0, 0);
+            fxSet(mc, x0 + x, y + 2, z0 + z, 1, 0); // roof
+        }
         // afternoon, the sun ahead (+Z) and 40 degrees up: found from the dimension's own sun curve (a fixed time
         // came out as a sunset in the modpack)
         holdTime = sunTime(mc, holdTime - holdTime % 24000, 40);
@@ -774,6 +813,20 @@ public final class ModTest {
         steps.add(m -> shot(m, "fx-godrays-up" + (pt.vkActive ? "-vk" : "-vk-unavailable"), List.of(), 2, false));
         steps.add(m -> { pt.setEffects(0); wait = SETTLE + 8; });
         steps.add(m -> shot(m, "fx-off-up" + (pt.vkActive ? "-vk" : "-vk-unavailable"), List.of(), 2, false));
+        steps.add(m -> { look(m, x0 + 6.0, y + 3.5, z0 - 4.5, 0f, 12f); wait = 4; });
+        // covered against open water, Beta's renderer and traced (brightness ratio of the two water surfaces)
+        final double[][] pools = new double[2][];
+        steps.add(m -> { look(m, x0 - 1.5, y + 1.6, z0 - 0.5, 0f, 20f); pt.setEffects(0); pt.enabled = false; wait = 10; });
+        steps.add(m -> pools[0] = poolRatio(m, "fx-hut-beta", x0, y, z0));
+        steps.add(m -> { pt.enabled = true; pt.hardwareRt = false; pt.view = PathTracer.View.PATH; wait = SETTLE + 8; });
+        steps.add(m -> {
+            pools[1] = poolRatio(m, "fx-hut-gl", x0, y, z0);
+            if (pools[0] != null && pools[1] != null) {
+                double b = pools[0][0] / Math.max(1, pools[0][1]), t = pools[1][0] / Math.max(1, pools[1][1]);
+                report.append(String.format(Locale.ROOT, "  water in a stone hut, against the hut's back wall: Beta %.2f, traced %.2f%s%n", b, t,
+                        t > b * 1.6 + 0.1 ? "  the water glows (sky light reaching it under the roof)" : ""));
+            }
+        });
         steps.add(m -> { look(m, x0 + 6.0, y + 3.5, z0 - 4.5, 0f, 12f); wait = 4; });
         String[] names = {"off", "godrays", "sparkle", "waving-waves"};
         int[] sets = {0, PathTracer.FX_GODRAYS, PathTracer.FX_SPARKLE, PathTracer.FX_WAVING | PathTracer.FX_WAVES};
@@ -814,6 +867,17 @@ public final class ModTest {
             holdTime = holdTime - holdTime % 24000 + 6000;
             wait = BetaPTConfig.modtestQuick ? 2 : 10;
         });
+    }
+
+    /** Brightness of the hut's water and of its back wall, from a screenshot (saved under name). */
+    private static double[] poolRatio(Minecraft mc, String name, int x0, int y, int z0) {
+        int w = mc.displayWidth, h = mc.displayHeight;
+        int[] px = grab(mc);
+        save(px, w, h, name);
+        report.append("Screenshot: ").append(name).append(".png\n");
+        int[] hut = project(mc, x0 - 1.5, y - 0.15, z0 + 4.0), open = project(mc, x0 - 1.5, y + 0.6, z0 + 5.98);
+        if (hut == null || open == null) return null;
+        return new double[]{stats(px, w, h, hut[0], hut[1], 6)[4], stats(px, w, h, open[0], open[1], 6)[4]};
     }
 
     private static void restoreLook() {
