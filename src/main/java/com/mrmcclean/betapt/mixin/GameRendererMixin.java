@@ -30,6 +30,8 @@ import org.spongepowered.asm.mixin.injection.callback.CallbackInfo;
 public class GameRendererMixin {
     @Shadow private Minecraft client;
     @Unique private static boolean betapt$toggleHeld;
+    @Unique private static int betapt$compileFrame;
+    @Unique private static long betapt$compileLast;
     @Unique private static boolean betapt$cutawayHeld;
     @Unique private static boolean betapt$denoiseHeld;
     @Unique private static boolean betapt$lookHeld;
@@ -119,10 +121,19 @@ public class GameRendererMixin {
         return PathTracer.INSTANCE.active() ? 0 : wr.render(camera, pass, tickDelta);
     }
 
-    /** No point building Beta's chunk meshes while they aren't drawn (saves CPU); they catch up after F7. */
+    /**
+     * Beta's chunk meshes aren't drawn while the path tracer is on, so they are built in spare time only: one call
+     * every third frame, and only while frames take under 25 ms (a slow PC, or llvmpipe in the tests, skips them as
+     * before). Skipping them always saved a little CPU but left every chunk to rebuild at once when F6 turned the
+     * tracer off: seconds of a slow, half-drawn world.
+     */
     @Redirect(method = "renderFrame", at = @At(value = "INVOKE", target = "Lnet/minecraft/client/render/WorldRenderer;compileChunks(Lnet/minecraft/entity/LivingEntity;Z)Z"))
     private boolean betapt$compile(WorldRenderer wr, LivingEntity camera, boolean all) {
-        return PathTracer.INSTANCE.active() || wr.compileChunks(camera, all);
+        long now = System.nanoTime(), frame = now - betapt$compileLast;
+        betapt$compileLast = now;
+        if (!PathTracer.INSTANCE.active()) return wr.compileChunks(camera, all);
+        if (frame < 25_000_000L && ++betapt$compileFrame % 3 == 0) wr.compileChunks(camera, false);
+        return true; // ends Beta's loop: one call at most
     }
 
     @Inject(
