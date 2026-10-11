@@ -32,6 +32,8 @@ public class GameRendererMixin {
     @Unique private static boolean betapt$toggleHeld;
     @Unique private static int betapt$compileFrame;
     @Unique private static long betapt$compileLast;
+    /** Frames slower than this skip Beta's mesh building while tracing (-Dbetapt.meshTrickleMs, default 25; 0 = never build). */
+    @Unique private static final long betapt$TRICKLE_NS = Long.getLong("betapt.meshTrickleMs", 25L) * 1_000_000L;
     @Unique private static boolean betapt$cutawayHeld;
     @Unique private static boolean betapt$denoiseHeld;
     @Unique private static boolean betapt$lookHeld;
@@ -132,7 +134,7 @@ public class GameRendererMixin {
         long now = System.nanoTime(), frame = now - betapt$compileLast;
         betapt$compileLast = now;
         if (!PathTracer.INSTANCE.active()) return wr.compileChunks(camera, all);
-        if (frame < 25_000_000L && ++betapt$compileFrame % 2 == 0) wr.compileChunks(camera, false);
+        if (frame < betapt$TRICKLE_NS && ++betapt$compileFrame % 2 == 0) wr.compileChunks(camera, false);
         return true; // ends Beta's loop: one call at most
     }
 

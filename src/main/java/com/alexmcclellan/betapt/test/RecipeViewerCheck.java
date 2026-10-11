@@ -68,6 +68,87 @@ final class RecipeViewerCheck {
         } catch (Throwable t) { return false; }
     }
 
+    /**
+     * The "+" button on the recipe for this item, as a player would press it over the screen that's open (Ctrl too,
+     * when craft: the pack's auto-craft). Returns null when it moved the items, else why not.
+     */
+    static String plus(net.minecraft.client.Minecraft mc, int itemId, boolean craft) { return plus(mc, itemId, -1, craft, "minecraft.crafting"); }
+
+    /** meta: the output's damage value to match too (IndustrialCraft's dusts are one item), or -1. */
+    static String plus(net.minecraft.client.Minecraft mc, int itemId, int meta, boolean craft, String page) {
+        if (!(mc.currentScreen instanceof net.minecraft.client.gui.screen.ingame.HandledScreen)) return "no inventory screen open";
+        try {
+            Object overlay = Class.forName(AMI + "gui.screen.OverlayScreen").getField("INSTANCE").get(null);
+            Object gui = overlay.getClass().getField("recipesGui").get(overlay);
+            Object focus = Class.forName(AMI + "recipe.Focus").getConstructor(net.minecraft.item.ItemStack.class).newInstance(new net.minecraft.item.ItemStack(itemId, 1, Math.max(meta, 0)));
+            gui.getClass().getMethod("showRecipes", focus.getClass()).invoke(gui, focus);
+            Object layout = null;
+            for (Object l : (List<?>) gui.getClass().getMethod("getRecipeLayouts").invoke(gui)) {
+                // through the public interfaces: a category or recipe class may be package-private (the pack's own)
+                Object cat = l.getClass().getMethod("getRecipeCategory").invoke(l);
+                if (!page.equals(Class.forName(AMI + "api.recipe.RecipeCategory").getMethod("getUid").invoke(cat))) continue;
+                Object w = l.getClass().getMethod("getRecipeWrapper").invoke(l);
+                for (Object o : (List<?>) Class.forName(AMI + "api.recipe.RecipeWrapper").getMethod("getOutputs").invoke(w))
+                    if (o instanceof net.minecraft.item.ItemStack s && s.itemId == itemId && (meta < 0 || s.getDamage() == meta)) layout = l;
+                if (layout != null) break;
+            }
+            if (layout == null) { gui.getClass().getMethod("close").invoke(gui); return "no " + page + " recipe for it on the first page"; }
+            Class<?> util = Class.forName(AMI + "transfer.RecipeTransferUtil");
+            boolean moved = (Boolean) util.getMethod("transferRecipe", Class.forName(AMI + "gui.RecipeLayout"), net.minecraft.entity.player.PlayerEntity.class, boolean.class)
+                    .invoke(null, layout, mc.player, false);
+            String err = "";
+            if (!moved) {
+                Object e = util.getMethod("getTransferRecipeError", Class.forName(AMI + "gui.RecipeLayout"), net.minecraft.entity.player.PlayerEntity.class).invoke(null, layout, mc.player);
+                Object container = ((net.minecraft.client.gui.screen.ingame.HandledScreen) mc.currentScreen).handler;
+                Object reg = Class.forName(AMI + "util.AlwaysMoreItems").getMethod("getRecipeRegistry").invoke(null);
+                StringBuilder ins = new StringBuilder();
+                Object group = l0(layout).getClass().getMethod("getItemStacks").invoke(layout);
+                java.util.Map<?, ?> ings = (java.util.Map<?, ?>) Class.forName(AMI + "api.gui.GuiIngredientGroup").getMethod("getGuiIngredients").invoke(group);
+                for (Object g : ings.values()) {
+                    Class<?> gi = Class.forName(AMI + "gui.widget.ingredients.IGuiIngredient");
+                    if (!(Boolean) gi.getMethod("isInput").invoke(g)) continue;
+                    for (Object st : (List<?>) gi.getMethod("getAll").invoke(g)) if (st instanceof net.minecraft.item.ItemStack x) ins.append(x.itemId).append(':').append(x.getDamage()).append('x').append(x.count).append(' ');
+                }
+                err = " (" + (e == null ? "no error" : e.getClass().getSimpleName()) + "; screen " + container.getClass().getName() + "; needs " + ins + "; have iron ore " + count(mc, 15) + ")";
+            }
+            gui.getClass().getMethod("close").invoke(gui);
+            if (!moved) return "the + button refused (not there for this screen, or items missing)" + err;
+            if (craft) Class.forName("com.alexmcclellan.eebalance.ami.AutoCraft").getMethod("schedule", net.minecraft.client.Minecraft.class).invoke(null, mc);
+            return null;
+        } catch (Throwable t) {
+            return "failed: " + (t.getCause() != null ? t.getCause() : t);
+        }
+    }
+
+    private static Object l0(Object o) { return o; }
+
+    static int count(net.minecraft.client.Minecraft mc, int itemId) {
+        int n = 0;
+        for (net.minecraft.item.ItemStack s : mc.player.inventory.main) if (s != null && s.itemId == itemId) n += s.count;
+        return n;
+    }
+
+    /** Which screens have a "+" button for which recipe pages. */
+    static String transferTable() {
+        try {
+            Object reg = Class.forName(AMI + "util.AlwaysMoreItems").getMethod("getRecipeRegistry").invoke(null);
+            java.lang.reflect.Field f = reg.getClass().getDeclaredField("recipeTransferHandlers");
+            f.setAccessible(true);
+            Object table = f.get(reg);
+            // Guava's Table, through its public interface (the cell classes are private)
+            Class<?> tableApi = Class.forName("com.google.common.collect.Table"), cellApi = Class.forName("com.google.common.collect.Table$Cell");
+            java.util.Set<?> cells = (java.util.Set<?>) tableApi.getMethod("cellSet").invoke(table);
+            java.util.Map<String, java.util.List<String>> by = new java.util.TreeMap<>();
+            for (Object c : cells) {
+                Class<?> row = (Class<?>) cellApi.getMethod("getRowKey").invoke(c);
+                by.computeIfAbsent(row.getSimpleName(), k -> new ArrayList<>()).add((String) cellApi.getMethod("getColumnKey").invoke(c));
+            }
+            return by.toString();
+        } catch (Throwable t) {
+            return "couldn't read: " + t;
+        }
+    }
+
     /** Opens the viewer on one page over the current screen (the inventory). */
     static void show(String uid) throws Exception {
         Object overlay = Class.forName(AMI + "gui.screen.OverlayScreen").getField("INSTANCE").get(null);
