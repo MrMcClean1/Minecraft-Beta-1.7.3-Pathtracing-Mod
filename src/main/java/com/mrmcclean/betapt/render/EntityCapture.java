@@ -141,7 +141,13 @@ public final class EntityCapture {
         System.arraycopy(entFirst, 0, readyFirst, 0, entityCount);
         System.arraycopy(entCount, 0, readyCount, 0, entityCount);
         readyEntityCount = entityCount;
+        readyHand = 0;
+        for (int e = 0; e < entityCount; e++) if (entKey[e] == -1) readyHand = e + 1;
     }
+
+    private static int readyHand;
+    /** 1 + the first-person hand's index among the mobs handed to the tracer (upload), or 0 when it isn't traced. */
+    public static int handEntity() { return readyHand; }
 
     private static float entityBrightness = 1f;
     private static final FloatBuffer colorBuf = BufferUtils.createFloatBuffer(16);

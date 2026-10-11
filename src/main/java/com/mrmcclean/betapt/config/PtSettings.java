@@ -99,6 +99,7 @@ public final class PtSettings {
             pt.fxWaving = Boolean.parseBoolean(p.getProperty("fx.wavingPlants", Boolean.toString(pt.fxWaving)));
             pt.fxWaves = Boolean.parseBoolean(p.getProperty("fx.waterWaves", Boolean.toString(pt.fxWaves)));
             pt.darkNights = Boolean.parseBoolean(p.getProperty("nights.dark", Boolean.toString(pt.darkNights)));
+            pt.handCollide = Boolean.parseBoolean(p.getProperty("hand.collide", Boolean.toString(pt.handCollide)));
         } catch (Exception e) {
             BetaPT.LOGGER.error("Bad value in {}", file(), e);
         }
@@ -133,6 +134,7 @@ public final class PtSettings {
         p.setProperty("fx.wavingPlants", Boolean.toString(pt.fxWaving));
         p.setProperty("fx.waterWaves", Boolean.toString(pt.fxWaves));
         p.setProperty("nights.dark", Boolean.toString(pt.darkNights));
+        p.setProperty("hand.collide", Boolean.toString(pt.handCollide));
         return p;
     }
 
