@@ -740,7 +740,7 @@ public final class ModTest {
         report.append(RecipeViewerCheck.report());
         List<String[]> pages = new ArrayList<>();
         for (String[] p : RecipeViewerCheck.pages)
-            if (p[0].startsWith("eebalance.") || p[0].equals("minecraft.crafting") || p[0].startsWith("buildcraft")) pages.add(p);
+            if (p[0].startsWith("eebalance.") || !BetaPTConfig.modtestQuick && (p[0].equals("minecraft.crafting") || p[0].startsWith("buildcraft"))) pages.add(p);
         List<Step> s = new ArrayList<>();
         s.add(m -> { m.setScreen(new net.minecraft.client.gui.screen.ingame.InventoryScreen(m.player)); wait = 6; });
         s.add(m -> { hudShot = "recipes-inventory"; wait = 2; });
@@ -816,6 +816,44 @@ public final class ModTest {
             report.append("; an Extractor recipe there: ").append(ext == null ? "PROBLEM: moved (wrong machine)" : ext.startsWith("the + button refused") ? "refused, as it should be" : "PROBLEM: " + ext).append('\n');
             wait = 2;
         });
+        // a BuildCraft Quarry from raw materials, at the crafting table: its gears (diamond from gold from iron from
+        // stone from wooden), the sticks and the diamond pickaxe are all made first (Ctrl-click with parts missing)
+        final int[] quarry = {0, 0};
+        s.add(m -> {
+            m.setScreen(null);
+            for (int i = 0; i < 36; i++) m.player.inventory.main[i] = null;
+            for (net.minecraft.item.Item it : net.minecraft.item.Item.ITEMS)
+                if (it != null && it.getTranslationKey() != null && it.getTranslationKey().toLowerCase(Locale.ROOT).endsWith("quarry")) quarry[0] = it.id;
+            int[][] give = {{17, 4}, {4, 24}, {265, 24}, {266, 16}, {264, 11}, {331, 1}}; // logs, cobblestone, iron, gold, diamonds, redstone
+            for (int i = 0; i < give.length; i++) m.player.inventory.main[9 + i] = new ItemStack(give[i][0], give[i][1], 0);
+            m.player.openCraftingScreen(table[0], table[1], table[2]);
+            wait = 6;
+        });
+        s.add(m -> {
+            if (quarry[0] == 0) { report.append("  Quarry: not in this pack\n"); return; }
+            Object w = RecipeViewerCheck.craftingRecipeFor(quarry[0]);
+            quarry[1] = w == null ? -2 : RecipeViewerCheck.craftWithParts(m, w, true);
+            StringBuilder dbg = new StringBuilder();
+            for (net.minecraft.item.Item it : net.minecraft.item.Item.ITEMS) {
+                if (it == null || it.getTranslationKey() == null) continue;
+                String k = it.getTranslationKey().toLowerCase(Locale.ROOT);
+                if (k.endsWith("gear") || it.id == 280 || it.id == 278 || it.id == 5) {
+                    Object rw = RecipeViewerCheck.craftingRecipeFor(it.id);
+                    dbg.append(k).append('=').append(rw == null ? "norecipe" : RecipeViewerCheck.craftWithParts(m, rw, false) + "/" + rw.getClass().getSimpleName()).append(' ');
+                }
+            }
+            report.append("  [debug plans: ").append(dbg).append("]\n");
+            report.append("  crafting table, BuildCraft Quarry from logs, cobblestone, iron, gold, diamonds and redstone: ")
+                    .append(quarry[1] > 0 ? quarry[1] + " crafts planned" : quarry[1] == -2 ? "PROBLEM: no recipe found" : "PROBLEM: no plan (" + planFailure() + ")");
+            wait = 60; // one craft a tick
+        });
+        s.add(m -> {
+            if (quarry[0] == 0) return;
+            int got = RecipeViewerCheck.count(m, quarry[0]);
+            StringBuilder left = new StringBuilder();
+            for (ItemStack st : m.player.inventory.main) if (st != null && st.itemId != quarry[0]) left.append(st.itemId).append('x').append(st.count).append(' ');
+            report.append(got == 1 ? ", made" : ", PROBLEM: " + got + " quarries").append(" (left over: ").append(left.length() == 0 ? "nothing" : left.toString().trim()).append(")\n");
+        });
         s.add(m -> {
             m.setScreen(null);
             for (int i = 0; i < 36; i++) m.player.inventory.main[i] = saved[i];
@@ -842,6 +880,10 @@ public final class ModTest {
             }
         } catch (Throwable ignored) {}
         return null;
+    }
+
+    private static String planFailure() {
+        try { return String.valueOf(Class.forName("com.alexmcclellan.eebalance.ami.CraftPlanner").getField("lastFailure").get(null)); } catch (Throwable t) { return "?"; }
     }
 
     private static int extractorOutput() {

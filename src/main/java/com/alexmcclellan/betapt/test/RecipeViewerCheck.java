@@ -122,6 +122,34 @@ final class RecipeViewerCheck {
 
     private static Object l0(Object o) { return o; }
 
+    /** The first crafting recipe that makes this item, as the recipe viewer holds it (its wrapper), or null. */
+    static Object craftingRecipeFor(int itemId) {
+        try {
+            Object reg = Class.forName(AMI + "util.AlwaysMoreItems").getMethod("getRecipeRegistry").invoke(null);
+            Class<?> regApi = Class.forName(AMI + "api.RecipeRegistry"), catApi = Class.forName(AMI + "api.recipe.RecipeCategory");
+            List<?> cats = (List<?>) regApi.getMethod("getRecipeCategories", List.class).invoke(reg, List.of("minecraft.crafting"));
+            List<?> rs = (List<?>) regApi.getMethod("getRecipesWithOutput", catApi, net.minecraft.item.ItemStack.class).invoke(reg, cats.get(0), new net.minecraft.item.ItemStack(itemId, 1, 0));
+            for (Object r : rs) {
+                if (Class.forName(AMI + "api.recipe.wrapper.CraftingRecipeWrapper").isInstance(r)) return r;
+                Object h = regApi.getMethod("getRecipeHandler", Class.class).invoke(reg, r.getClass());
+                if (h != null) return Class.forName(AMI + "api.recipe.RecipeHandler").getMethod("getRecipeWrapper", Object.class).invoke(h, r);
+            }
+        } catch (Throwable ignored) {}
+        return null;
+    }
+
+    /** The pack's Ctrl-click with missing parts: how many crafts it plans, then starts them. -1: no pack mod. */
+    static int craftWithParts(net.minecraft.client.Minecraft mc, Object wrapper, boolean start) {
+        try {
+            Class<?> ac = Class.forName("com.alexmcclellan.eebalance.ami.AutoCraft");
+            int n = (Integer) ac.getMethod("craftsNeeded", net.minecraft.client.Minecraft.class, Object.class).invoke(null, mc, wrapper);
+            if (start && n > 0) ac.getMethod("craftWithParts", net.minecraft.client.Minecraft.class, Object.class).invoke(null, mc, wrapper);
+            return n;
+        } catch (Throwable t) {
+            return -1;
+        }
+    }
+
     static int count(net.minecraft.client.Minecraft mc, int itemId) {
         int n = 0;
         for (net.minecraft.item.ItemStack s : mc.player.inventory.main) if (s != null && s.itemId == itemId) n += s.count;
