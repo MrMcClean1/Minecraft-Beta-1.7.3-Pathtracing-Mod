@@ -8,7 +8,8 @@ RedPower, Equivalent Exchange, The Aether and the Twilight Forest with the path 
   (12.7 against 13.4 ms in the vanilla pack, 9.3 against 9.3 in the modpack). Next: time each part of the frame
   on the CPU (chunk hand-over, mobs, the OpenGL passes after the trace) to find it.
 - **The crack on IndustrialCraft blocks** while you break them shows coloured garbage. Beta draws that crack, not
-  the tracer, from the block's texture sheet; IndustrialCraft's sheet has placeholders where the crack should be.
+  the tracer, from the block's texture sheet, and IndustrialCraft's sheet has purple placeholder tiles where the
+  crack tiles would be, so it's likely Beta-side. Not confirmed yet.
   To confirm: break copper ore with the tracer off.
 - **Denoising in Vulkan.** Doing the temporal and spatial passes on the Vulkan side would cut the hand-off to one
   finished picture a frame.
