@@ -58,6 +58,7 @@ uniform int   uFrame;
 uniform int   uLightCount;
 uniform float uRain;
 uniform int   uDebugMask;
+uniform int   uHandEnt;      // 1 + the traced hand's mob index when blocks mustn't hide it (Hand collision: OFF), else 0
 uniform int   uEntityCount;  // mobs to test shadow and bounce rays against (0 = none)    // autotest cost probe: 1 = no sun shadow ray, 2 = no torch ray, 4 = no bounce, 8 = no sun ray from the bounce
 // "Look" slider (Beta-faithful <-> realistic), worked out on the CPU, see PathTracer.Look
 uniform float uAmbient;      // light floor everywhere (caves, nights)
@@ -214,12 +215,12 @@ vec4 skinTexel(vec4 meta, float layer, vec3 f, vec3 ln) {
     return texelFetch(uSkins, ivec3(px, int(layer)), 0);
 }
 
-bool traceEntities(vec3 o, vec3 d, inout float maxT, out vec3 n, out vec3 albedo, out uint entHit) {
+bool traceEntitiesIn(vec3 o, vec3 d, int eFrom, int eTo, inout float maxT, out vec3 n, out vec3 albedo, out uint entHit) {
     bool any = false;
     entHit = 0u;
     n = vec3(0, 1, 0); albedo = vec3(0.5);
     vec3 invD = 1.0 / d;
-    for (int e = 0; e < uEntityCount; e++) {
+    for (int e = eFrom; e < eTo; e++) {
         vec4 lo = ent[e * 2], hi = ent[e * 2 + 1];
         vec3 t0 = (lo.xyz - o) * invD, t1 = (hi.xyz - o) * invD;
         vec3 tn = min(t0, t1), tf = max(t0, t1);
@@ -279,6 +280,10 @@ bool traceEntities(vec3 o, vec3 d, inout float maxT, out vec3 n, out vec3 albedo
         }
     }
     return any;
+}
+
+bool traceEntities(vec3 o, vec3 d, inout float maxT, out vec3 n, out vec3 albedo, out uint entHit) {
+    return traceEntitiesIn(o, d, 0, uEntityCount, maxT, n, albedo, entHit);
 }
 
 // o: ray origin relative to uCamBlock. Walks up to maxT blocks.
@@ -498,6 +503,18 @@ Hit trace(vec3 o, vec3 d, float maxT, bool primary) {
             // The block walk ran first and may have passed through water or ice *behind* the mob;
             // that surface isn't in front of the mob, so it mustn't tint it.
             if (firstClearT > tm) { h.water = false; h.transmit = vec3(1.0); }
+        }
+    }
+    // Hand collision OFF: a camera ray sees the traced hand even where a block is nearer (standing against a wall,
+    // the hand reaches into it; Beta draws it on top). It's lit from just in front of that block, where the
+    // light reaching the hand comes from, not from inside it.
+    if (primary && uHandEnt > 0 && uHandEnt <= uEntityCount && h.ent != uint(uHandEnt)) {
+        float tw = h.hit ? h.t : maxT, th = 3.0;
+        vec3 hn, ha;
+        uint hh;
+        if (traceEntitiesIn(o, d, uHandEnt - 1, uHandEnt, th, hn, ha, hh) && th > tw) {
+            h.hit = true; h.t = max(tw - 0.02, 1e-3); h.n = hn; h.albedo = ha; h.id = 0u; h.glow = 0.0; h.ent = hh;
+            h.water = false; h.transmit = vec3(1.0); h.glass = false;
         }
     }
     return h;
