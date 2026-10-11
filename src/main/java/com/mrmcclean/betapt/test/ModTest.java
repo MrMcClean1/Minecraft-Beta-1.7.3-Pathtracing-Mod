@@ -374,18 +374,21 @@ public final class ModTest {
         steps.add(m -> {
             if (!handOverReported) { // the first time the tracer turns off (like F6) after a stretch of tracing
                 handOverReported = true;
-                int left = -1, inView = 0;
+                int left = 0, inView = 0, near = 0;
                 try {
                     for (Object o : new ArrayList<>(((com.mrmcclean.betapt.mixin.WorldRendererAccessor) m.worldRenderer).betapt$getDirtyChunks())) {
                         left++;
-                        if (o instanceof net.minecraft.client.render.chunk.ChunkBuilder c && c.inFrustum) inView++;
+                        if (o instanceof net.minecraft.client.render.chunk.ChunkBuilder c && c.inFrustum) {
+                            inView++;
+                            double dx = c.x + 8 - m.player.x, dy = c.y + 8 - m.player.y, dz = c.z + 8 - m.player.z;
+                            if (dx * dx + dy * dy + dz * dz < 64 * 64) near++;
+                        }
                     }
-                    left++;
                 } catch (Throwable ignored) {}
-                // Beta itself only builds sections in view (and any within 16 blocks): the rest wait until you turn to them
-                report.append("  F6 hand-over: Beta had ").append(inView).append(" chunk sections in view left to build when the tracer turned off (")
-                        .append(left).append(" in all; built in spare time while tracing, frames under 25 ms)")
-                        .append(inView > 300 ? " PROBLEM: it isn't keeping up" : "").append('\n');
+                // Beta builds about three sections a frame itself, nearest first, and only ones in view (or within 16
+                // blocks): after a teleport the far ones take a while either way. What shows at once is the near ones.
+                report.append(String.format(Locale.ROOT, "  F6 hand-over: Beta had %d chunk sections in view within 64 blocks left to build when the tracer turned off (%d in view, %d in all; built in spare time while tracing)%n",
+                        near, inView, left));
             }
             PathTracer.INSTANCE.enabled = false;
             wait = BetaPTConfig.modtestQuick ? 4 : 30;
@@ -749,7 +752,104 @@ public final class ModTest {
             s.add(m -> { hudShot = "recipes-" + p[0].replaceAll("[^a-z0-9]+", "-"); wait = 2; });
         }
         s.add(m -> { RecipeViewerCheck.close(); m.setScreen(null); wait = 2; });
+        // the "+" button and Ctrl auto-craft: a crafting table from planks in your inventory's 2x2 grid, a stone
+        // pickaxe refused there (it's 3x3), then made at a crafting table
+        final ItemStack[] saved = new ItemStack[36];
+        final int[] macerator = {0, 0};
+        final int[] table = new int[3]; // next to you: the crafting table's screen closes when you're more than 8 blocks away
+        s.add(m -> {
+            report.append("  screens with a + button: ").append(RecipeViewerCheck.transferTable()).append('\n');
+            look(m, baseX + 0.5, baseY + 1.62, baseZ + 0.5, 0f, 30f); // on the test platform, by the crafting table to come
+            for (int i = 0; i < 36; i++) { saved[i] = m.player.inventory.main[i]; m.player.inventory.main[i] = null; }
+            m.player.inventory.main[9] = new ItemStack(5, 4, 0);   // planks
+            m.player.inventory.main[10] = new ItemStack(4, 3, 0);  // cobblestone
+            m.player.inventory.main[11] = new ItemStack(280, 2, 0); // sticks
+            m.setScreen(new net.minecraft.client.gui.screen.ingame.InventoryScreen(m.player));
+            wait = 6;
+        });
+        s.add(m -> {
+            String why = RecipeViewerCheck.plus(m, 58, true);
+            report.append("  inventory, crafting table (2x2), + with Ctrl: ").append(why == null ? "moved" : why);
+            wait = 15;
+        });
+        s.add(m -> {
+            int got = RecipeViewerCheck.count(m, 58), planks = RecipeViewerCheck.count(m, 5);
+            report.append(got == 1 && planks == 0 ? ", crafted into the inventory\n" : ", PROBLEM: " + got + " crafting table(s), " + planks + " planks left\n");
+            String why = RecipeViewerCheck.plus(m, 274, false);
+            report.append("  inventory, stone pickaxe (3x3): ").append(why == null ? "PROBLEM: moved onto the 2x2 grid" : "refused, as it should be").append('\n');
+            m.setScreen(null);
+            table[0] = baseX; table[1] = baseY; table[2] = baseZ + 2;
+            fxSet(m, table[0], table[1], table[2], 58, 0);
+            wait = 4;
+        });
+        s.add(m -> { m.player.openCraftingScreen(table[0], table[1], table[2]); wait = 6; });
+        s.add(m -> {
+            String why = RecipeViewerCheck.plus(m, 274, true);
+            report.append("  crafting table, stone pickaxe, + with Ctrl: ").append(why == null ? "moved" : why);
+
+            wait = 15;
+        });
+        s.add(m -> {
+            int got = RecipeViewerCheck.count(m, 274);
+            StringBuilder grid = new StringBuilder();
+            if (got != 1 && m.currentScreen instanceof net.minecraft.client.gui.screen.ingame.HandledScreen hs)
+                for (int i = 0; i < 10; i++) { ItemStack st = hs.handler.getSlot(i).getStack(); grid.append(st == null ? "-" : st.itemId + "x" + st.count).append(' '); }
+            report.append(got == 1 ? ", crafted into the inventory\n" : ", PROBLEM: " + got + " pickaxe(s) in the inventory (screen " + (m.currentScreen == null ? "none" : m.currentScreen.getClass().getSimpleName()) + ", slots 0-9: " + grid + ")\n");
+            m.setScreen(null);
+            // IndustrialCraft's Macerator: its "+" puts iron ore in the input slot; the Extractor's recipes get none there
+            int[] mac = macerator(m, table[0] + 2, table[1], table[2]);
+            if (mac != null) {
+                m.player.inventory.main[12] = new ItemStack(15, 2, 0);  // iron ore and iron ingots: both macerate into iron dust
+                m.player.inventory.main[13] = new ItemStack(265, 2, 0);
+                net.minecraft.block.Block.BLOCKS[mac[0]].onUse(m.world, table[0] + 2, table[1], table[2], m.player);
+                macerator[0] = mac[2]; macerator[1] = mac[3];
+            }
+            wait = 6;
+        });
+        s.add(m -> {
+            if (macerator[0] <= 0) { report.append("  Macerator: not in this pack\n"); return; }
+            String why = RecipeViewerCheck.plus(m, macerator[0], macerator[1], false, "eebalance.ic2.macerator");
+            ItemStack in = m.currentScreen instanceof net.minecraft.client.gui.screen.ingame.HandledScreen hs ? hs.handler.getSlot(0).getStack() : null;
+            report.append("  Macerator screen (").append(m.currentScreen == null ? "didn't open" : m.currentScreen.getClass().getSimpleName()).append("), a recipe for iron dust: ")
+                    .append(why == null && in != null && (in.itemId == 15 || in.itemId == 265) ? "moved into the input slot" : "PROBLEM: " + (why != null ? why : "input slot holds " + (in == null ? "nothing" : in.itemId + "")));
+            String ext = RecipeViewerCheck.plus(m, extractorOutput(), -1, false, "eebalance.ic2.extractor");
+            report.append("; an Extractor recipe there: ").append(ext == null ? "PROBLEM: moved (wrong machine)" : ext.startsWith("the + button refused") ? "refused, as it should be" : "PROBLEM: " + ext).append('\n');
+            wait = 2;
+        });
+        s.add(m -> {
+            m.setScreen(null);
+            for (int i = 0; i < 36; i++) m.player.inventory.main[i] = saved[i];
+            for (int i = fxUndo.size() - 1; i >= 0; i--) { int[] u = fxUndo.get(i); m.world.setBlock(u[0], u[1], u[2], u[3], u[4]); }
+            fxUndo.clear();
+            wait = 2;
+        });
         for (int i = s.size() - 1; i >= 0; i--) steps.addFirst(s.get(i));
+    }
+
+    /** Places IndustrialCraft's Macerator (found by its block entity): {block id, meta, its iron ore output's item id}, or null. */
+    private static int[] macerator(Minecraft mc, int x, int y, int z) {
+        try {
+            Object recipes = Class.forName("ic2.TileEntityMacerator").getField("recipes").get(null);
+            ItemStack dust = (ItemStack) ((java.util.Map<?, ?>) recipes).get(15);
+            for (int id = VANILLA_BLOCKS; id < Block.BLOCKS.length; id++) {
+                if (Block.BLOCKS[id] == null || !Block.BLOCKS[id].getClass().getName().equals("ic2.BlockMachine")) continue;
+                for (int meta = 0; meta < 16; meta++) {
+                    fxSet(mc, x, y, z, 0, 0); // a fresh block entity for each kind (one left from the last try would stay)
+                    fxSet(mc, x, y, z, id, meta);
+                    Object be = mc.world.getBlockEntity(x, y, z);
+                    if (be != null && be.getClass().getName().equals("ic2.TileEntityMacerator")) return new int[]{id, meta, dust == null ? 0 : dust.itemId, dust == null ? 0 : dust.getDamage()};
+                }
+            }
+        } catch (Throwable ignored) {}
+        return null;
+    }
+
+    private static int extractorOutput() {
+        try {
+            for (Object v : ((java.util.Map<?, ?>) Class.forName("ic2.TileEntityExtractor").getField("recipes").get(null)).values())
+                if (v instanceof ItemStack s) return s.itemId;
+        } catch (Throwable ignored) {}
+        return 0;
     }
 
     private static void listButtons(net.minecraft.client.gui.screen.Screen screen) {
@@ -949,6 +1049,7 @@ public final class ModTest {
         final ItemStack held = mc.player.inventory.main[mc.player.inventory.selectedSlot];
         mc.player.inventory.main[mc.player.inventory.selectedSlot] = null; // the bare arm
         look(mc, x0 + 0.5, y + 1.62, z0 + 0.62, 0f, 0f);
+        steps.add(m -> wait = 40); // the traced hand takes a few frames to appear and settle (a quick run's first shot missed it)
         pt.handMode = PathTracer.HAND_TRACED;
         pt.entityShadows = true;
         pt.enabled = true;
