@@ -264,7 +264,13 @@ public final class ModTest {
         steps.add(m -> partStart = System.nanoTime());
         // the overworld where you are: how fast your normal view runs (Leaves: Fancy), both tracers
         if (part("overworld")) {
-            steps.add(m -> report.append("\nOverworld (your spot, your settings, Leaves: Fancy)\n"));
+            steps.add(m -> {
+                report.append("\nOverworld (your spot, your settings, Leaves: Fancy)\n");
+                PathTracer t = PathTracer.INSTANCE; // what the timings ran with, so runs can be compared
+                report.append(String.format(Locale.ROOT, "  settings: render scale %.0f%%%s, bounces %d, reflections %d, effects %d, Look %.0f%%%n",
+                        t.renderScale * 100, t.upscaler == PathTracer.UPSCALER_OFF ? " (not used: Upscaler off renders every pixel)" : "",
+                        t.bounces, t.reflections, t.effects(), t.realism * 100));
+            });
             steps.add(m -> { look(m, startPos[0], startPos[1], startPos[2], (float) startPos[3], 8f); wait = 10; }); // level, where you stood
             steps.add(m -> { PathTracer.INSTANCE.fastLeaves = false; timing(m, "overworld Vulkan", true, false, "overworld-vk", true); });
             steps.add(m -> timing(m, "overworld OpenGL", false, false, "overworld-gl", false));
@@ -391,6 +397,7 @@ public final class ModTest {
         steps.add(m -> {
             if (PathTracer.INSTANCE.vkActive) { shotKey = "T"; shot(m, name + "-torches-vk", ids, 2, false); shotKey = null; }
             for (long[] t : torches) { m.world.setBlock((int) t[0], baseY, (int) t[1], 0); layout.remove(cell((int) t[0], baseY, (int) t[1])); }
+            m.particleManager.setWorld(m.world); // the torches' flames and smoke, so they don't drift into the next page's shots
         });
     }
 
@@ -443,7 +450,7 @@ public final class ModTest {
             try {
                 mc.world.setBlock(x, baseY, z, id, 0);
                 layout.put(cell(x, baseY, z), id);
-                if (mc.world.getBlockId(x, baseY, z) != id) placeProblems.add(id + " " + name(id) + ": doesn't stay placed");
+                if (mc.world.getBlockId(x, baseY, z) != id) { placeProblems.add(id + " " + name(id) + ": doesn't stay placed"); vanished.add(id); }
             } catch (Throwable t) {
                 placeProblems.add(id + " " + name(id) + ": placing it threw " + t);
             }
@@ -600,6 +607,10 @@ public final class ModTest {
             if (vanished.contains(id)) continue;
             double[][] m = e.getValue();
             double dGl = chromaDistance(m[0], m[1]), dVk = chromaDistance(m[0], m[2]);
+            // colour with brightness divided out means little on a nearly black block (BuildCraft's void pipes and
+            // tables): a few levels of grey swing it a lot. Below brightness 60 it counts for less, down to none at 0
+            double dark = Math.min(1.0, m[0][4] / 60.0);
+            dGl *= dark; dVk *= dark;
             boolean flatGl = m[0][3] > 12 && m[1][3] < m[0][3] * 0.25, flatVk = m[0][3] > 12 && m[2][3] < m[0][3] * 0.25;
             String verdict = id < VANILLA_BLOCKS ? "" : (dGl > bar || flatGl ? "GL looks wrong " : "") + (dVk > bar || flatVk ? "VK looks wrong" : "");
             double[][] lit = measured.get("T" + id); // with a torch beside it: darker than without means a bug
