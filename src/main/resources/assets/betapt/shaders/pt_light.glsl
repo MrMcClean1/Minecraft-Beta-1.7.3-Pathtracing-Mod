@@ -329,15 +329,12 @@ void main() {
     // every new call site makes the shader much bigger (slower to build, more registers): one site for all.
     //   wet surfaces: is the spot open to the sky?  snow sparkle: does a glinting texel see the sun?
     //   god rays: which of 4 points along the camera ray see the sun?
-    vec3 fxO[11], fxD[11];
-    float fxT[11];
-    bool fxHit[11];
+    // No arrays of rays: they cost registers for every pixel (11 of them made every frame 30-60% slower on an RX
+    // 7900 XT). Each ray is worked out inside the loop from a few values, and the answers are bits in fxHits.
     int fxN = 0, iWet = -1, iSpark = -1, iGod = -1, godN = 0;
-    float sparkle = 0.0, godEnd = 0.0;
+    float sparkle = 0.0, godEnd = 0.0, jit = 0.0;
     vec3 hp = uCamFrac + d * h.t, hn = dot(h.n, d) > 0.0 ? -h.n : h.n;
-    if (h.hit && fxOn(FX_WET) && uWet > 0.01 && h.ent == 0u && wettable(h.id)) {
-        iWet = fxN; fxO[fxN] = hp + hn * 1e-3; fxD[fxN] = vec3(0.0, 1.0, 0.0); fxT[fxN] = 128.0; fxN++;
-    }
+    if (h.hit && fxOn(FX_WET) && uWet > 0.01 && h.ent == 0u && wettable(h.id)) { iWet = fxN; fxN++; }
     if (h.hit && fxOn(FX_SPARKLE) && (h.id == 78u || h.id == 79u || h.id == 80u) && hn.y > 0.5 && uSunDir.y > 0.02) {
         // a few texels of snow and ice, each its own slightly tilted mirror
         ivec3 sc = ivec3(floor((hp + vec3(uCamBlock)) * 16.0));
@@ -345,7 +342,7 @@ void main() {
         if ((hs & 255u) < 16u) {
             vec3 jn = normalize(hn + vec3(float((hs >> 8) & 255u) / 127.5 - 1.0, 0.0, float((hs >> 16) & 255u) / 127.5 - 1.0) * 0.45);
             sparkle = pow(max(dot(reflect(d, jn), uSunDir), 0.0), 150.0);
-            if (sparkle > 0.02) { iSpark = fxN; fxO[fxN] = hp + hn * 1e-3; fxD[fxN] = uSunDir; fxT[fxN] = 128.0; fxN++; }
+            if (sparkle > 0.02) { iSpark = fxN; fxN++; }
         }
     }
     if (fxOn(FX_GODRAYS) && uSunDir.y > 0.02) {
@@ -353,26 +350,23 @@ void main() {
         float cs = dot(d, uSunDir);
         godN = cs > 0.5 ? 4 : cs > 0.0 ? 2 : 1;
         godEnd = min(h.hit ? h.t : uMaxDist, 40.0);
-        float jit = rnd();
-        iGod = fxN;
-        for (int i = 0; i < godN; i++) { fxO[fxN] = uCamFrac + d * (godEnd * (float(i) + jit) / float(godN)); fxD[fxN] = uSunDir; fxT[fxN] = 64.0; fxN++; }
+        jit = rnd();
+        iGod = fxN; fxN += godN;
     }
-    // the first see-through surface the camera ray went through (water, ice, an Aether cloud): is it under open sky,
-    // does it see the sun, and does it see the brightest light block near it? (A shadow ray called anywhere else
-    // in main() turned these surfaces black: one call site for every extra ray.)
+    // the first see-through surface the camera ray went through (water, ice, an Aether cloud): is it under open sky
+    // (three rays: up, and up at 45 degrees toward the camera and away from it), does it see the sun, and does it see
+    // the brightest light block near it? (A shadow ray called anywhere else in main() turned these surfaces black:
+    // one call site for every extra ray.)
     int iWSky = -1, iWSun = -1, iWTorch = -1;
-    vec3 wsn = vec3(0.0, 1.0, 0.0), wTorch = vec3(0.0);
+    vec3 wsn = vec3(0.0, 1.0, 0.0), wsp = vec3(0.0), wTorch = vec3(0.0), wTorchL = vec3(0.0, 1.0, 0.0);
+    vec2 hz = vec2(0.0, 1.0);
+    float wTorchT = 0.0;
     if (h.water) {
         wsn = dot(h.waterN, d) > 0.0 ? -h.waterN : h.waterN;
-        vec3 wsp = uCamFrac + d * h.waterT + wsn * 1e-3;
-        // three sky rays: straight up, and up at 45 degrees toward the camera and away from it (water under a roof
-        // that's open at the side still sees some sky; water in a cave sees none)
-        vec2 hz = normalize(vec2(d.x, d.z) + vec2(1e-5));
-        iWSky = fxN;
-        fxO[fxN] = wsp; fxD[fxN] = vec3(0.0, 1.0, 0.0); fxT[fxN] = 128.0; fxN++;
-        fxO[fxN] = wsp; fxD[fxN] = normalize(vec3(-hz.x, 1.0, -hz.y)); fxT[fxN] = 64.0; fxN++;
-        fxO[fxN] = wsp; fxD[fxN] = normalize(vec3(hz.x, 1.0, hz.y)); fxT[fxN] = 64.0; fxN++;
-        if (uSunDir.y > 0.0 && dot(wsn, uSunDir) > 0.0) { iWSun = fxN; fxO[fxN] = wsp; fxD[fxN] = uSunDir; fxT[fxN] = 128.0; fxN++; }
+        wsp = uCamFrac + d * h.waterT + wsn * 1e-3;
+        hz = normalize(vec2(d.x, d.z) + vec2(1e-5));
+        iWSky = fxN; fxN += 3;
+        if (uSunDir.y > 0.0 && dot(wsn, uSunDir) > 0.0) { iWSun = fxN; fxN++; }
         int bk = -1; float bw = 0.0;
         for (int k = 0; k < min(uLightCount, 16); k++) {
             vec3 toL = lights[k].xyz + vec3(0.5, 0.45, 0.5) - wsp;
@@ -383,15 +377,28 @@ void main() {
         if (bk >= 0 && bw > 0.004) {
             vec3 toL = lights[bk].xyz + vec3(0.5, 0.45, 0.5) - wsp;
             float dist = length(toL);
-            vec3 l = toL / dist;
-            wTorch = emission(uint(lights[bk].w)) * max(dot(wsn, l), 0.0) / (max(dist * dist, 0.25) + 1.0);
-            iWTorch = fxN; fxO[fxN] = wsp; fxD[fxN] = l; fxT[fxN] = max(dist - 0.6, 0.0); fxN++;
+            wTorchL = toL / dist;
+            wTorchT = max(dist - 0.6, 0.0);
+            wTorch = emission(uint(lights[bk].w)) * max(dot(wsn, wTorchL), 0.0) / (max(dist * dist, 0.25) + 1.0);
+            iWTorch = fxN; fxN++;
         }
     }
     // wet sky check, sparkle and god rays see leaves as solid blocks; the see-through surface's rays (from iWSky on)
     // see Fancy leaves, so water under a tree isn't taken for water in a cave
-    int leafSolidUntil = iWSky >= 0 ? iWSky : fxN;
-    for (int i = 0; i < fxN; i++) { gSolidLeaves = i < leafSolidUntil; fxHit[i] = traceShadow(fxO[i], fxD[i], fxT[i]).hit; }
+    uint fxHits = 0u;
+    for (int i = 0; i < fxN; i++) {
+        vec3 ro = wsp, rd = uSunDir;
+        float rt = 128.0;
+        if (i == iWet) { ro = hp + hn * 1e-3; rd = vec3(0.0, 1.0, 0.0); }
+        else if (i == iSpark) { ro = hp + hn * 1e-3; }
+        else if (iGod >= 0 && i >= iGod && i < iGod + godN) { ro = uCamFrac + d * (godEnd * (float(i - iGod) + jit) / float(godN)); rt = 64.0; }
+        else if (i == iWSky) rd = vec3(0.0, 1.0, 0.0);
+        else if (i == iWSky + 1) { rd = normalize(vec3(-hz.x, 1.0, -hz.y)); rt = 64.0; }
+        else if (i == iWSky + 2) { rd = normalize(vec3(hz.x, 1.0, hz.y)); rt = 64.0; }
+        else if (i == iWTorch) { rd = wTorchL; rt = wTorchT; }
+        gSolidLeaves = iWSky < 0 || i < iWSky;
+        if (traceShadow(ro, rd, rt).hit) fxHits |= 1u << uint(i);
+    }
     gSolidLeaves = false;
     vec3 light = vec3(0.0), albedo = vec3(0.0), extra = vec3(0.0);
     vec4 geom = vec4(0.0, 0.0, 0.0, 0.0);
@@ -425,7 +432,7 @@ void main() {
         // flat ground gathers puddles (smooth noise over the world) that reflect like still water.
         float wet = 0.0, puddle = 0.0;
         if (iWet >= 0) {
-            if (!fxHit[iWet]) {
+            if ((fxHits & (1u << uint(iWet))) == 0u) {
                 wet = uWet * (gn.y > 0.7 ? 1.0 : 0.45);
                 if (gn.y > 0.9) {
                     vec2 wxz = p.xz + vec2(uCamBlock.xz);
@@ -457,7 +464,7 @@ void main() {
         extra = (emit + pbrGlow) * h.transmit;
 
         // Effects: snow sparkle: a glinting texel that sees the sun, drawn sharp on top
-        if (iSpark >= 0 && !fxHit[iSpark]) extra += sunLight() * sparkle * 8.0 * h.transmit;
+        if (iSpark >= 0 && (fxHits & (1u << uint(iSpark))) == 0u) extra += sunLight() * sparkle * 8.0 * h.transmit;
 
         // M9 reflections (Reflections setting: 1 = water and glass, 2 = also metals, diamond, obsidian;
         // a LabPBR pack's surfaces count as 1)
@@ -503,10 +510,10 @@ void main() {
         float faceShade = sn.y > 0.5 ? 1.0 : sn.y < -0.5 ? 0.5 : abs(sn.z) > 0.5 ? 0.8 : 0.6;
         // sky light only where the sky is open above it (water in a cave used to glow with it), the sun only where
         // it reaches, and the nearest bright light block (its ray from the batch above)
-        float open = iWSky < 0 ? 3.0 : (fxHit[iWSky] ? 0.0 : 1.0) + (fxHit[iWSky + 1] ? 0.0 : 1.0) + (fxHit[iWSky + 2] ? 0.0 : 1.0);
+        float open = iWSky < 0 ? 3.0 : 3.0 - float(bitCount((fxHits >> uint(iWSky)) & 7u));
         float skyVis = open < 0.5 ? 0.03 : mix(0.15, 1.0, open * open / 9.0);
-        vec3 sunW = iWSun >= 0 && !fxHit[iWSun] ? sunLight() * dot(sn, uSunDir) : vec3(0.0);
-        vec3 torch = iWTorch >= 0 && !fxHit[iWTorch] ? wTorch : vec3(0.0);
+        vec3 sunW = iWSun >= 0 && (fxHits & (1u << uint(iWSun))) == 0u ? sunLight() * dot(sn, uSunDir) : vec3(0.0);
+        vec3 torch = iWTorch >= 0 && (fxHits & (1u << uint(iWTorch))) == 0u ? wTorch : vec3(0.0);
         vec3 surf = h.waterColor * (skyRadiance(vec3(0, 1, 0)) * (0.25 + 0.75 * uDaylight) * faceShade * skyVis
                                     + sunW + torch) * 0.26;
         // (Beta's water texture is nearly pure blue; any brighter and the blue channel
@@ -545,7 +552,7 @@ void main() {
     // directly, scaled to the sky's display brightness)
     if (iGod >= 0) {
         float vis = 0.0;
-        for (int i = 0; i < godN; i++) if (!fxHit[iGod + i]) vis += 1.0 - uCloudShadow * cloudCover(fxO[iGod + i], uSunDir);
+        for (int i = 0; i < godN; i++) if ((fxHits & (1u << uint(iGod + i))) == 0u) vis += 1.0 - uCloudShadow * cloudCover(uCamFrac + d * (godEnd * (float(i) + jit) / float(godN)), uSunDir);
         vec3 rays = godRays(d, godEnd, vis / float(godN));
         if (h.hit) light += rays / max(albedo, vec3(0.05));
         else skyFog.rgb += rays * 0.35;
