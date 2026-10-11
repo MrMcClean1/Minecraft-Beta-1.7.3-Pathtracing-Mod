@@ -18,7 +18,17 @@ final class SingleBlockView implements BlockView {
         return x == 0 && y == 64 && z == 0;
     }
 
-    @Override public int getBlockId(int x, int y, int z) { return isTheBlock(x, y, z) ? id : 0; }
+    /** Blocks around the one block, for ChestLooks (a wall behind a chest, the other half of a double chest). */
+    private final java.util.Map<Long, Integer> around = new java.util.HashMap<>();
+
+    private static long key(int x, int y, int z) { return ((long) x & 0xFFFFF) << 40 | ((long) y & 0xFFFFF) << 20 | (long) z & 0xFFFFF; }
+    void put(int x, int y, int z, int block) { around.put(key(x, y, z), block); }
+    void clearAround() { around.clear(); }
+
+    @Override public int getBlockId(int x, int y, int z) {
+        if (isTheBlock(x, y, z)) return id;
+        return around.isEmpty() ? 0 : around.getOrDefault(key(x, y, z), 0);
+    }
     private final java.util.Map<Integer, BlockEntity> entities = new java.util.HashMap<>();
 
     /**

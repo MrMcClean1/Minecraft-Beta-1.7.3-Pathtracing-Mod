@@ -418,12 +418,14 @@ public final class StationCompat {
     /**
      * The chunk's blocks in Beta's layout (index x << 11 | z << 7 | y, metadata as nibbles).
      * IDs up to MAX_ID - 1 (StationAPI's modded blocks are 256 and up); anything higher shows as stone.
+     * A chest's metadata is the way it looks (ChestLooks): Beta works that out from its neighbours.
      */
     public static void read(Chunk c, short[] ids, byte[] meta) {
         if (legacy(c)) {
             byte[] b = c.blocks;
             for (int i = 0; i < 32768; i++) ids[i] = (short) (b[i] & 255);
             System.arraycopy(c.meta.bytes, 0, meta, 0, 16384);
+            ChestLooks.mark(c, ids, meta);
             return;
         }
         long t0 = System.nanoTime();
@@ -440,6 +442,7 @@ public final class StationCompat {
                         meta[i >> 1] |= (byte) ((i & 1) == 0 ? m : m << 4);
                     }
                 }
+        ChestLooks.mark(c, ids, meta);
         readNanos += System.nanoTime() - t0;
         if (++reads == 256) BetaPT.LOGGER.info("StationAPI: reading a chunk takes {} ms on average", String.format("%.2f", readNanos / 256 / 1e6));
     }
