@@ -821,7 +821,7 @@ public final class VkLive extends VkBase {
                 VkTransformMatrixKHR m = inst.transform();
                 for (int k = 0; k < 12; k++) m.matrix(k, 0f);
                 m.matrix(0, 1f); m.matrix(5, 1f); m.matrix(10, 1f);
-                inst.instanceCustomIndex(MOB_INDEX).mask(1).instanceShaderBindingTableRecordOffset(0)
+                inst.instanceCustomIndex(MOB_INDEX).mask(1 | 4).instanceShaderBindingTableRecordOffset(0) // mask: solid 1, mobs only 4 (the hand check)
                         .flags(VK_GEOMETRY_INSTANCE_TRIANGLE_FACING_CULL_DISABLE_BIT_KHR).accelerationStructureReference(mobBlasAddr);
                 n++;
             }

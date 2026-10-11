@@ -1,17 +1,19 @@
 #!/usr/bin/env python3
 """Builds the two GitHub releases into C:\\MinecraftBetaRaytracing\\release\\<version>\\ (not in git).
 
-  Beta PT <version> (the mod)
-    betapt-<version>.jar             the mod on its own (Babric, Beta 1.7.3)
-    BetaPT-<version>-MultiMC.zip     a ready MultiMC instance: Babric + the mod
-  Beta PT Modpack <version>
-    BetaPT-Modpack-<version>-MultiMC.zip   MultiMC instance with the openly licensed mods bundled (CREDITS.md,
-                                           licences inside each jar). The classic mods (IndustrialCraft 2,
-                                           BuildCraft, RedPower, Equivalent Exchange, Twilight Forest) have no
-                                           clear licence to re-share, so MultiMC downloads them from the Internet
-                                           Archive before the first launch (get-classic-mods.ps1).
-    BetaPT-Modpack-Server-<version>.tar.gz Babric server with the open mods; Mojang's server jar and RedPower's
-                                           server files are downloaded on first start.
+  Beta PT <version> (the mod repo's release)
+    betapt-<version>.jar         the mod on its own (Babric, Beta 1.7.3)
+    BetaPT.zip                   the vanilla pack: a ready Prism Launcher / MultiMC instance, Babric + the mod
+  Beta PT Modpack <version> (the modpack repo's release)
+    BetaPT-Modpack.zip           Prism Launcher / MultiMC instance with the openly licensed mods bundled (CREDITS.md,
+                                 licences inside each jar). The classic mods (IndustrialCraft 2, RedPower,
+                                 Equivalent Exchange, Twilight Forest) have no clear licence to re-share, so the
+                                 launcher downloads them from the Internet Archive before the first launch
+                                 (get-classic-mods.jar, any OS, checks each file's SHA-1).
+    BetaPT-Modpack-Server.tar.gz Babric server with the open mods; Mojang's server jar and RedPower's server files
+                                 are downloaded on first start.
+The pack files have no version in their names, so .../releases/latest/download/<file> always gets the newest
+(Prism Launcher: Add Instance, Import, paste that link). Each instance's name and notes carry the version.
 Usage: release.py <betapt jar> <version> <Beta PT Dev instance folder>"""
 import io, json, os, re, shutil, sys, tarfile, zipfile
 
@@ -76,43 +78,84 @@ def add_dir(z, src, arc):
             p = os.path.join(d, f)
             z.write(p, os.path.join(arc, os.path.relpath(p, src)))
 
-def instance_zip(path, folder, cfg, mods, extra):
+def patch_for_release(name, text, java):
+    """The dev instance's component patches, made fit for anyone: the window size comes from the launcher (the dev
+    instance asks for 2560x1440), and the Java versions it may run on are the ones the pack needs, so Prism Launcher
+    picks (or downloads, Mojang's java-runtime-delta is Java 21) the right one by itself."""
+    if name == "babric.json":
+        text = re.sub(r" --width \d+ --height \d+", "", text)
+    if name == "net.minecraft.json":
+        m = json.loads(text)
+        m["compatibleJavaMajors"] = java
+        m["compatibleJavaName"] = "java-runtime-delta"
+        text = json.dumps(m, indent=4) + "\n"
+    return text
+
+def instance_zip(path, folder, cfg, mods, extra, java):
     with zipfile.ZipFile(path, "w", zipfile.ZIP_DEFLATED) as z:
         z.writestr(f"{folder}/instance.cfg", cfg)
         z.write(os.path.join(dev, "mmc-pack.json"), f"{folder}/mmc-pack.json")
-        add_dir(z, os.path.join(dev, "patches"), f"{folder}/patches")
+        pdir = os.path.join(dev, "patches")
+        for f in sorted(os.listdir(pdir)):
+            z.writestr(f"{folder}/patches/{f}", patch_for_release(f, open(os.path.join(pdir, f), encoding="utf-8").read(), java))
         z.writestr(f"{folder}/.minecraft/config/betapt.properties", "# Beta Path Tracer settings\nenabled=true\nborderless=false\nautotest=false\n")
         z.write(jar, f"{folder}/.minecraft/mods/betapt.jar")
         for m in mods: z.write(m, f"{folder}/.minecraft/mods/{os.path.basename(m)}")
-        for arc, data in extra.items(): z.writestr(f"{folder}/{arc}", data)
+        for arc, data in extra.items():
+            if isinstance(data, bytes): z.writestr(f"{folder}/{arc}", data)
+            else: z.writestr(f"{folder}/{arc}", data)
     print("wrote", path)
 
 # ---- 1. the mod
 shutil.copyfile(jar, os.path.join(OUT, f"betapt-{ver}.jar"))
-instance_zip(os.path.join(OUT, f"BetaPT-{ver}-MultiMC.zip"), "BetaPT", instance_cfg("Beta PT", "Beta 1.7.3 with the path tracer", 4096), [], {})
+VANILLA_README = f"""Beta PT {ver}: Minecraft Beta 1.7.3 with the path tracer (Babric).
+Settings: Options, Video Settings, Path Tracer. F7 turns the path tracer on and off, F4 steps through the presets.
+Help, settings and known limits: https://github.com/MrMcClean1/Minecraft-Beta-1.7.3-Pathtracing-Mod
+"""
+instance_zip(os.path.join(OUT, "BetaPT.zip"), "BetaPT", instance_cfg(f"Beta PT {ver}", f"Beta 1.7.3 with the path tracer ({ver}). Java 17 or newer.", 4096),
+             [], {"README.txt": VANILLA_README}, [17, 21])
 
 # ---- 2. the modpack (client)
 client = os.path.join(PACK, "client", "mods")
 open_mods = [os.path.join(client, f) for f in os.listdir(client) if f.endswith(".jar")]
-ps1 = ["# Downloads the classic Beta 1.7.3 mods that can't be re-shared (IndustrialCraft 2, BuildCraft, RedPower,",
-       "# Equivalent Exchange, Twilight Forest) from the Internet Archive into this instance. MultiMC runs it before",
-       "# every launch; it only downloads files that are missing.",
-       "$ErrorActionPreference = 'Stop'",
-       "$mods = Join-Path $PSScriptRoot '.minecraft\\mods'",
-       "New-Item -ItemType Directory -Force -Path $mods | Out-Null",
-       f"$base = '{ARCH}'",
-       "$files = @(" + ", ".join(f"'{n}'" for n in CLASSIC_CLIENT) + ")",
-       "foreach ($f in $files) {",
-       "  $dest = Join-Path $mods ([uri]::UnescapeDataString($f))",
-       "  if (-not (Test-Path -LiteralPath $dest)) {",
-       "    Write-Host \"Downloading $([uri]::UnescapeDataString($f))\"",
-       "    Invoke-WebRequest -UseBasicParsing -Uri ($base + $f) -OutFile $dest",
-       "  }",
-       "}"]
+def classic_downloader():
+    """get-classic-mods.jar from classic-mods/GetClassicMods.java (Java 8 bytecode, so any Java runs it)."""
+    import subprocess, tempfile
+    jh = os.environ.get("JAVA_HOME") or os.path.expanduser("~/jdk21")
+    javac = os.path.join(jh, "bin", "javac") if os.path.exists(os.path.join(jh, "bin", "javac")) else shutil.which("javac")
+    if not javac: sys.exit("release.py needs a JDK (javac) for get-classic-mods.jar: set JAVA_HOME")
+    src = os.path.join(HERE, "classic-mods", "GetClassicMods.java")
+    names = set(urllib_unquote(n) for n in CLASSIC_CLIENT)
+    listed = set(re.findall(r'\{"([^"]+)", "', open(src, encoding="utf-8").read().replace("\\u00b2", "\u00b2")))
+    if names != listed: sys.exit(f"GetClassicMods.java's list {sorted(listed)} doesn't match fetch.py's {sorted(names)}")
+    with tempfile.TemporaryDirectory() as d:
+        subprocess.run([javac, "--release", "8", "-nowarn", "-encoding", "UTF-8", "-d", d, src], check=True)
+        buf = io.BytesIO()
+        with zipfile.ZipFile(buf, "w", zipfile.ZIP_DEFLATED) as z:
+            z.writestr("META-INF/MANIFEST.MF", "Manifest-Version: 1.0\r\nMain-Class: GetClassicMods\r\n\r\n")
+            z.write(os.path.join(d, "GetClassicMods.class"), "GetClassicMods.class")
+            z.write(src, "GetClassicMods.java")
+        return buf.getvalue()
+
+def urllib_unquote(s):
+    import urllib.parse
+    return urllib.parse.unquote(s)
 TF_SETTINGS = open(os.path.join(ROOT, "modpack-repo", "client", "instance", ".minecraft", "config", "betapt-settings.properties"),
                    encoding="utf-8").read()  # the modpack's defaults (render scale, the Twilight Forest's own settings)
-pre = 'powershell -NoProfile -ExecutionPolicy Bypass -File "$INST_DIR/get-classic-mods.ps1"'
-extra = {"get-classic-mods.ps1": "\r\n".join(ps1) + "\r\n",
+# run by Prism Launcher and MultiMC before every launch, with the instance's own Java, on any OS
+pre = '"$INST_JAVA" -jar "$INST_DIR/get-classic-mods.jar" "$INST_MC_DIR/mods"'
+MODPACK_README = f"""Beta PT Modpack {ver}: Minecraft Beta 1.7.3 with the path tracer, StationAPI, The Aether, IndustrialCraft 2,
+BuildCraft, RedPower, Equivalent Exchange, Twilight Forest, Always More Items and more. Needs Java 21.
+
+Before the first launch the launcher runs get-classic-mods.jar, which downloads IndustrialCraft 2, RedPower,
+Equivalent Exchange and Twilight Forest from the Internet Archive (they can't be re-shared) and checks each file.
+
+Settings: Options, Video Settings, Path Tracer. F6 turns the path tracer on and off, F4 steps through the presets.
+Recipes: open your inventory, click an item (R) for how to make it, right-click (U) for what it's used in.
+Help, settings and known limits: https://github.com/MrMcClean1/Minecraft-Beta-1.7.3-Pathtraced-Industrial-Exploration-Modpack
+"""
+extra = {"get-classic-mods.jar": classic_downloader(),
+         "README.txt": MODPACK_README,
          "CREDITS.md": credits(open_mods, "Beta PT Modpack"),
          "licenses/Apron-LICENSE.txt": open(os.path.join(HERE, "licenses", "Apron-LICENSE.txt"), encoding="utf-8").read(),
          # Block Helper's "show advanced info" key off Ctrl (IndustrialCraft's suit key) onto left Alt; Beta keeps its
@@ -120,9 +163,9 @@ extra = {"get-classic-mods.ps1": "\r\n".join(ps1) + "\r\n",
          ".minecraft/options.txt": "key_waila.keybind.showadvanced:56\nkey_Debug Graph:209\n",
          # path tracer defaults (from the repo's client instance): render scale 75%, 65% in the Twilight Forest, Leaves Fancy
          ".minecraft/config/betapt-settings.properties": TF_SETTINGS}
-instance_zip(os.path.join(OUT, f"BetaPT-Modpack-{ver}-MultiMC.zip"), "BetaPTModpack",
-             instance_cfg("Beta PT Modpack", "Path tracer + StationAPI, Aether, IC2, BuildCraft, RedPower and more. Needs Java 21.", 6144, pre),
-             open_mods, extra)
+instance_zip(os.path.join(OUT, "BetaPT-Modpack.zip"), "BetaPTModpack",
+             instance_cfg(f"Beta PT Modpack {ver}", f"Path tracer + StationAPI, Aether, IC2, BuildCraft, RedPower and more ({ver}). Needs Java 21.", 6144, pre),
+             open_mods, extra, [21])
 
 # ---- 3. the modpack server
 srv = os.path.join(PACK, "server")
@@ -141,7 +184,7 @@ start = open(os.path.join(srv, "start.sh"), encoding="utf-8").read()
 start = start.replace('cd "$(dirname "$0")"\n', 'cd "$(dirname "$0")"\n[ -f minecraft_server.jar ] || ./get-server-files.sh\n')
 props = re.sub(r"(?m)^server-port=.*$", "server-port=25565", open(os.path.join(srv, "server.properties"), encoding="utf-8").read())
 readme = open(os.path.join(srv, "README-PI.md"), encoding="utf-8").read().split("\n## Updating the server")[0].replace("35002", "25565")  # the update section is about our own Pi
-tpath = os.path.join(OUT, f"BetaPT-Modpack-Server-{ver}.tar.gz")
+tpath = os.path.join(OUT, "BetaPT-Modpack-Server.tar.gz")
 with tarfile.open(tpath, "w:gz") as t:
     def add_bytes(arc, data, mode=0o644):
         info = tarfile.TarInfo(arc); b = data.encode("utf-8"); info.size = len(b); info.mode = mode
