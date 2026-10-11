@@ -20,4 +20,12 @@ public class WorldRendererMixin {
     private void betapt$region(int minX, int minY, int minZ, int maxX, int maxY, int maxZ, CallbackInfo ci) {
         VoxelWorld.markDirty(minX, minZ, maxX, maxZ);
     }
+
+    /** The modpack test's crack check: how far "broken" the targeted block is drawn (Beta resets it every frame). */
+    @Inject(method = "renderMiningProgress", at = @At("HEAD"), require = 0)
+    private void betapt$testCrack(net.minecraft.entity.player.PlayerEntity player, net.minecraft.util.hit.HitResult hit, int pass,
+                                   net.minecraft.item.ItemStack stack, float tickDelta, CallbackInfo ci) {
+        float f = com.alexmcclellan.betapt.test.ModTest.forcedMining;
+        if (f >= 0f) ((WorldRenderer) (Object) this).miningProgress = f;
+    }
 }

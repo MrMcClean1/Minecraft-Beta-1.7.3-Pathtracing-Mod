@@ -25,7 +25,8 @@ public class EffectsScreen extends Screen {
         this.buttons.add(new ButtonWidget(4, right, top + 24, 150, 20, text(4)));
         this.buttons.add(new ButtonWidget(5, left, top + 48, 150, 20, text(5)));
         this.buttons.add(new ButtonWidget(6, right, top + 48, 150, 20, text(6)));
-        this.buttons.add(new ButtonWidget(8, this.width / 2 - 100, top + 72, 200, 20, text(8)));
+        this.buttons.add(new ButtonWidget(8, left, top + 72, 150, 20, text(8)));
+        this.buttons.add(new ButtonWidget(9, right, top + 72, 150, 20, text(9)));
         // the test switch: what runs at the next title screen (then it switches itself off)
         this.buttons.add(new ButtonWidget(7, this.width / 2 - 100, top + 96, 200, 20, testText()));
         this.buttons.add(new ButtonWidget(200, this.width / 2 - 100, top + 144, 200, 20, "Done"));
@@ -47,7 +48,8 @@ public class EffectsScreen extends Screen {
             case 4 -> "Snow sparkle: " + onOff(pt.fxSparkle);
             case 5 -> "Waving plants: " + onOff(pt.fxWaving);
             case 6 -> "Water waves: " + onOff(pt.fxWaves);
-            case 8 -> "Nights: " + (pt.darkNights ? "Dark (like Beta)" : "Bright");
+            case 8 -> "Nights: " + (pt.darkNights ? "Dark (Beta)" : "Bright");
+            case 9 -> "Hand collision: " + onOff(pt.handCollide);
             default -> "";
         };
     }
@@ -62,6 +64,7 @@ public class EffectsScreen extends Screen {
             "Water ripples, so reflections shimmer.",
             "Runs once from the title screen, then turns itself off.",
             "Dark dims the picture at night, as Beta's nights are.",
+            "OFF: walls you stand at don't hide the traced hand (Beta).",
     };
     private int hovered;
 
@@ -76,6 +79,7 @@ public class EffectsScreen extends Screen {
             case 5 -> pt.fxWaving = !pt.fxWaving;
             case 6 -> pt.fxWaves = !pt.fxWaves;
             case 8 -> pt.darkNights = !pt.darkNights;
+            case 9 -> pt.handCollide = !pt.handCollide;
             case 7 -> { // Off -> Quick -> Full -> Multiplayer (if a server is known) -> Benchmark -> Off
                 var all = com.alexmcclellan.betapt.config.BetaPTConfig.TestMode.values();
                 var next = all[(com.alexmcclellan.betapt.config.BetaPTConfig.testMode().ordinal() + 1) % all.length];
@@ -99,8 +103,8 @@ public class EffectsScreen extends Screen {
         hovered = 0;
         for (Object o : this.buttons) {
             ButtonWidget w = (ButtonWidget) o;
-            int bw = w.id == 7 || w.id == 8 ? 200 : 150;
-            if (w.id >= 1 && w.id <= 8 && mouseX >= w.x && mouseY >= w.y && mouseX < w.x + bw && mouseY < w.y + 20) hovered = w.id;
+            int bw = w.id == 7 ? 200 : 150;
+            if (w.id >= 1 && w.id <= 9 && mouseX >= w.x && mouseY >= w.y && mouseX < w.x + bw && mouseY < w.y + 20) hovered = w.id;
         }
         String help = hovered > 0 ? HELP[hovered] : "Presets set these too. Done on the main page saves.";
         this.drawCenteredTextWithShadow(this.textRenderer, help, this.width / 2, top + 124, 0xA0A0A0);

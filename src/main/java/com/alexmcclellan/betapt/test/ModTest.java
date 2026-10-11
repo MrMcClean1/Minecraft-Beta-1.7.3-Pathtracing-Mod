@@ -268,9 +268,10 @@ public final class ModTest {
             steps.add(m -> {
                 report.append("\nOverworld (your spot, your settings, Leaves: Fancy)\n");
                 PathTracer t = PathTracer.INSTANCE; // what the timings ran with, so runs can be compared
-                report.append(String.format(Locale.ROOT, "  settings: render scale %.0f%%%s, bounces %d, reflections %d, effects %d, Look %.0f%%%n",
+                report.append(String.format(Locale.ROOT, "  settings: render scale %.0f%%%s, bounces %d, reflections %d, effects %d, Look %.0f%%, hand %s%n",
                         t.renderScale * 100, t.upscaler == PathTracer.UPSCALER_OFF ? " (not used: Upscaler off renders every pixel)" : "",
-                        t.bounces, t.reflections, t.effects(), t.realism * 100));
+                        t.bounces, t.reflections, t.effects(), t.realism * 100,
+                        t.handMode == PathTracer.HAND_TRACED ? "traced (collision " + (t.handCollide ? "on" : "off") + ")" : "Beta"));
             });
             steps.add(m -> { look(m, startPos[0], startPos[1], startPos[2], (float) startPos[3], 8f); wait = 10; }); // level, where you stood
             steps.add(m -> { PathTracer.INSTANCE.fastLeaves = false; timing(m, "overworld Vulkan", true, false, "overworld-vk", true); });
@@ -317,6 +318,10 @@ public final class ModTest {
         }
         if (part("effects")) steps.add(m -> inline(m, ModTest::effectsStart)); // Path Tracer > Effects...
         if (part("effects")) steps.add(m -> mark("effects"));
+        if (part("hand")) steps.add(m -> inline(m, ModTest::handStart)); // the traced hand against a wall, collision off and on
+        if (part("hand")) steps.add(m -> mark("hand"));
+        if (part("crack")) steps.add(m -> inline(m, ModTest::crackStart)); // the crack on a block being broken (IndustrialCraft's copper ore)
+        if (part("crack")) steps.add(m -> mark("crack"));
         if (part("mobs")) steps.add(m -> inline(m, ModTest::mobsStart)); // the mods' creatures, traced
         if (part("mobs")) steps.add(m -> mark("mobs"));
         if (part("interop")) steps.add(m -> report.append(ModInterop.report(m))); // do the mods get in each other's way?
@@ -917,6 +922,203 @@ public final class ModTest {
             holdTime = holdTime - holdTime % 24000 + 6000;
             wait = BetaPTConfig.modtestQuick ? 2 : 10;
         });
+    }
+
+    /**
+     * The traced hand standing against a wall (eye 0.38 blocks from it, so the hand reaches into it): Hand collision
+     * OFF (the default) must show it, as Beta draws it on top; ON lets the wall hide what's inside it. Compared on
+     * the lower right of the screen, where the hand is.
+     */
+    private static void handStart(Minecraft mc) {
+        report.append("\nTraced hand against a wall (Hand: Traced; collision OFF shows the hand, ON lets the wall hide it)\n");
+        PathTracer pt = PathTracer.INSTANCE;
+        final int savedHand = pt.handMode;
+        final boolean savedCollide = pt.handCollide, savedMobs = pt.entityShadows;
+        clearPage(mc);
+        fxUndo.clear();
+        int x0 = baseX + 2, z0 = baseZ + 2, y = baseY;
+        for (int dx = -3; dx <= 3; dx++) for (int h = 0; h < 4; h++) fxSet(mc, x0 + dx, y + h, z0 + 1, 1, 0); // a stone wall ahead (+Z)
+        final ItemStack held = mc.player.inventory.main[mc.player.inventory.selectedSlot];
+        mc.player.inventory.main[mc.player.inventory.selectedSlot] = null; // the bare arm
+        look(mc, x0 + 0.5, y + 1.62, z0 + 0.62, 0f, 0f);
+        pt.handMode = PathTracer.HAND_TRACED;
+        pt.entityShadows = true;
+        pt.enabled = true;
+        final int[][] px = new int[4][];
+        String[] names = {"hand-wall-off-gl", "hand-wall-on-gl", "hand-wall-off-vk", "hand-wall-on-vk"};
+        for (int i = 0; i < 4; i++) {
+            final int k = i;
+            steps.add(m -> { pt.handCollide = (k & 1) == 1; pt.hardwareRt = k >= 2; pt.view = k >= 2 ? PathTracer.View.VULKAN : PathTracer.View.PATH; wait = SETTLE + 8; });
+            steps.add(m -> {
+                if (k >= 2 && !pt.vkActive) { report.append("  Vulkan: not available\n"); return; }
+                px[k] = grab(m);
+                save(px[k], m.displayWidth, m.displayHeight, names[k]);
+                report.append("  Screenshot: ").append(names[k]).append(".png\n");
+            });
+        }
+        steps.add(m -> {
+            int w = m.displayWidth, h = m.displayHeight;
+            for (int r = 0; r < 2; r++) {
+                int[] off = px[r * 2], on = px[r * 2 + 1];
+                if (off == null || on == null) continue;
+                // how much of the lower right differs: the hand's pixels with collision off that the wall covers with it on
+                int diff = 0, n = 0;
+                for (int yy = h / 2; yy < h; yy += 2) for (int xx = w / 2; xx < w; xx += 2) {
+                    int a = off[yy * w + xx], b = on[yy * w + xx];
+                    int d = Math.abs((a >> 16 & 255) - (b >> 16 & 255)) + Math.abs((a >> 8 & 255) - (b >> 8 & 255)) + Math.abs((a & 255) - (b & 255));
+                    if (d > 60) diff++;
+                    n++;
+                }
+                double share = 100.0 * diff / Math.max(1, n);
+                report.append(String.format(Locale.ROOT, "  %s: %.1f%% of the lower right changes between collision off and on%s%n", r == 0 ? "OpenGL" : "Vulkan", share,
+                        share < 1.0 ? " (PROBLEM: the wall hides the hand either way, or it shows either way)" : " (the wall hides the part of the hand inside it only with collision on)"));
+            }
+            pt.handMode = savedHand;
+            pt.handCollide = savedCollide;
+            pt.entityShadows = savedMobs;
+            pt.hardwareRt = true; pt.view = PathTracer.View.VULKAN;
+            m.player.inventory.main[m.player.inventory.selectedSlot] = held;
+            for (int i = fxUndo.size() - 1; i >= 0; i--) { int[] u = fxUndo.get(i); m.world.setBlock(u[0], u[1], u[2], u[3], u[4]); }
+            fxUndo.clear();
+            wait = BetaPTConfig.modtestQuick ? 2 : 10;
+        });
+    }
+
+    /** Set by the crack check: how far broken Beta draws the block you look at (-1: as Beta has it). */
+    public static volatile float forcedMining = -1f;
+
+    /**
+     * Breaking a block: the crack Beta draws over it, 70% broken, on stone and (in the modpack) IndustrialCraft's
+     * copper ore, whose crack showed coloured garbage. Beta draws the crack even with the tracer on, so each block
+     * is shot with the tracer off, on (OpenGL) and on (Vulkan), unbroken and broken. Garbage shows as pixels of
+     * the placeholder purple; the crack itself as more dark pixels than the unbroken block.
+     */
+    private static void crackStart(Minecraft mc) {
+        report.append("\nBreaking a block (the crack Beta draws over it, 70% broken)\n");
+        PathTracer pt = PathTracer.INSTANCE;
+        clearPage(mc);
+        fxUndo.clear();
+        List<Integer> ids = new ArrayList<>();
+        ids.add(1); // stone
+        for (int id = VANILLA_BLOCKS; id < Block.BLOCKS.length; id++) {
+            Block b = Block.BLOCKS[id];
+            if (b == null) continue;
+            String n;
+            try { n = b.getTranslatedName(); } catch (Throwable t) { continue; }
+            if (n != null && (n.equals("Copper Ore") || n.equals("Tin Ore"))) ids.add(id);
+        }
+        if (ids.size() == 1) ids.add(15); // the vanilla pack: iron ore
+        final ItemStack held = mc.player.inventory.main[mc.player.inventory.selectedSlot];
+        final boolean savedCollide = pt.handCollide;
+        steps.add(m -> { m.player.inventory.main[m.player.inventory.selectedSlot] = null; wait = 1; });
+        String[] rn = {"beta", "gl", "vk"};
+        for (int i = 0; i < ids.size(); i++) {
+            final int id = ids.get(i), bx = baseX + i * 3, bz = baseZ + 2, y = baseY;
+            final String label = name(id), file = "crack-" + i + "-" + (id == 1 ? "stone" : label.replaceFirst(" \\(.*", "").toLowerCase(Locale.ROOT).replaceAll("[^a-z]+", "-").replaceAll("^-|-$", ""));
+            final double[][][] st = new double[3][2][];
+            final int[][][] raw = new int[3][2][];
+            final int first = i;
+            steps.add(m -> {
+                fxSet(m, bx, y, bz, id, 0);
+                // eye 2.2 blocks back and 0.7 up, looking at the block's middle: well within reach, so Beta targets it
+                look(m, bx + 0.5, y + 1.2, bz + 0.5 - 2.2, 0f, (float) Math.toDegrees(Math.atan2(0.7, 2.2)));
+                wait = SETTLE + 8;
+            });
+            for (int r = 0; r < 3; r++) {
+                final int rr = r;
+                for (int c = 0; c < 2; c++) {
+                    final int cc = c;
+                    steps.add(m -> {
+                        pt.enabled = rr > 0; pt.hardwareRt = rr == 2; pt.view = rr == 2 ? PathTracer.View.VULKAN : PathTracer.View.PATH;
+                        forcedMining = cc == 1 ? 0.7f : -1f;
+                        wait = rr == 0 ? 6 : SETTLE;
+                    });
+                    steps.add(m -> {
+                        if (rr == 2 && !pt.vkActive) return;
+                        int w = m.displayWidth, h = m.displayHeight;
+                        int[] px = grab(m);
+                        String name = file + (cc == 1 ? "-broken-" : "-") + rn[rr];
+                        save(px, w, h, name);
+                        report.append("  Screenshot: ").append(name).append(".png\n");
+                        raw[rr][cc] = px;
+                        int[] c0 = project(m, bx + 0.5, y + 0.5, bz + 0.0), e0 = project(m, bx + 1.0, y + 0.5, bz + 0.0);
+                        if (c0 == null || e0 == null) return;
+                        int rad = Math.max(4, Math.abs(e0[0] - c0[0]) * 8 / 10);
+                        double[] cs = crackStats(px, w, h, c0[0], c0[1], rad);
+                        st[rr][cc] = new double[]{cs[0], cs[1], cs[2], c0[0], c0[1], rad};
+                    });
+                }
+            }
+            steps.add(m -> {
+                forcedMining = -1f;
+                StringBuilder b = new StringBuilder(String.format(Locale.ROOT, "  %-28s", label));
+                boolean bad = false;
+                for (int r = 0; r < 3; r++) {
+                    if (st[r][0] == null || st[r][1] == null) continue;
+                    double purple = st[r][1][0] - st[r][0][0], darker = 100.0 * (1.0 - st[r][1][2] / Math.max(1.0, st[r][0][2]));
+                    b.append(String.format(Locale.ROOT, "  %s: %.0f%% darker, %+.0f%% purple", rn[r], darker, purple));
+                    if (purple > 3) bad = true;
+                    if (darker < 3) b.append(" (no crack?)");
+                    // the crack multiplies what's under it, so broken / unbroken is the crack's own picture, whatever
+                    // the block: it should match stone's (same spot on screen, every block is shot from the same place)
+                    double[] map = crackMap(raw[r][1], raw[r][0], m.displayWidth, m.displayHeight, st[r][0][3], st[r][0][4], (int) st[r][0][5]);
+                    if (first == 0) crackRef[r] = map;
+                    else if (map != null && crackRef[r] != null) {
+                        double diff = 0;
+                        for (int k = 0; k < map.length; k++) diff += Math.abs(map[k] - crackRef[r][k]);
+                        diff /= map.length;
+                        b.append(String.format(Locale.ROOT, ", differs from stone's crack by %.2f", diff));
+                        if (diff > 0.12) bad = true;
+                    }
+                }
+                report.append(b).append(bad ? "  PROBLEM: this block's crack isn't Beta's crack (garbage from the mod's own texture sheet?)" : "").append('\n');
+                m.world.setBlock(bx, y, bz, 0);
+            });
+        }
+        steps.add(m -> {
+            forcedMining = -1f;
+            pt.enabled = true; pt.hardwareRt = true; pt.view = PathTracer.View.VULKAN;
+            pt.handCollide = savedCollide;
+            m.player.inventory.main[m.player.inventory.selectedSlot] = held;
+            for (int i = fxUndo.size() - 1; i >= 0; i--) { int[] u = fxUndo.get(i); m.world.setBlock(u[0], u[1], u[2], u[3], u[4]); }
+            fxUndo.clear();
+            wait = BetaPTConfig.modtestQuick ? 2 : 10;
+        });
+    }
+
+    private static final double[][] crackRef = new double[3][];
+
+    /** broken / unbroken brightness over the square, clamped to 0..2 (the crack's own picture), or null. */
+    private static double[] crackMap(int[] broken, int[] whole, int w, int h, double cxd, double cyd, int r) {
+        if (broken == null || whole == null) return null;
+        int cx = (int) cxd, cy = (int) cyd;
+        double[] out = new double[4 * r * r];
+        int k = 0;
+        for (int y = cy - r; y < cy + r; y++)
+            for (int x = cx - r; x < cx + r; x++, k++) {
+                if (x < 0 || y < 0 || x >= w || y >= h) { out[k] = 1; continue; }
+                int a = broken[y * w + x], b = whole[y * w + x];
+                double la = 0.2126 * (a >> 16 & 255) + 0.7152 * (a >> 8 & 255) + 0.0722 * (a & 255);
+                double lb = 0.2126 * (b >> 16 & 255) + 0.7152 * (b >> 8 & 255) + 0.0722 * (b & 255);
+                out[k] = Math.min(2.0, (la + 4) / (lb + 4));
+            }
+        return out;
+    }
+
+    /** Over a square: {% of pixels in the placeholder purple (red and blue high, green low), % of dark pixels, mean brightness}. */
+    private static double[] crackStats(int[] px, int w, int h, int cx, int cy, int r) {
+        int purple = 0, dark = 0, n = 0;
+        double sum = 0;
+        for (int y = Math.max(0, cy - r); y < Math.min(h, cy + r); y++)
+            for (int x = Math.max(0, cx - r); x < Math.min(w, cx + r); x++) {
+                int p = px[y * w + x], R = p >> 16 & 255, G = p >> 8 & 255, B = p & 255;
+                if (R > 120 && B > 120 && G < 0.6 * Math.min(R, B)) purple++;
+                double l = 0.2126 * R + 0.7152 * G + 0.0722 * B;
+                if (l < 40) dark++;
+                sum += l;
+                n++;
+            }
+        return new double[]{100.0 * purple / Math.max(1, n), 100.0 * dark / Math.max(1, n), sum / Math.max(1, n)};
     }
 
     /** Brightness of the hut's water and of its back wall, from a screenshot (saved under name). */

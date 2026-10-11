@@ -78,6 +78,7 @@ layout(set = 0, binding = 15) uniform sampler2D uAtlasN;     // M9: LabPBR norma
 #define uWind         P.fx.y
 #define uWet          P.fx.z
 #define uEffects      P.ifx.x
+#define uHandEnt      P.ifx.y   // 1 + the traced hand's mob index when blocks mustn't hide it (Hand collision: OFF), else 0
 const uint MASK_SOLID = 1u, MASK_CLEAR = 2u;
 const uint KIND_CROSS = 1u, KIND_MOB = 2u, KIND_FACE2 = 3u; // FACE2: one square between two touching see-through blocks
 
@@ -209,6 +210,32 @@ Hit trace(vec3 o, vec3 d, float maxT, bool anyHit, bool primary) {
         }
     }
     if (h.hit && anyHit) return h; // a shadow ray stopped by something solid: no need to look at water
+
+    // Hand collision OFF: a camera ray sees the traced hand even where a block is nearer (standing against a wall,
+    // the hand reaches into it; Beta draws it on top). It's lit from just in front of that block. Only the hand's
+    // triangles are accepted, within 3 blocks of the eye.
+    if (primary && uHandEnt > 0 && h.ent != uint(uHandEnt)) {
+        float tw = h.hit ? h.t : maxT;
+        rayQueryEXT qh;
+        rayQueryInitializeEXT(qh, uScene, gl_RayFlagsNoneEXT, MASK_SOLID, o, 0.0, d, 3.0);
+        while (rayQueryProceedEXT(qh)) {
+            if (rayQueryGetIntersectionTypeEXT(qh, false) != gl_RayQueryCandidateIntersectionTriangleEXT) continue;
+            Tri t = triAt(rayQueryGetIntersectionInstanceCustomIndexEXT(qh, false), rayQueryGetIntersectionGeometryIndexEXT(qh, false),
+                          rayQueryGetIntersectionPrimitiveIndexEXT(qh, false));
+            if (kindOf(t) != KIND_MOB || uint(t.pad.x + 0.5) != uint(uHandEnt) || !counts(t, d)) continue;
+            if (texel(t, rayQueryGetIntersectionBarycentricsEXT(qh, false), o + d * (rayQueryGetIntersectionTEXT(qh, false) + 1e-3)).a > ALPHA_CUT)
+                rayQueryConfirmIntersectionEXT(qh);
+        }
+        if (rayQueryGetIntersectionTypeEXT(qh, true) == gl_RayQueryCommittedIntersectionTriangleEXT && rayQueryGetIntersectionTEXT(qh, true) > tw) {
+            Tri t = triAt(rayQueryGetIntersectionInstanceCustomIndexEXT(qh, true), rayQueryGetIntersectionGeometryIndexEXT(qh, true),
+                          rayQueryGetIntersectionPrimitiveIndexEXT(qh, true));
+            vec4 tex = texel(t, rayQueryGetIntersectionBarycentricsEXT(qh, true), o + d * (rayQueryGetIntersectionTEXT(qh, true) + 1e-3));
+            h.hit = true; h.t = max(tw - 0.02, 1e-3); h.n = faceNormal(t, d); h.albedo = srgbToLinear(tex.rgb);
+            h.id = 0u; h.ent = uint(uHandEnt); h.glow = 1.0; h.tile = 65535u; h.uv = vec2(0.0);
+            h.glass = false;
+            return h; // in front of everything, as Beta draws it: no water or ice tint
+        }
+    }
 
     // water and ice in front of what was hit (or to maxT): each surface the ray goes into tints it,
     // and every block of water it passes through dims it, more in red than in blue

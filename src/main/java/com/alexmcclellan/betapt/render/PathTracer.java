@@ -62,6 +62,9 @@ public final class PathTracer {
     }
     public static final int HAND_BETA = 0, HAND_TRACED = 1;
 
+    /** For the shaders: 1 + the traced hand's index among this frame's mobs when walls mustn't hide it, else 0. */
+    private int handEntity() { return handCollide || entityCount <= 0 ? 0 : com.alexmcclellan.betapt.render.EntityCapture.handEntity(); }
+
     /** True when this frame's hand and held item are traced (needs traced mobs, first person, not a map). */
     public boolean tracesHand(Minecraft mc) {
         if (handMode != HAND_TRACED || !active() || !pathView() || !tracesMobs() || mc.player == null || mc.options.thirdPerson) return false;
@@ -248,7 +251,12 @@ public final class PathTracer {
     public boolean fxWaving = false;  // leaves, grass, flowers and crops sway
     public boolean fxWaves = false;
     /** Effects > Nights: Dark: the picture is dimmed at night (up to 40% at midnight) for Beta's darker nights. */
-    public boolean darkNights = false;   // water ripples (reflections shimmer)
+    public boolean darkNights = false;
+    /**
+     * The traced hand and held item: false (default) = they show even where a block is nearer than them (standing
+     * against a wall, the hand reaches into it), as Beta draws them on top of everything; true = blocks hide them.
+     */
+    public boolean handCollide = false;   // water ripples (reflections shimmer)
     public static final int FX_WET = 1, FX_HAZE = 2, FX_SPARKLE = 4, FX_GODRAYS = 8, FX_WAVING = 16, FX_WAVES = 32;
 
     /** The effects that are on, as pt_base.glsl's FX_* bits. */
@@ -660,6 +668,7 @@ public final class PathTracer {
             entityCount = !legacyFrame // mobs when they're traced, and blocks drawn by block entity renderers always
                     ? EntityCapture.upload((int) Math.floor(cam.x), (int) Math.floor(cam.y), (int) Math.floor(cam.z)) : 0;
             GL20.glUniform1i(loc(pathProgram, "uEntityCount"), entityCount);
+            GL20.glUniform1i(loc(pathProgram, "uHandEnt"), handEntity());
             GL30.glBindBufferBase(GL43.GL_SHADER_STORAGE_BUFFER, 7, EntityCapture.boxBuffer());
             GL30.glBindBufferBase(GL43.GL_SHADER_STORAGE_BUFFER, 8, EntityCapture.entityBuffer());
             bindTexture(6, GL30.GL_TEXTURE_2D_ARRAY, EntityCapture.skinArray());
@@ -1102,6 +1111,7 @@ public final class PathTracer {
         // effects (vkpath.comp Params.fx, Params.ifx)
         f[44] = fxTime; f[45] = fxWind; f[46] = fxWetness;
         iv[12] = mc.world.dimension.isNether ? effects() & ~(FX_WET | FX_GODRAYS | FX_HAZE) : effects();
+        iv[13] = handEntity(); // vkpath.comp Params.ifx.y
         // mobs: the boxes uploaded for this frame just above (none when traced mobs are off)
         int mobCount = entityCount > 0 ? EntityCapture.lastUploadedCount() : 0;
         int[] tex = VkBridge.liveTrace(mc, voxels, blocks.cpuInfo, blocks.cpuBoxes, width, height, f, iv, voxels.lightFloats(),
