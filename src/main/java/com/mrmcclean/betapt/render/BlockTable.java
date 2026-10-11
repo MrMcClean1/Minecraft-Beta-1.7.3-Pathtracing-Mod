@@ -44,7 +44,8 @@ public final class BlockTable {
     private static final boolean DEBUG_CAPTURE = Boolean.getBoolean("betapt.debugCapture");
     /** betapt.captureBlocks=false turns BlockCapture off (falls back to texture numbers and class-name shapes). */
     private static final boolean CAPTURE = !"false".equals(System.getProperty("betapt.captureBlocks"));
-    private static BlockCapture.Result captured; // the current block's capture, for partsFor
+    private static BlockCapture.Result captured;
+    private static final java.util.List<String> TURNED = new java.util.ArrayList<>(); // the current block's capture, for partsFor
 
     // box conditions (see class comment)
     public static final int IF_ALWAYS = 0, IF_SAME_WEST = 1, IF_SAME_EAST = 2, IF_SAME_NORTH = 3, IF_SAME_SOUTH = 4,
@@ -143,7 +144,11 @@ public final class BlockTable {
                         cap = BlockCapture.capture(b, view);
                         if (DEBUG_CAPTURE && meta == 0) BlockCapture.log(id, meta, b, cap);
                         // tile 0 (grass top) from a modded block is a renderer drawing from its own texture, not the atlas: skip
-                        if (cap != null) for (int side = 0; side < 6; side++) if (cap.faceTile()[side] > 0) tex[side] = cap.faceTile()[side] & 0xFFFF;
+                        // (bits 16-18: how the texture is turned on that face, see BlockCapture.orientation)
+                        if (cap != null) for (int side = 0; side < 6; side++)
+                            if (cap.faceTile()[side] > 0) tex[side] = cap.faceTile()[side] & 0xFFFF | (cap.faceOrient()[side] & 7) << 16;
+                        if (cap != null && meta == 0) for (int side = 0; side < 6; side++)
+                            if (cap.faceTile()[side] > 0 && cap.faceOrient()[side] != 0) { TURNED.add(id + ":" + side + "=" + cap.faceOrient()[side]); }
                     }
                     captured = cap;
                     // drawn only by a block entity renderer (BuildCraft's engines and chutes: model boxes with their own
@@ -228,6 +233,9 @@ public final class BlockTable {
         infoBuffer = upload(info, null);
         boxBuffer = upload(null, boxes);
         BetaPT.LOGGER.info("Block table built for {} block types ({} multi-box shapes, {} boxes)", counted / 16, multi, boxList.size());
+        if (!TURNED.isEmpty()) BetaPT.LOGGER.info("Block table: {} faces drawn with their texture turned (id:face=turn): {}", TURNED.size(),
+                TURNED.size() > 40 ? TURNED.subList(0, 40) + " ..." : TURNED);
+        TURNED.clear();
     }
 
     /** True if any of these atlas tiles has a pixel Beta's alpha test drops (alpha 0.1 or less). */
