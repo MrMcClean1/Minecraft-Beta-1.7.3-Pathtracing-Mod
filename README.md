@@ -1,44 +1,75 @@
 # Beta Path Tracer
 
-Path-traced lighting for Minecraft Beta 1.7.3, as a Babric (Fabric for b1.7.3) mod. Sunlight, moonlight,
-sky light, torches, lava and fire all cast real light and shadows, with one bounce of light off every
-surface, reflections on water and shiny blocks, and the same blocky Beta look. It runs on the GPU's
-ray-tracing hardware through Vulkan when it can, and falls back to an OpenGL compute tracer on any other
-card that has OpenGL 4.3.
+Real-time path tracing for Minecraft Beta 1.7.3. Sunlight, moonlight, sky light, torches, lava and fire cast real
+light and shadows, light bounces off every surface, and water, ice and glass reflect, while the blocks keep their
+Beta textures and shapes. It's a Babric (Fabric for Beta) mod. It uses the GPU's ray tracing hardware through
+Vulkan when it can, and an OpenGL compute tracer on any other card with OpenGL 4.3.
 
-Personal project, MIT licensed. Source only: there are no downloadable builds.
+![A lake at midday, path traced](docs/images/lake.jpg)
 
-## Requirements
+Beta's renderer on the left, the path tracer on the right (same spot, same time of day):
 
-- Minecraft Beta 1.7.3 with [Babric](https://github.com/babric) (MultiMC or Prism Launcher), Java 17 or newer.
-- A GPU with OpenGL 4.3 (compute shaders). That's enough for the OpenGL tracer.
-- For the faster hardware tracer: a GPU and driver with Vulkan ray queries and OpenGL/Vulkan memory sharing
-  (`VK_KHR_ray_query`, `GL_EXT_memory_object`). Developed and tested on an AMD RX 7900 XT only. NVIDIA RTX
-  and Intel Arc cards support the same features but haven't been tried yet.
-- Tested at 2560x1440: about 6 ms a frame with the hardware tracer, about 10 ms with the OpenGL one.
+![Beta's renderer and the path tracer side by side](docs/images/beta-vs-traced.jpg)
 
-## Releases
+There's also a modpack built around it, with IndustrialCraft 2, BuildCraft, RedPower, Equivalent Exchange, The
+Aether and the Twilight Forest: [Beta 1.7.3: Path Traced Industrial Exploration](https://github.com/MrMcClean1/Minecraft-Beta-1.7.3-Pathtraced-Industrial-Exploration-Modpack).
 
-Two kinds of release on the GitHub Releases page:
+## Install
 
-- **Beta PT** (the mod): `betapt-<version>.jar` for any Babric Beta 1.7.3 instance, or
-  `BetaPT-<version>-MultiMC.zip`, a ready instance (MultiMC: Add Instance, Import from zip).
-- **Beta PT Modpack**: `BetaPT-Modpack-<version>-MultiMC.zip` (path tracer + StationAPI, The Aether, Apron and
-  more; needs Java 21) and `BetaPT-Modpack-Server-<version>.tar.gz` (Babric server). Only openly licensed mods
-  are bundled, with their credits; IndustrialCraft 2, BuildCraft, RedPower, Equivalent Exchange and Twilight
-  Forest are downloaded from the Internet Archive on first launch (`get-classic-mods.ps1`, run by MultiMC
-  before the game starts), and the server downloads Mojang's server jar on first start.
+The quickest way is the ready-made instance for [Prism Launcher](https://prismlauncher.org/) (or MultiMC):
 
-`scripts/modpack/release.py` builds all of these.
+1. Install Prism Launcher and sign in with your Microsoft account.
+2. Click **Add Instance**, then **Import**, and paste this link:
+   ```
+   https://github.com/MrMcClean1/Minecraft-Beta-1.7.3-Pathtracing-Mod/releases/latest/download/BetaPT.zip
+   ```
+3. Click OK, then **Launch**.
 
-## Building and installing
+The instance needs Java 17 or newer. Prism Launcher 9 and newer can download a suitable Java by itself; if it asks,
+let it, or install [Java 21 from Adoptium](https://adoptium.net/temurin/releases/?version=21) and choose it under
+the instance's Settings, Java. MultiMC's Import from zip takes the same link (MultiMC can't download Java for you).
 
-```
-gradle build                      # the mod jar lands in build/libs/
-```
+Already have a Babric Beta 1.7.3 instance? Download `betapt-<version>.jar` from the
+[latest release](https://github.com/MrMcClean1/Minecraft-Beta-1.7.3-Pathtracing-Mod/releases/latest) and put it in
+the instance's `.minecraft/mods` folder.
 
-Copy `build/libs/betapt-<version>.jar` into the instance's `.minecraft/mods/` folder. For development,
-`scripts/deploy.sh` builds, checks every shader compiles, and copies the jar into the "Beta PT Dev" instance.
+In game: Options, Video Settings, **Path Tracer...** for the settings. F7 switches between the path tracer and Beta's
+own renderer, F4 steps through the presets (Off, Beta, Faithful, Realistic).
+
+### What your PC needs
+
+- A GPU with OpenGL 4.3 for the OpenGL tracer, which most desktop graphics cards of the last ten years have.
+- For the faster hardware tracer, a GPU and driver with Vulkan ray queries and OpenGL/Vulkan memory sharing
+  (`VK_KHR_ray_query`, `GL_EXT_memory_object`): AMD RX 6000 and newer, NVIDIA RTX, Intel Arc. If Vulkan can't
+  start, the OpenGL tracer takes over by itself.
+- It has been developed and tested on one PC with an AMD RX 7900 XT. NVIDIA and Intel cards should work but haven't
+  been tried yet; reports are welcome in the Issues.
+- On that card at 2560x1440, without upscaling, a frame takes about 8 to 12 ms with the hardware tracer and 10 to
+  14 ms with the OpenGL one, depending on the scene and the effects. Render scale with FSR brings that down.
+
+## What it does
+
+- Sun, moon and sky light with soft shadows, through leaves too; one or two bounces of light off every surface.
+- Torches, glowstone, lava, fire and other light blocks light the world in their own colour, and so does a torch in
+  your hand (or in another player's).
+- Reflections on water, ice and glass, and optionally on iron, gold and diamond blocks and obsidian.
+  [LabPBR](https://shaderlabs.org/wiki/LabPBR_Material_Standard) texture packs add their own smoothness, metal and
+  glow.
+- Mobs, players and your own hand can be traced too, so they cast shadows and catch the light.
+- Optional effects: wet surfaces and puddles in rain, god rays, rain haze, snow sparkle, waving plants, water
+  waves, darker nights.
+- A denoiser built for one ray per pixel, and AMD FidelityFX Super Resolution 3.1 so you can trace fewer pixels
+  and upscale.
+- Presets from "as Beta as possible" to realistic light, and settings per dimension (the Nether, the Aether or the
+  Twilight Forest can each keep their own).
+- Works with StationAPI and modded blocks and mobs: their shapes and textures are read from what Beta's own
+  renderer draws, so custom-rendered blocks such as RedPower gates and BuildCraft engines look right.
+- Client only. It works in single player and on any Beta 1.7.3 server, and nothing needs installing on the server.
+
+| | |
+|---|---|
+| ![God rays through leaves](docs/images/god-rays.jpg) | ![Light blocks at night](docs/images/lights-night.jpg) |
+| ![A forest at midday](docs/images/forest.jpg) | ![Rain with wet surfaces](docs/images/rain.jpg) |
 
 ## Settings
 
@@ -87,7 +118,7 @@ runs and the effects timed on their own lines. It works the same in the vanilla 
 
 **Running slowly?** The modpack starts at Render scale 75% (65% in the Twilight Forest) with Leaves: Fancy. In order of how much they help: Render scale 67 to 75% with FSR (hard to tell apart at 1440p), Leaves: Fast in forests, a shorter Trace distance (or Beta's render distance on Normal), then Bounces 1. Right after you arrive somewhere new the world is still being generated and read in, so the first seconds are always slower.
 
-Hotkeys (change them in Options, Controls): F4 steps through the presets (Off, Beta, Faithful, Realistic; the name shows in chat), F7 path tracer on/off, F8 cycles the view (traced, debug maps), F9 denoiser, F10 look, F3 shows timings. If another mod already uses one of these keys, the path tracer's key moves to F6, F12, Home, End, Insert or Page Up (the log says which); in the modpack, Block Helper takes F7 and F9.
+Keys (change them in Options, Controls): F4 steps through the presets (Off, Beta, Faithful, Realistic; the name shows in chat), F7 path tracer on/off, F8 cycles the view (traced, debug maps), F9 denoiser, F10 look, F3 shows timings. If another mod already uses one of these keys, the path tracer's key moves to F6, F12, Home, End, Insert or Page Up (the log says which); in the modpack, Block Helper takes F7 and F9.
 
 **Fancy leaves, cheaper:** the light that bounces around (and the effects' extra rays) sees leaves as solid blocks, the way Leaves: Fast draws them; what you look at directly, the sun's dappled shadow on it and reflections keep Fancy leaves. That was most of what Fancy leaves cost in forests.
 
@@ -136,6 +167,20 @@ the time of day and the tracer timings, and says the rest needs EE Balance.
 - Particles and rain are drawn by Beta and lit by the tracer, not traced themselves.
 - Only tested on one PC with one AMD card.
 
+## Building from source
+
+Needs Java 21.
+
+```
+./gradlew build                   # Windows: gradlew build. The mod jar lands in build/libs/
+```
+
+Copy `build/libs/betapt-<version>.jar` into an instance's `.minecraft/mods/` folder. For development,
+`scripts/deploy.sh` builds, checks every shader compiles, and copies the jar into the "Beta PT Dev" instance.
+`scripts/modpack/release.py` builds the release files: the mod jar, the vanilla pack (`BetaPT.zip`) and the
+modpack's instance and server (`BetaPT-Modpack.zip`, `BetaPT-Modpack-Server.tar.gz`). The pack files have no
+version in their names, so `releases/latest/download/<file>` always points at the newest one.
+
 ## How it works (short)
 
 Each frame the mod skips Beta's world drawing, traces the loaded chunks on the GPU, denoises the light,
@@ -144,7 +189,9 @@ voxel copy of the world; the Vulkan tracer builds a ray-tracing tree per chunk. 
 code (`pt_base.glsl`, `pt_light.glsl`), so they look the same. `test/AutoTest` runs a full automated check
 (screenshots, timings, a multiplayer join) when `autotest=true` is set in `config/betapt.properties`.
 
-## Credits
+## Credits and license
+
+The mod is MIT licensed, a personal project by MrMcClean. Not affiliated with Mojang or Microsoft.
 
 - AMD FidelityFX Super Resolution 3.1 (MIT), ported to OpenGL: `shaders/fsr3/`.
 - LWJGL 3 (BSD) for the Vulkan side.
