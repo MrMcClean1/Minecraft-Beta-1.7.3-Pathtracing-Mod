@@ -183,6 +183,7 @@ public final class ModTest {
 
     private static void start(Minecraft mc) {
         state = State.RUNNING;
+        handOverReported = false;
         testStart = System.nanoTime();
         try {
             String stamp = java.time.LocalDateTime.now().format(java.time.format.DateTimeFormatter.ofPattern("yyyy-MM-dd_HH-mm-ss"));
@@ -320,6 +321,8 @@ public final class ModTest {
         if (part("mobs")) steps.add(m -> mark("mobs"));
         if (part("interop")) steps.add(m -> report.append(ModInterop.report(m))); // do the mods get in each other's way?
         if (part("interop")) steps.add(m -> mark("mod checks"));
+        if (part("interop") && RecipeViewerCheck.present()) steps.add(m -> inline(m, ModTest::recipeViewerStart)); // the recipe viewer's pages
+        if (part("interop") && RecipeViewerCheck.present()) steps.add(m -> mark("recipe viewer"));
         if (part("dims")) steps.add(m -> inline(m, ModTest::dimensionsStart));
     }
 
@@ -360,8 +363,20 @@ public final class ModTest {
     }
 
     /** Beta's renderer, then the OpenGL tracer, then Vulkan: same view, each settled before the shot. */
+    private static boolean handOverReported;
+
     private static void threeShots(String name, List<Integer> ids, boolean lightsTest) {
-        steps.add(m -> { PathTracer.INSTANCE.enabled = false; wait = BetaPTConfig.modtestQuick ? 4 : 30; }); // a few ticks: block entities (engines) settle their facing first
+        steps.add(m -> {
+            if (!handOverReported) { // the first time the tracer turns off (like F6) after a stretch of tracing
+                handOverReported = true;
+                int left = -1;
+                try { left = ((com.alexmcclellan.betapt.mixin.WorldRendererAccessor) m.worldRenderer).betapt$getDirtyChunks().size(); } catch (Throwable ignored) {}
+                report.append("  F6 hand-over: Beta had ").append(left).append(" chunk sections left to build when the tracer turned off")
+                        .append(" (built in spare time while tracing, frames under 25 ms; before 0.9.0 it was every one in view)\n");
+            }
+            PathTracer.INSTANCE.enabled = false;
+            wait = BetaPTConfig.modtestQuick ? 4 : 30;
+        }); // a few ticks: block entities (engines) settle their facing first
         steps.add(new Step() { // and until Beta has rebuilt the changed chunks: in a quick run its shot showed the page before
             int frames;
             @Override public void run(Minecraft m) {
@@ -699,6 +714,29 @@ public final class ModTest {
         report.append("  Screenshot: ").append(hudShot).append(".png\n");
         if (mc.currentScreen != null) listButtons(mc.currentScreen);
         hudShot = null;
+    }
+
+    /**
+     * The recipe viewer: its pages and counts, then pictures of the inventory with the item list beside it and of
+     * the pages the pack adds (IndustrialCraft's and the Aether's machines) plus crafting, to see they draw.
+     */
+    private static void recipeViewerStart(Minecraft mc) {
+        report.append(RecipeViewerCheck.report());
+        List<String[]> pages = new ArrayList<>();
+        for (String[] p : RecipeViewerCheck.pages)
+            if (p[0].startsWith("eebalance.") || p[0].equals("minecraft.crafting") || p[0].startsWith("buildcraft")) pages.add(p);
+        List<Step> s = new ArrayList<>();
+        s.add(m -> { m.setScreen(new net.minecraft.client.gui.screen.ingame.InventoryScreen(m.player)); wait = 6; });
+        s.add(m -> { hudShot = "recipes-inventory"; wait = 2; });
+        for (String[] p : pages) {
+            s.add(m -> {
+                try { RecipeViewerCheck.show(p[0]); } catch (Throwable t) { report.append("  couldn't open the ").append(p[1]).append(" page: ").append(t).append('\n'); }
+                wait = 4;
+            });
+            s.add(m -> { hudShot = "recipes-" + p[0].replaceAll("[^a-z0-9]+", "-"); wait = 2; });
+        }
+        s.add(m -> { RecipeViewerCheck.close(); m.setScreen(null); wait = 2; });
+        for (int i = s.size() - 1; i >= 0; i--) steps.addFirst(s.get(i));
     }
 
     private static void listButtons(net.minecraft.client.gui.screen.Screen screen) {
