@@ -65,6 +65,10 @@ final class ModInterop {
         for (Map.Entry<Integer, List<String>> e : byCode.entrySet()) {
             // meant to share a key: Equivalent Exchange's Liquid Jump is the jump key, used while standing on a liquid
             e.getValue().removeIf(k -> k.equals("Liquid Jump") && e.getValue().contains("key.jump"));
+            // the recipe viewer's keys (R recipes, U uses, O list) only act in an inventory screen, where
+            // in-game keys like Equivalent Exchange's Release Charge (also R) don't
+            if (e.getValue().stream().anyMatch(k -> !k.startsWith("key.alwaysmoreitems.")))
+                e.getValue().removeIf(k -> k.startsWith("key.alwaysmoreitems."));
             if (e.getValue().size() > 1) b.append("    ").append(org.lwjgl.input.Keyboard.getKeyName(e.getKey())).append(": ").append(e.getValue()).append('\n');
         }
         r.append("  keys bound twice:").append(b.length() == 0 ? " none\n" : "\n" + b);

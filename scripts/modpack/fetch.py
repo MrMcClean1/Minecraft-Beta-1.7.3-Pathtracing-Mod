@@ -11,7 +11,10 @@ MODRINTH = ["stationapi", "apron", "aether-stapi", "accessory-api", "mojangfix-s
             "block-helper", "better-world-options",
             # BuildCraft: the StationAPI port (DanyGames2014, ralf2oo2; MMPL) runs on the client and the server, unlike
             # the classic 2.1.1, which had no Babric server build. Pulls in NyaLib and UniWrench.
-            "buildcraft-stationapi"]
+            "buildcraft-stationapi",
+            # Always More Items (JEI for Beta, MIT): the recipe viewer, in recipe mode. Needed on the server too: StationAPI
+            # checks both sides know the same network packets, so a client with it can't join a server without it.
+            "always-more-items"]
 # Left out: better-nether-beta 1.0.0-alpha-9 calls StationAPI's old EntityRegister event, which StationAPI 2.0
 # alpha.6 removed, so the game crashes at start.
 # Apron is saved patched (patch-apron.py): the original crashes at start in this pack, client and server.
