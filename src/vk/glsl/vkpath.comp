@@ -79,7 +79,7 @@ layout(set = 0, binding = 15) uniform sampler2D uAtlasN;     // M9: LabPBR norma
 #define uWet          P.fx.z
 #define uEffects      P.ifx.x
 #define uHandEnt      P.ifx.y   // 1 + the traced hand's mob index when blocks mustn't hide it (Hand collision: OFF), else 0
-const uint MASK_SOLID = 1u, MASK_CLEAR = 2u;
+const uint MASK_SOLID = 1u, MASK_CLEAR = 2u, MASK_MOBS = 4u;
 const uint KIND_CROSS = 1u, KIND_MOB = 2u, KIND_FACE2 = 3u; // FACE2: one square between two touching see-through blocks
 
 const float PI = 3.14159265;
@@ -213,11 +213,12 @@ Hit trace(vec3 o, vec3 d, float maxT, bool anyHit, bool primary) {
 
     // Hand collision OFF: a camera ray sees the traced hand even where a block is nearer (standing against a wall,
     // the hand reaches into it; Beta draws it on top). It's lit from just in front of that block. Only the hand's
-    // triangles are accepted, within 3 blocks of the eye.
+    // triangles are accepted, within 3 blocks of the eye: only the mobs' instance is searched, and NoOpaque makes
+    // every triangle a candidate (an opaque one would be accepted on its own, and blocks are opaque).
     if (primary && uHandEnt > 0 && h.ent != uint(uHandEnt)) {
         float tw = h.hit ? h.t : maxT;
         rayQueryEXT qh;
-        rayQueryInitializeEXT(qh, uScene, gl_RayFlagsNoneEXT, MASK_SOLID, o, 0.0, d, 3.0);
+        rayQueryInitializeEXT(qh, uScene, gl_RayFlagsNoOpaqueEXT, MASK_MOBS, o, 0.0, d, 3.0);
         while (rayQueryProceedEXT(qh)) {
             if (rayQueryGetIntersectionTypeEXT(qh, false) != gl_RayQueryCandidateIntersectionTriangleEXT) continue;
             Tri t = triAt(rayQueryGetIntersectionInstanceCustomIndexEXT(qh, false), rayQueryGetIntersectionGeometryIndexEXT(qh, false),

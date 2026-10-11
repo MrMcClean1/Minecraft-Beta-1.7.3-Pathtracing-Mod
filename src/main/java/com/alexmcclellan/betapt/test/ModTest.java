@@ -374,10 +374,18 @@ public final class ModTest {
         steps.add(m -> {
             if (!handOverReported) { // the first time the tracer turns off (like F6) after a stretch of tracing
                 handOverReported = true;
-                int left = -1;
-                try { left = ((com.alexmcclellan.betapt.mixin.WorldRendererAccessor) m.worldRenderer).betapt$getDirtyChunks().size(); } catch (Throwable ignored) {}
-                report.append("  F6 hand-over: Beta had ").append(left).append(" chunk sections left to build when the tracer turned off")
-                        .append(" (built in spare time while tracing, frames under 25 ms; before 0.9.0 it was every one in view)\n");
+                int left = -1, inView = 0;
+                try {
+                    for (Object o : new ArrayList<>(((com.alexmcclellan.betapt.mixin.WorldRendererAccessor) m.worldRenderer).betapt$getDirtyChunks())) {
+                        left++;
+                        if (o instanceof net.minecraft.client.render.chunk.ChunkBuilder c && c.inFrustum) inView++;
+                    }
+                    left++;
+                } catch (Throwable ignored) {}
+                // Beta itself only builds sections in view (and any within 16 blocks): the rest wait until you turn to them
+                report.append("  F6 hand-over: Beta had ").append(inView).append(" chunk sections in view left to build when the tracer turned off (")
+                        .append(left).append(" in all; built in spare time while tracing, frames under 25 ms)")
+                        .append(inView > 300 ? " PROBLEM: it isn't keeping up" : "").append('\n');
             }
             PathTracer.INSTANCE.enabled = false;
             wait = BetaPTConfig.modtestQuick ? 4 : 30;
