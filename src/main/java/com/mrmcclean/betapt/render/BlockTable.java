@@ -40,6 +40,7 @@ public final class BlockTable {
     private static final int ENTRIES = StationCompat.MAX_ID * 16; // 4096 IDs (StationAPI's modded blocks are 256 and up) x 16 metadata
     private static final int INTS = 9; // info, 6 face textures, box count + first box, a constant tint colour
     public static final int MAX_BOXES = 12;
+    private static final int BED = 26;
     private static final boolean DEBUG_TEXTURES = Boolean.getBoolean("betapt.debugTextures");
     private static final boolean DEBUG_CAPTURE = Boolean.getBoolean("betapt.debugCapture");
     /** betapt.captureBlocks=false turns BlockCapture off (falls back to texture numbers and class-name shapes). */
@@ -122,11 +123,16 @@ public final class BlockTable {
                     };
                     view.id = id;
                     view.meta = meta;
+                    // chests: the metadata is which way the chest looks, from its neighbours (ChestLooks)
+                    int[][] chest = id == ChestLooks.CHEST ? ChestLooks.all() : null;
+                    int mirrored = 0;
                     for (int side = 0; side < 6; side++) {
                         // Prefer the world-aware lookup: grass, furnaces, dispensers, chests and stairs
                         // only give the right face textures that way.
                         try {
-                            tex[side] = Math.abs(b.getTextureId(view, 0, 64, 0, side)); // doors return a negative tile to mean "mirrored"
+                            int t = chest != null && meta < chest.length ? chest[meta][side] : b.getTextureId(view, 0, 64, 0, side);
+                            if (t < 0) mirrored |= 1 << side; // doors return a negative tile to mean "mirrored"
+                            tex[side] = Math.abs(t);
                         } catch (Throwable t) {
                             try {
                                 tex[side] = b.getTexture(side, meta);
@@ -137,10 +143,13 @@ public final class BlockTable {
                         // modded blocks: their own texture sheet's index -> the tile in our grid (StationCompat)
                         raw[side] = tex[side];
                         tex[side] = StationCompat.terrainTile(b, tex[side]) & 0xFFFF;
+                        if ((mirrored >> side & 1) != 0) tex[side] |= 2 << 16; // Beta mirrors it: flip u (BlockCapture.orientation's bits)
                     }
-                    // modded blocks: what Beta's own renderer actually draws (BlockCapture) beats the texture numbers
+                    // modded blocks: what Beta's own renderer actually draws (BlockCapture) beats the texture numbers.
+                    // Beds too: Beta's bed renderer turns the top to point the pillow at the head and mirrors some sides,
+                    // which the texture numbers don't say, so traced beds could lie the wrong way round.
                     BlockCapture.Result cap = null;
-                    if ((id >= 97 || (DEBUG_CAPTURE && id == 1)) && CAPTURE) {
+                    if ((id >= 97 || id == BED || (DEBUG_CAPTURE && id == 1)) && CAPTURE) {
                         cap = BlockCapture.capture(b, view);
                         if (DEBUG_CAPTURE && meta == 0) BlockCapture.log(id, meta, b, cap);
                         // tile 0 (grass top) from a modded block is a renderer drawing from its own texture, not the atlas: skip
