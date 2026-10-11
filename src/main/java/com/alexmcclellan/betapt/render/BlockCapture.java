@@ -49,7 +49,37 @@ public final class BlockCapture {
     }
 
     /** What a capture found: a tile per Beta face (0 down, 1 up, 2 north, 3 south, 4 west, 5 east; -1 none) and boxes. */
-    public record Result(int[] faceTile, List<float[]> boxes, int quads) {}
+    public record Result(int[] faceTile, List<float[]> boxes, int quads, int[] faceOrient) {}
+
+    /** The tracers' texture position on a face for a point on it (pathtrace.comp's faceUV, ChunkMesher.faceUV). */
+    private static float[] faceUV(int face, float x, float y, float z) {
+        switch (face) {
+            case 0: case 1: return new float[]{x, z};
+            case 2: return new float[]{1 - x, 1 - y};
+            case 3: return new float[]{x, 1 - y};
+            case 4: return new float[]{z, 1 - y};
+            default: return new float[]{1 - z, 1 - y};
+        }
+    }
+
+    /**
+     * How a drawn quad's texture sits on its face compared with faceUV: bit 1 swaps u and v, bit 2 flips u, bit 4
+     * flips v (after the swap). StationAPI models can turn a face's texture (BuildCraft's Builder and Architect Table
+     * tops), which the tracers otherwise drew the default way round.
+     */
+    private static int orientation(int side, int o) {
+        float[] e0 = faceUV(side, verts[o], verts[o + 1], verts[o + 2]);
+        double suu = 0, suv = 0, svu = 0, svv = 0; // d(actual u, v) against d(expected u, v), summed over the edges
+        for (int k = 1; k < 4; k++) {
+            int p = o + k * 5;
+            float[] e = faceUV(side, verts[p], verts[p + 1], verts[p + 2]);
+            double deu = e[0] - e0[0], dev = e[1] - e0[1], dau = verts[p + 3] - verts[o + 3], dav = verts[p + 4] - verts[o + 4];
+            suu += dau * deu; suv += dau * dev; svu += dav * deu; svv += dav * dev;
+        }
+        boolean swap = Math.abs(suv) > Math.abs(suu);
+        double du = swap ? suv : suu, dv = swap ? svu : svv;
+        return (swap ? 1 : 0) | (du < 0 ? 2 : 0) | (dv < 0 ? 4 : 0);
+    }
 
     /** Renders block b with metadata meta through Beta's renderer. Null if nothing came out or rendering failed. */
     static Result capture(Block b, SingleBlockView view) {
@@ -102,7 +132,7 @@ public final class BlockCapture {
         }
         int quads = count / 4;
         if (quads == 0) return null;
-        int[] tile = {-1, -1, -1, -1, -1, -1};
+        int[] tile = {-1, -1, -1, -1, -1, -1}, orient = new int[6];
         float[] best = new float[6];
         // axis-aligned quads by axis and direction: plane position and rectangle on the other two axes
         List<float[]> faces = new ArrayList<>(); // {axis, dir(+1/-1), plane, a0, b0, a1, b1}
@@ -131,10 +161,10 @@ public final class BlockCapture {
             float area = (hi0 - lo0) * (hi1 - lo1);
             int tl = StationCompat.tileAtUV(u, v);
             if (DEBUG_UV && q < 3) BetaPT.LOGGER.info("capture uv {} {} -> tile {}", u, v, tl);
-            if (tl >= 0 && area > best[side]) { best[side] = area; tile[side] = tl; }
+            if (tl >= 0 && area > best[side]) { best[side] = area; tile[side] = tl; orient[side] = orientation(side, o); }
             faces.add(new float[]{axis, dir, plane, lo0, lo1, hi0, hi1, tl});
         }
-        return new Result(tile, boxes(faces), quads);
+        return new Result(tile, boxes(faces), quads, orient);
     }
 
     private static final boolean DEBUG_UV = Boolean.getBoolean("betapt.debugCaptureUv");

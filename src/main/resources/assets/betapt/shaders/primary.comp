@@ -250,7 +250,7 @@ void main() {
                     vec3 p = lo + d * tp;
                     if (any(lessThan(p, vec3(0.0))) || any(greaterThan(p, vec3(1.0)))) continue;
                     vec2 cuv = vec2(k == 0 ? p.x : 1.0 - p.x, 1.0 - p.y);
-                    uint tile = blockInfo[entry * 9u + 1u + 2u];
+                    uint tile = blockInfo[entry * 9u + 1u + 2u] & 0xFFFFu;
                     if (atlas(tile, cuv).a <= ALPHA_CUT) continue;
                     best = tp; tHit = tp; uv = cuv; face = 2; found = true;
                     n = normalize(k == 0 ? vec3(1, 0, -1) : vec3(1, 0, 1)) * -sign(dot(d, k == 0 ? vec3(1, 0, -1) : vec3(1, 0, 1)));
@@ -258,7 +258,11 @@ void main() {
             }
 
             if (found) {
-                uint tile = tileOverride >= 0 ? uint(tileOverride) : blockInfo[entry * 9u + 1u + uint(face)];
+                uint tw = tileOverride >= 0 ? uint(tileOverride) : blockInfo[entry * 9u + 1u + uint(face)];
+                uint tile = tw & 0xFFFFu;
+                if ((tw & 0x10000u) != 0u) uv = uv.yx; // a face the block's model turns (pathtrace.comp's orientUV)
+                if ((tw & 0x20000u) != 0u) uv.x = 1.0 - uv.x;
+                if ((tw & 0x40000u) != 0u) uv.y = 1.0 - uv.y;
                 // grass block sides turn snowy when snow sits on top (same rule as GrassBlock)
                 if (id == 2u && face >= 2) {
                     uint above = voxel(wb + ivec3(0, 1, 0)) & 4095u;

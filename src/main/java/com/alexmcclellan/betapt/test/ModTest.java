@@ -365,6 +365,7 @@ public final class ModTest {
         steps.add(new Step() { // and until Beta has rebuilt the changed chunks: in a quick run its shot showed the page before
             int frames;
             @Override public void run(Minecraft m) {
+                if (ids.isEmpty()) return; // not a gallery page (dimension and scene shots): nothing was placed
                 java.util.List<?> dirty = null;
                 try { dirty = ((com.alexmcclellan.betapt.mixin.WorldRendererAccessor) m.worldRenderer).betapt$getDirtyChunks(); } catch (Throwable ignored) {}
                 int near = 0; // only the sections around the page matter (far ones can take a long time on a slow PC)
