@@ -36,7 +36,10 @@ for line in open(os.path.join(PACK, "SOURCES.txt"), encoding="utf-8").read().spl
 LICENCES = {"StationAPI": "MIT", "apron": "MIT (patched copy, see below)", "aether": "MIT", "accessoryapi": "CC0-1.0",
             "mojangfixstationapi": "LGPL-3.0", "modmenu": "MIT", "InventoryTweaks": "MIT", "BlockHelper": "CC-BY-NC-SA-4.0",
             "betterworldoptions": "MIT", "GlassConfigAPI": "CC0-1.0", "glass-networking": "MIT", "mod-remapping-api": "CC0-1.0",
-            "Buildcraft": "MMPL-1.0.1", "AlwaysMoreItems": "MIT", "NyaLib": "MIT", "UniWrench": "MIT", "ee-balance": "MIT (Beta PT Modpack)"}
+            "Buildcraft": "MMPL-1.0.1", "AlwaysMoreItems": "MIT", "NyaLib": "MIT", "UniWrench": "MIT", "ee-balance": "MIT (Beta PT Modpack)",
+            "iron-chest": "GPL-3.0-or-later", "terminal": "MIT", "food_stacks": "MIT", "tams-backpacks": "CC0-1.0",
+            "netherstorage": "CC0-1.0", "appleslices": "MIT", "stapi-mocreatures": "GPL-3.0-only", "betterf3": "MIT",
+            "logisticspipes": "MMPL-1.0.1", "InvTweaks-1.31": "MIT (patched copy, see below)"}
 
 def licence(name):
     return next((v for k, v in LICENCES.items() if name.startswith(k)), "see the jar")
