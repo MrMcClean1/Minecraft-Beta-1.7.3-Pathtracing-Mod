@@ -7,7 +7,7 @@ SOURCES.txt there (file, size, where it came from).
 import json, os, subprocess, sys, urllib.request, urllib.parse
 
 ROOT = os.path.abspath(os.path.join(os.path.dirname(__file__), "..", "..", "..", "modpack"))
-MODRINTH = ["stationapi", "apron", "aether-stapi", "accessory-api", "mojangfix-stationapi-edition", "modmenu-babric", "inventorytweaks",
+MODRINTH = ["stationapi", "apron", "aether-stapi", "accessory-api", "mojangfix-stationapi-edition", "modmenu-babric",
             "block-helper", "better-world-options",
             # BuildCraft: the StationAPI port (DanyGames2014, ralf2oo2; MMPL) runs on the client and the server, unlike
             # the classic 2.1.1, which had no Babric server build. Pulls in NyaLib and UniWrench.
@@ -27,7 +27,7 @@ MODRINTH = ["stationapi", "apron", "aether-stapi", "accessory-api", "mojangfix-s
 # alpha.6 removed, so the game crashes at start.
 # Apron is saved patched (patch-apron.py): the original crashes at start in this pack, client and server.
 SERVER_SKIP = set()
-CLIENT_ONLY = {"modmenu-babric", "inventorytweaks", "block-helper", "mojangfix-stationapi-edition", "apple-slices", "betterf3-stationapi", "reis-minimap-ornithe-port"}
+CLIENT_ONLY = {"modmenu-babric", "block-helper", "mojangfix-stationapi-edition", "apple-slices", "betterf3-stationapi", "reis-minimap-ornithe-port"}
 # The modpack repo (server libraries for ASM, pack-mod/tools) for the two patched copies made below
 REPO = os.path.join(os.path.dirname(__file__), "..", "..", "..", "modpack-repo")
 ARCH = "https://archive.org/download/minecraftbeta1.7.3modarchive/Minecraft%20Beta%201.7.3%20Mod%20Archive.zip/"
@@ -38,6 +38,9 @@ CLASSIC = {  # file in the archive -> sides
     # Equivalent Exchange (Forge 3.55) and Twilight Forest 1.4 (needs ShockAhPI, which Apron provides).
     # No Babric server builds: EE had none for b1.7.3, and Twilight Forest's server version edits the server jar.
     "EquivalentExchange_Forge_3.55_b173.zip": "client", "twilightforest.1p4_b173.zip": "client",
+    # Tekkit-style extras: MineFactory Reloaded (its IC2-compatible build) and the Elevator; Redstone Logic Gates and
+    # Force Field Engine need repacking or come from elsewhere, so GetClassicMods does them (see patch below)
+    "MinefactoryReloaded_Client_1.1.2-IC2Compat_b173.zip": "client", "elevator-v16_b173.zip": "client",
     "RedPowerCore-Server-1.7.1_b173.zip": "server", "RedPowerLogic-Server-1.7.1_b173.zip": "server",
     "RedPowerLighting-Server-1.7.1_b173.zip": "server", "RedPowerWiring-Server-1.7.1_b173.zip": "server",
     "RedPowerArray-Server-1.7.1_b173.zip": "server",

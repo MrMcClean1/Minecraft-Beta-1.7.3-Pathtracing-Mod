@@ -16,6 +16,9 @@ import java.util.zip.ZipOutputStream;
  * WeaponMod) from the Internet Archive's Minecraft Beta 1.7.3 Mod Archive into the instance's mods folder, and
  * checks each against the copy the pack was tested with (SHA-1).
  *
+ * MineFactory Reloaded (its IC2-compatible build), Elevator, Redstone Logic Gates (repacked without the Forge it
+ * bundles) and Force Field Engine are here too.
+ *
  * Some come as the archive has them, others need unpacking first (KIND below):
  *   Advanced Machines is saved as zAdvanced_Machines_b173.zip: it has to load after IndustrialCraft (whose blocks
  *     otherwise get registered under its name, and a world's IC2 ores go missing)
@@ -46,6 +49,11 @@ public final class GetClassicMods {
             {"zAdvanced_Machines_b173.zip", "Advanced_Machines_b173.zip", "c044b16508b69881d1522d54f8ebd46d5f434c8d"},
             {"WirelessRedstone14.zip", "wireless-redstone-v1.4_b173.zip", "fd712b3af5b1ebdea761c5fd1b60c56a2dd2f2fa", "inner-zips"},
             {"WeaponMod-5.2.1-betapt.zip", "Balkons_Weaponmod_b173.zip", "d5706743b05d99545336021be79fb94c05c10907", "weaponmod"},
+            {"MinefactoryReloaded_Client_1.1.2-IC2Compat_b173.zip", "MinefactoryReloaded_Client_1.1.2-IC2Compat_b173.zip", "4e966af6f203fb80ce0d87a00fc6011716561743"},
+            {"elevator-v16_b173.zip", "elevator-v16_b173.zip", "03037e6f1fb24bbdff0e95ac20c4c8fc5b4935d9"},
+            {"LogicalGates-4.1.2-betapt.zip", "MoareAIs_Logical_Gates_%5Bv4.1.2%5D_b173.zip", "ac116fcc22c2767600632a3766bf3348d88051cd", "logicgates"},
+            // not in the archive.org copy; the Minecraft Mod Archive's own file store has it
+            {"ForceField_1-0_b173.zip", "https://b2.mcarchive.net/file/mcarchive/9132b0a985173458295a7899422ae854fefd17ea11fc5465784eb570b2473e46/ForceField_1-0_1-7-3_into_mods_folder.zip", "de162de833238ae14b651f7ca87eec34e7975575"},
     };
 
     public static void main(String[] args) {
@@ -61,7 +69,7 @@ public final class GetClassicMods {
             System.out.println("[Beta PT Modpack] Downloading " + m[0] + " from the Internet Archive");
             String kind = m.length > 3 ? m[3] : "";
             File into = kind.isEmpty() ? dest : new File(mods, m[1] + ".download");
-            if (download(BASE + m[1], into, m[2]) && (kind.isEmpty() || unpack(kind, into, mods))) got++;
+            if (download(m[1].startsWith("http") ? m[1] : BASE + m[1], into, m[2]) && (kind.isEmpty() || unpack(kind, into, mods))) got++;
             else failed++;
             if (!kind.isEmpty()) into.delete();
         }
@@ -106,6 +114,20 @@ public final class GetClassicMods {
                     try (OutputStream out = new FileOutputStream(new File(mods, name))) { copy(in, out); }
                 }
                 return true;
+            }
+            if (kind.equals("logicgates")) { // the mod's classes and picture, without the Forge it comes with (the pack has Forge) and the PDFs
+                File zip = new File(mods, "LogicalGates-4.1.2-betapt.zip.part");
+                try (ZipOutputStream out = new ZipOutputStream(new FileOutputStream(zip))) {
+                    for (ZipEntry e; (e = in.getNextEntry()) != null; ) {
+                        String n = e.getName();
+                        if (e.isDirectory() || n.startsWith("Minecraft Forge") || n.endsWith(".pdf") || n.contains("/Documentation/")) continue;
+                        out.putNextEntry(new ZipEntry(n));
+                        copy(in, out);
+                        out.closeEntry();
+                    }
+                }
+                File dest = new File(mods, "LogicalGates-4.1.2-betapt.zip");
+                return (!dest.exists() || dest.delete()) && zip.renameTo(dest);
             }
             // weaponmod: the minecraft.jar folder into a zip, less Minecraft's own classes; the settings into .minecraft
             String folder = "Files for minecraft.jar/";
