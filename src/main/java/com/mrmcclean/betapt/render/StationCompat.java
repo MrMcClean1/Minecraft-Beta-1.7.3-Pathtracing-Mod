@@ -142,6 +142,13 @@ public final class StationCompat {
             int[] cp = new int[rows * 16 * 4], cnt = new int[2];
             int[] dims = gridFrom(terrain, atlasPx, aw, ah, out, tile, rows, cp, cnt, 0, count, null);
             int w0 = tile * 16;
+            // tiles that are the atlas's purple "no texture" fill: a block capture that lands on one has the wrong UVs
+            boolean[] miss = new boolean[count];
+            for (int i = 0; i < count; i++) {
+                int o = (((i >> 4) * tile + tile / 2) * w0 + (i & 15) * tile + tile / 2) * 4;
+                miss[i] = (out.get(o) & 255) == 214 && (out.get(o + 1) & 255) == 127 && (out.get(o + 2) & 255) == 255;
+            }
+            missingTiles = miss;
             for (int k = 0; k < named.size(); k++) {
                 int[] r = named.get(k);
                 int t = count + k, dx = (t & 15) * tile, dy = (t >> 4) * tile, sx = r[0], sy = r[1], sw = r[2], sh = r[3];
@@ -166,6 +173,7 @@ public final class StationCompat {
             scanBase = base; scanFrame = 0; scanChanged = new boolean[copyCount];
             int w = dims[0], h = dims[1];
             dumpGrid(out, w, h, "stationapi-terrain.png");
+            if (Boolean.getBoolean("betapt.debugAtlas")) dumpGrid(atlasPx, aw, ah, "game-atlas.png");
             if (gridTexture == 0) gridTexture = GL11.glGenTextures();
             int prev = GL11.glGetInteger(GL11.GL_TEXTURE_BINDING_2D);
             GL11.glBindTexture(GL11.GL_TEXTURE_2D, gridTexture);
@@ -358,6 +366,7 @@ public final class StationCompat {
 
     private static int[] atlasCells;
     private static int atlasCellsW, atlasCellsH;
+    private static boolean[] missingTiles = new boolean[0];
 
     /**
      * The terrain tile under a texture coordinate as a block renderer gives it to the Tessellator: the game atlas
@@ -367,7 +376,8 @@ public final class StationCompat {
         if (u < 0 || v < 0 || u >= 1 || v >= 1) return -1;
         if (!PRESENT) return (int) (u * 16) + 16 * (int) (v * 16);
         if (atlasCells == null) return -1;
-        return atlasCells[(int) (v * atlasCellsH) * atlasCellsW + (int) (u * atlasCellsW)];
+        int t = atlasCells[(int) (v * atlasCellsH) * atlasCellsW + (int) (u * atlasCellsW)];
+        return t >= 0 && t < missingTiles.length && missingTiles[t] ? -1 : t;
     }
 
     /** The animated tiles in our grid (water, lava, fire, portals, modded ones): x, y per tile, gridTile pixels square. */
