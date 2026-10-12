@@ -824,7 +824,9 @@ public final class ModTest {
             for (int i = 0; i < 36; i++) m.player.inventory.main[i] = null;
             for (net.minecraft.item.Item it : net.minecraft.item.Item.ITEMS)
                 if (it != null && it.getTranslationKey() != null && it.getTranslationKey().toLowerCase(Locale.ROOT).endsWith("quarry")) quarry[0] = it.id;
-            int[][] give = {{17, 4}, {4, 24}, {265, 24}, {266, 16}, {264, 11}, {331, 1}}; // logs, cobblestone, iron, gold, diamonds, redstone
+            // exactly enough: its 7 gears (3 iron, 2 gold, 2 diamond) are each built up from a stone gear, so 7 wooden
+            // gears (28 sticks), 28 cobblestone, 28 iron, 16 gold; 8 + 3 diamonds with the pickaxe and its 2 sticks
+            int[][] give = {{17, 4}, {4, 28}, {265, 28}, {266, 16}, {264, 11}, {331, 1}}; // logs, cobblestone, iron, gold, diamonds, redstone
             for (int i = 0; i < give.length; i++) m.player.inventory.main[9 + i] = new ItemStack(give[i][0], give[i][1], 0);
             m.player.openCraftingScreen(table[0], table[1], table[2]);
             wait = 6;
