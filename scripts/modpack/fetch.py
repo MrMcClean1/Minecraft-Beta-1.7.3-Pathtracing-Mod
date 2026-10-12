@@ -20,12 +20,14 @@ MODRINTH = ["stationapi", "apron", "aether-stapi", "accessory-api", "mojangfix-s
             # Mod Menu Beta, which BetterF3 can't use.
             "iron-chests-stapi", "tams-backpacks", "nether-storage-stationapi", "foodstacks", "apple-slices", "betterf3-stationapi",
             # Mo' Creatures (StationAPI port) and Logistics Pipes (BuildCraft StationAPI's)
-            "mo-creatures-stationapi", "logistics-pipes-stationapi"]
+            "mo-creatures-stationapi", "logistics-pipes-stationapi",
+            # Rei's Minimap (StationAPI port, MIT): Tekkit Classic's minimap
+            "reis-minimap-ornithe-port"]
 # Left out: better-nether-beta 1.0.0-alpha-9 calls StationAPI's old EntityRegister event, which StationAPI 2.0
 # alpha.6 removed, so the game crashes at start.
 # Apron is saved patched (patch-apron.py): the original crashes at start in this pack, client and server.
 SERVER_SKIP = set()
-CLIENT_ONLY = {"modmenu-babric", "inventorytweaks", "block-helper", "mojangfix-stationapi-edition", "apple-slices", "betterf3-stationapi"}
+CLIENT_ONLY = {"modmenu-babric", "inventorytweaks", "block-helper", "mojangfix-stationapi-edition", "apple-slices", "betterf3-stationapi", "reis-minimap-ornithe-port"}
 # The modpack repo (server libraries for ASM, pack-mod/tools) for the two patched copies made below
 REPO = os.path.join(os.path.dirname(__file__), "..", "..", "..", "modpack-repo")
 ARCH = "https://archive.org/download/minecraftbeta1.7.3modarchive/Minecraft%20Beta%201.7.3%20Mod%20Archive.zip/"
@@ -108,6 +110,10 @@ def main():
                 todo.append((slug, side))
     for name, side in CLASSIC.items():
         save(side, urllib.parse.unquote(name), get(ARCH + name), "archive.org: " + ARCH + name, log)
+    # the classic mods that need unpacking or renaming (Advanced Machines, Wireless Redstone, WeaponMod): the
+    # pack's own downloader does that, as it does for players on their first launch
+    subprocess.run(["java", os.path.join(os.path.dirname(__file__), "classic-mods", "GetClassicMods.java"),
+                    os.path.join(ROOT, "client", "mods")], check=True)
     patch_tools(log)
     # EE Balance, the pack's own Equivalent Exchange difficulty mod (modpack repo: pack-mod/), built beforehand
     eb = os.path.join(os.path.dirname(__file__), "..", "..", "..", "modpack-repo", "pack-mod", "build", "libs", "ee-balance-1.0.0.jar")
