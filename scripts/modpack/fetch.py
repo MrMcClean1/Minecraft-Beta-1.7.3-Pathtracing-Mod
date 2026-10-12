@@ -7,19 +7,27 @@ SOURCES.txt there (file, size, where it came from).
 import json, os, subprocess, sys, urllib.request, urllib.parse
 
 ROOT = os.path.abspath(os.path.join(os.path.dirname(__file__), "..", "..", "..", "modpack"))
-MODRINTH = ["stationapi", "apron", "aether-stapi", "accessory-api", "mojangfix-stationapi-edition", "modmenu-beta", "inventorytweaks",
+MODRINTH = ["stationapi", "apron", "aether-stapi", "accessory-api", "mojangfix-stationapi-edition", "modmenu-babric", "inventorytweaks",
             "block-helper", "better-world-options",
             # BuildCraft: the StationAPI port (DanyGames2014, ralf2oo2; MMPL) runs on the client and the server, unlike
             # the classic 2.1.1, which had no Babric server build. Pulls in NyaLib and UniWrench.
             "buildcraft-stationapi",
             # Always More Items (JEI for Beta, MIT): the recipe viewer, in recipe mode. Needed on the server too: StationAPI
             # checks both sides know the same network packets, so a client with it can't join a server without it.
-            "always-more-items"]
+            "always-more-items",
+            # quality of life: bigger chests (Iron Chests; its library Terminal comes as a dependency), backpacks, shared
+            # Nether chests, food that stacks to 8, the food preview, BetterF3's debug screen. Mod Menu Babric replaces
+            # Mod Menu Beta, which BetterF3 can't use.
+            "iron-chests-stapi", "tams-backpacks", "nether-storage-stationapi", "foodstacks", "apple-slices", "betterf3-stationapi",
+            # Mo' Creatures (StationAPI port) and Logistics Pipes (BuildCraft StationAPI's)
+            "mo-creatures-stationapi", "logistics-pipes-stationapi"]
 # Left out: better-nether-beta 1.0.0-alpha-9 calls StationAPI's old EntityRegister event, which StationAPI 2.0
 # alpha.6 removed, so the game crashes at start.
 # Apron is saved patched (patch-apron.py): the original crashes at start in this pack, client and server.
 SERVER_SKIP = set()
-CLIENT_ONLY = {"modmenu-beta", "inventorytweaks", "block-helper", "mojangfix-stationapi-edition"}
+CLIENT_ONLY = {"modmenu-babric", "inventorytweaks", "block-helper", "mojangfix-stationapi-edition", "apple-slices", "betterf3-stationapi"}
+# The modpack repo (server libraries for ASM, pack-mod/tools) for the two patched copies made below
+REPO = os.path.join(os.path.dirname(__file__), "..", "..", "..", "modpack-repo")
 ARCH = "https://archive.org/download/minecraftbeta1.7.3modarchive/Minecraft%20Beta%201.7.3%20Mod%20Archive.zip/"
 CLASSIC = {  # file in the archive -> sides
     "IndustrialCraft%C2%B2_v1.00_b173.zip": "client",
@@ -31,6 +39,8 @@ CLASSIC = {  # file in the archive -> sides
     "RedPowerCore-Server-1.7.1_b173.zip": "server", "RedPowerLogic-Server-1.7.1_b173.zip": "server",
     "RedPowerLighting-Server-1.7.1_b173.zip": "server", "RedPowerWiring-Server-1.7.1_b173.zip": "server",
     "RedPowerArray-Server-1.7.1_b173.zip": "server",
+    # Inventory Tweaks 1.31 (MIT): sorting (Z, middle-click). Saved patched, see patch_tools below.
+    "InvTweaks-1.31_b173.zip": "client",
 }
 
 def get(url):
@@ -60,6 +70,26 @@ def save_apron(name, data, source, log):
         subprocess.run([sys.executable, patch, orig, out] + extra, check=True)
         log.append(f"{side}\t{os.path.basename(out)}\t{os.path.getsize(out)}\t{source} (patched by patch-apron.py)")
 
+def patch_tools(log):
+    """The pack's two patched copies, made with its tools (Java 21 and ASM from the server's libraries):
+    InvTweaks 1.31 sorts with the slots other mods add and knows Iron Chests' screens (PatchInvTweaks.java), and the
+    server's Iron Chests leaves out the chest screens, which crash a dedicated server (PatchIronChestServer.java)."""
+    cp = os.path.join(REPO, "server", "libraries", "*")
+    tools = os.path.join(REPO, "pack-mod", "tools")
+    mods = {s: os.path.join(ROOT, s, "mods") for s in ("client", "server")}
+    inv = os.path.join(mods["client"], "InvTweaks-1.31_b173.zip")
+    if os.path.exists(inv):
+        out = os.path.join(mods["client"], "InvTweaks-1.31-betapt.zip")
+        subprocess.run(["java", "-cp", cp, os.path.join(tools, "PatchInvTweaks.java"), inv, out], check=True)
+        os.remove(inv)
+        log.append(f"client\t{os.path.basename(out)}\t{os.path.getsize(out)}\tInvTweaks-1.31_b173.zip patched by PatchInvTweaks.java")
+    for name in [n for n in os.listdir(mods["server"]) if n.startswith("iron-chest-") and not n.endswith("-server.jar")]:
+        orig = os.path.join(mods["server"], name)
+        out = orig.replace(".jar", "-server.jar")
+        subprocess.run(["java", "-cp", cp, os.path.join(tools, "PatchIronChestServer.java"), orig, out], check=True)
+        os.remove(orig)
+        log.append(f"server\t{os.path.basename(out)}\t{os.path.getsize(out)}\t{name} patched by PatchIronChestServer.java")
+
 def main():
     log, seen = [], set()
     todo = [(p, "client" if p in CLIENT_ONLY or p in SERVER_SKIP else "both") for p in MODRINTH]
@@ -78,6 +108,7 @@ def main():
                 todo.append((slug, side))
     for name, side in CLASSIC.items():
         save(side, urllib.parse.unquote(name), get(ARCH + name), "archive.org: " + ARCH + name, log)
+    patch_tools(log)
     # EE Balance, the pack's own Equivalent Exchange difficulty mod (modpack repo: pack-mod/), built beforehand
     eb = os.path.join(os.path.dirname(__file__), "..", "..", "..", "modpack-repo", "pack-mod", "build", "libs", "ee-balance-1.0.0.jar")
     if os.path.exists(eb): save("both", "ee-balance-1.0.0.jar", open(eb, "rb").read(), "Beta PT Modpack repo pack-mod/ (MIT)", log)
