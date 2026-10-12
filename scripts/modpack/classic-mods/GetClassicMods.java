@@ -6,11 +6,24 @@ import java.io.OutputStream;
 import java.net.HttpURLConnection;
 import java.net.URL;
 import java.security.MessageDigest;
+import java.util.zip.ZipEntry;
+import java.util.zip.ZipInputStream;
+import java.util.zip.ZipOutputStream;
 
 /**
  * Beta PT Modpack: downloads the classic Beta 1.7.3 mods that can't be re-shared (IndustrialCraft 2, RedPower,
- * Equivalent Exchange, Twilight Forest) from the Internet Archive's Minecraft Beta 1.7.3 Mod Archive into the
- * instance's mods folder, and checks each against the copy the pack was tested with (SHA-1).
+ * Equivalent Exchange, Twilight Forest, and from Tekkit Classic: Advanced Machines, Wireless Redstone, Balkon's
+ * WeaponMod) from the Internet Archive's Minecraft Beta 1.7.3 Mod Archive into the instance's mods folder, and
+ * checks each against the copy the pack was tested with (SHA-1).
+ *
+ * Some come as the archive has them, others need unpacking first (KIND below):
+ *   Advanced Machines is saved as zAdvanced_Machines_b173.zip: it has to load after IndustrialCraft (whose blocks
+ *     otherwise get registered under its name, and a world's IC2 ores go missing)
+ *   Wireless Redstone's archive file holds the mod and its five add-ons as zips of their own (the Clocker add-on
+ *     is left out for now, see unpack)
+ *   WeaponMod's classes are in a folder meant for minecraft.jar; they're put in a zip of their own, without its
+ *     copies of two Minecraft classes (PlayerEntity, LivingEntity), which would undo the other mods' changes to them
+ *     (EE Balance adds what WeaponMod's LivingEntity added); its settings file goes in .minecraft
  *
  * MultiMC and Prism Launcher run it before every launch with the instance's own Java:
  *   "$INST_JAVA" -jar "$INST_DIR/get-classic-mods.jar" "$INST_MC_DIR/mods"
@@ -20,7 +33,7 @@ import java.security.MessageDigest;
  */
 public final class GetClassicMods {
     private static final String BASE = "https://archive.org/download/minecraftbeta1.7.3modarchive/Minecraft%20Beta%201.7.3%20Mod%20Archive.zip/";
-    // file name, name in the archive (URL-encoded), SHA-1
+    // file name, name in the archive (URL-encoded), SHA-1[, kind]
     private static final String[][] MODS = {
             {"IndustrialCraft²_v1.00_b173.zip", "IndustrialCraft%C2%B2_v1.00_b173.zip", "7a61b1b1ed2d295b8a391fbd0ef2d0588b7d5be0"},
             {"RedPowerCore-1.7.1_b173.zip", "RedPowerCore-1.7.1_b173.zip", "0b2ef1719af7c193019d65a70b69134aa1bfcc42"},
@@ -30,6 +43,9 @@ public final class GetClassicMods {
             {"RedPowerArray-1.7.1_b173.zip", "RedPowerArray-1.7.1_b173.zip", "3c01a4f50273d63a51ec8c98ff18f4e0e8b568df"},
             {"EquivalentExchange_Forge_3.55_b173.zip", "EquivalentExchange_Forge_3.55_b173.zip", "932b87043ecd88db7f0cdf246b962e00209647be"},
             {"twilightforest.1p4_b173.zip", "twilightforest.1p4_b173.zip", "5377f8e376fab3f8c6079a4617324d0362711137"},
+            {"zAdvanced_Machines_b173.zip", "Advanced_Machines_b173.zip", "c044b16508b69881d1522d54f8ebd46d5f434c8d"},
+            {"WirelessRedstone14.zip", "wireless-redstone-v1.4_b173.zip", "fd712b3af5b1ebdea761c5fd1b60c56a2dd2f2fa", "inner-zips"},
+            {"WeaponMod-5.2.1-betapt.zip", "Balkons_Weaponmod_b173.zip", "d5706743b05d99545336021be79fb94c05c10907", "weaponmod"},
     };
 
     public static void main(String[] args) {
@@ -43,8 +59,11 @@ public final class GetClassicMods {
             File dest = new File(mods, m[0]);
             if (dest.isFile() && dest.length() > 0) continue; // there already (yours to keep, even if it's another copy)
             System.out.println("[Beta PT Modpack] Downloading " + m[0] + " from the Internet Archive");
-            if (download(BASE + m[1], dest, m[2])) got++;
+            String kind = m.length > 3 ? m[3] : "";
+            File into = kind.isEmpty() ? dest : new File(mods, m[1] + ".download");
+            if (download(BASE + m[1], into, m[2]) && (kind.isEmpty() || unpack(kind, into, mods))) got++;
             else failed++;
+            if (!kind.isEmpty()) into.delete();
         }
         if (got > 0) System.out.println("[Beta PT Modpack] Downloaded " + got + " classic mod(s)");
         if (failed > 0) {
@@ -75,6 +94,48 @@ public final class GetClassicMods {
             }
         }
         return false;
+    }
+
+    /** Takes a mod out of an archive file that doesn't go in the mods folder as it is (see KIND above). */
+    private static boolean unpack(String kind, File archive, File mods) {
+        try (ZipInputStream in = new ZipInputStream(new FileInputStream(archive))) {
+            if (kind.equals("inner-zips")) { // every zip inside, as a file of its own
+                for (ZipEntry e; (e = in.getNextEntry()) != null; ) {
+                    String name = e.getName().substring(e.getName().lastIndexOf('/') + 1);
+                    if (e.isDirectory() || !name.endsWith(".zip")) continue;
+                    // the Clocker add-on is left out for now: its block gets another number than the one its item
+                    // drops as, and saving that dropped item stops the game (being worked on)
+                    if (name.startsWith("WirelessRedstoneClocker")) continue;
+                    try (OutputStream out = new FileOutputStream(new File(mods, name))) { in.transferTo(out); }
+                }
+                return true;
+            }
+            // weaponmod: the minecraft.jar folder into a zip, less Minecraft's own classes; the settings into .minecraft
+            String folder = "Files for minecraft.jar/";
+            File zip = new File(mods, "WeaponMod-5.2.1-betapt.zip.part");
+            try (ZipOutputStream out = new ZipOutputStream(new FileOutputStream(zip))) {
+                for (ZipEntry e; (e = in.getNextEntry()) != null; ) {
+                    String n = e.getName();
+                    if (n.endsWith("/weaponmod.properties") && !n.contains(folder)) {
+                        File props = new File(mods.getAbsoluteFile().getParentFile(), "weaponmod.properties");
+                        if (!props.exists()) try (OutputStream o = new FileOutputStream(props)) { in.transferTo(o); }
+                        continue;
+                    }
+                    int at = n.indexOf(folder);
+                    if (at < 0 || e.isDirectory()) continue;
+                    String inner = n.substring(at + folder.length());
+                    if (inner.equals("gs.class") || inner.equals("ls.class") || inner.isEmpty()) continue;
+                    out.putNextEntry(new ZipEntry(inner));
+                    in.transferTo(out);
+                    out.closeEntry();
+                }
+            }
+            File dest = new File(mods, "WeaponMod-5.2.1-betapt.zip");
+            return (!dest.exists() || dest.delete()) && zip.renameTo(dest);
+        } catch (Exception e) {
+            System.err.println("[Beta PT Modpack]   couldn't unpack " + archive.getName() + ": " + e.getMessage());
+            return false;
+        }
     }
 
     /** Follows redirects, also between http and https (archive.org sends you to a mirror). */
