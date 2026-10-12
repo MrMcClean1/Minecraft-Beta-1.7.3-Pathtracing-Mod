@@ -1851,6 +1851,47 @@ public final class ModTest {
         return false;
     }
 
+    /**
+     * The pack server's optional features (EE Balance: anticheat, factions, Essentials-style commands), each turned on
+     * in server.properties, tried by an op with the commands a player types. One player, so what needs two (/tpa, a
+     * faction keeping others out) isn't covered.
+     */
+    private static void mpFeatures() {
+        report.append("\nServer features\n");
+        String[][] tries = {
+                {"/motd", "Welcome", "motd: "}, {"/sethome h1", "Home h1 set", "sethome: "}, {"/homes", "Homes (1/", "homes: "},
+                {"/setwarp w1", "Warp w1 set", "setwarp: "}, {"/warps", "Warps:", "warps: "},
+                {"/msg Tester hello", "[you -> Tester] ", "msg: "}, {"/back", "Nowhere to go back", "back with nowhere to go: "},
+                {"/f create TestFac", "Made the faction TestFac", "f create: "}, {"/f claim", "Claimed this chunk", "f claim: "},
+                {"/f claim", "yours already", "f claim again: "}, {"/f info", "leader tester", "f info: "},
+                {"/f map", "Map (north up)", "f map: "}, {"/f sethome", "set TestFac's home", "f sethome: "},
+                {"/f unclaim", "free land again", "f unclaim: "}, {"/f disband", "was disbanded", "f disband: "},
+                {"/anticheat status", "[Anticheat] ", "anticheat status: "}, {"/delhome h1", "Home h1 deleted", "delhome: "},
+                {"/delwarp w1", "Warp w1 deleted", "delwarp: "},
+        };
+        if (Boolean.getBoolean("betapt.mpAnticheat")) { // a hacked client's digging out of reach: kicked, then banned for a while
+            steps.add(m -> {
+                for (int i = 0; i < 6; i++)
+                    m.getNetworkHandler().sendPacket(new net.minecraft.network.packet.c2s.play.PlayerActionC2SPacket(0, (int) m.player.x + 60, 64, (int) m.player.z, 1));
+                wait = 60;
+            });
+            steps.add(m -> report.append("  PROBLEM: six digs 60 blocks away and the server didn't kick\n"));
+            return;
+        }
+        for (String[] t : tries) steps.add(m -> { command(m, t[0]); expect(t[1], t[2], 6); wait = 6; });
+        steps.add(m -> { command(m, "/sethome back1"); expect("Home back1 set", "sethome: ", 6); wait = 6; });
+        steps.add(m -> { command(m, "/pt go 3 3"); expect("pt go", "moved away: ", 30); wait = 60; });
+        for (String[] t : new String[][]{{"/home back1", "home"}, {"/spawn", "spawn"}, {"/back", "back"}}) {
+            steps.add(m -> { command(m, t[0]); wait = 140; }); // 3 s delay, and the server's chat comes back
+            steps.add(m -> {
+                StringBuilder b = new StringBuilder();
+                synchronized (chat) { for (int i = chatMark; i < chat.size(); i++) b.append(" | ").append(chat.get(i).replaceAll("\u00a7.", "")); }
+                report.append("  ").append(t[1]).append(": ").append(b.length() == 0 ? "NO ANSWER" : b.toString()).append('\n');
+            });
+        }
+        steps.add(m -> { command(m, "/delhome back1"); wait = 6; });
+    }
+
     private static void serverHealth(String label) {
         steps.add(m -> { if (packServer()) { command(m, "/pt tps"); expectAll("pt tps", label, 10); } });
     }
@@ -2063,6 +2104,7 @@ public final class ModTest {
         boolean cmdOnly = Boolean.getBoolean("betapt.mpCommandsOnly");
         if (cmdOnly) PathTracer.INSTANCE.enabled = false;
         report.append("Multiplayer test on ").append(BetaPTConfig.modtestServer).append(" as ").append(mc.player.name).append('\n');
+        if (Boolean.getBoolean("betapt.mpFeatures")) { mpFeatures(); return; } // just the pack server's optional features
         partStart = System.nanoTime();
         String me = mc.player.name;
         long day = startTime - startTime % 24000;
