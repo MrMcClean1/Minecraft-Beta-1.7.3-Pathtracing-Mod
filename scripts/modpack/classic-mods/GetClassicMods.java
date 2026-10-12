@@ -19,8 +19,8 @@ import java.util.zip.ZipOutputStream;
  * Some come as the archive has them, others need unpacking first (KIND below):
  *   Advanced Machines is saved as zAdvanced_Machines_b173.zip: it has to load after IndustrialCraft (whose blocks
  *     otherwise get registered under its name, and a world's IC2 ores go missing)
- *   Wireless Redstone's archive file holds the mod and its five add-ons as zips of their own (the Clocker add-on
- *     is left out for now, see unpack)
+ *   Wireless Redstone's archive file holds the mod and its five add-ons as zips of their own (its blocks drop
+ *     the numbers they asked for, not the ones they got: EE Balance's ClassicIdFix sets them right)
  *   WeaponMod's classes are in a folder meant for minecraft.jar; they're put in a zip of their own, without its
  *     copies of two Minecraft classes (PlayerEntity, LivingEntity), which would undo the other mods' changes to them
  *     (EE Balance adds what WeaponMod's LivingEntity added); its settings file goes in .minecraft
@@ -103,10 +103,7 @@ public final class GetClassicMods {
                 for (ZipEntry e; (e = in.getNextEntry()) != null; ) {
                     String name = e.getName().substring(e.getName().lastIndexOf('/') + 1);
                     if (e.isDirectory() || !name.endsWith(".zip")) continue;
-                    // the Clocker add-on is left out for now: its block gets another number than the one its item
-                    // drops as, and saving that dropped item stops the game (being worked on)
-                    if (name.startsWith("WirelessRedstoneClocker")) continue;
-                    try (OutputStream out = new FileOutputStream(new File(mods, name))) { in.transferTo(out); }
+                    try (OutputStream out = new FileOutputStream(new File(mods, name))) { copy(in, out); }
                 }
                 return true;
             }
@@ -118,7 +115,7 @@ public final class GetClassicMods {
                     String n = e.getName();
                     if (n.endsWith("/weaponmod.properties") && !n.contains(folder)) {
                         File props = new File(mods.getAbsoluteFile().getParentFile(), "weaponmod.properties");
-                        if (!props.exists()) try (OutputStream o = new FileOutputStream(props)) { in.transferTo(o); }
+                        if (!props.exists()) try (OutputStream o = new FileOutputStream(props)) { copy(in, o); }
                         continue;
                     }
                     int at = n.indexOf(folder);
@@ -126,7 +123,7 @@ public final class GetClassicMods {
                     String inner = n.substring(at + folder.length());
                     if (inner.equals("gs.class") || inner.equals("ls.class") || inner.isEmpty()) continue;
                     out.putNextEntry(new ZipEntry(inner));
-                    in.transferTo(out);
+                    copy(in, out);
                     out.closeEntry();
                 }
             }
@@ -136,6 +133,11 @@ public final class GetClassicMods {
             System.err.println("[Beta PT Modpack]   couldn't unpack " + archive.getName() + ": " + e.getMessage());
             return false;
         }
+    }
+
+    private static void copy(InputStream in, OutputStream out) throws java.io.IOException { // (Java 8: no transferTo)
+        byte[] buf = new byte[65536];
+        for (int n; (n = in.read(buf)) > 0; ) out.write(buf, 0, n);
     }
 
     /** Follows redirects, also between http and https (archive.org sends you to a mirror). */
