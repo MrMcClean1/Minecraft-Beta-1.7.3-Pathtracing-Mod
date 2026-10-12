@@ -1151,26 +1151,20 @@ public final class ModTest {
         clearPage(mc);
         java.nio.file.Path f = BetaPTConfig.gameDir().resolve("betapt").resolve("modtest-skin.png");
         boolean real = java.nio.file.Files.exists(f);
-        try {
-            if (!real) {
-                f = java.nio.file.Files.createTempFile("betapt-skin", ".png");
-                javax.imageio.ImageIO.write(testSkin(), "png", f.toFile());
-            }
-        } catch (Exception e) { report.append("  PROBLEM: couldn't write the test skin: ").append(e).append('\n'); return; }
-        final String url = f.toUri().toString();
-        final String savedUrl = mc.player.skinUrl;
+        java.awt.image.BufferedImage img;
+        try { img = real ? javax.imageio.ImageIO.read(f.toFile()) : testSkin(); }
+        catch (Exception e) { report.append("  PROBLEM: couldn't read the skin: ").append(e).append('\n'); return; }
         final boolean savedThird = mc.options.thirdPerson;
         int x0 = baseX + 3, z0 = baseZ + 3;
         look(mc, x0 + 0.5, baseY + 1.62, z0 + 0.5, 0f, 10f);
-        mc.player.skinUrl = url;
         mc.options.thirdPerson = true;
-        report.append("  skin: ").append(real ? f.getFileName() : "the test colours").append('\n');
-        steps.add(m -> { m.player.skinUrl = url; wait = 40; }); // MojangFix may set its own: put ours back, then let it load
+        report.append("  skin: ").append(real ? f.getFileName() : "the test colours").append(" ").append(img.getWidth()).append(" x ").append(img.getHeight()).append('\n');
+        // loaded straight into the texture the player is drawn with (what a skin arriving from the server does)
+        steps.add(m -> { int id = m.textureManager.getTextureId(m.player.getTexture()); m.textureManager.load(img, id); wait = 40; });
         threeShots("skin", List.of(), false);
         steps.add(m -> {
             if (!real) report.append("  colours seen (head, body, right arm, left arm, right leg, left leg):\n")
                     .append("    Beta    ").append(skinColours("skin-beta")).append("\n    OpenGL  ").append(skinColours("skin-gl")).append('\n');
-            m.player.skinUrl = savedUrl;
             m.options.thirdPerson = savedThird;
             wait = 4;
         });
