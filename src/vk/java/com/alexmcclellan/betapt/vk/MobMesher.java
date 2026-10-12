@@ -7,7 +7,7 @@ package com.alexmcclellan.betapt.vk;
  * the way Beta wraps a skin around a box (pathtrace.comp's skinTexel).
  *
  * Box input, 24 floats each (EntityCapture.upload): centre xyz + half x, inverse axes rows (+ half y,
- * half z, overlay opacity), colour (linear) + skin layer, skin u, v, mirror flag, size in texels packed
+ * half z, overlay opacity), colour (linear) + skin layer, skin u, v, row scale (negative: mirrored), size in texels packed
  * as x + y * 256 + z * 65536. A box with layer -2 is a hurt/creeper flash laid over the box just like it.
  */
 final class MobMesher {
@@ -52,7 +52,8 @@ final class MobMesher {
             float hx = b[o + 3], hy = b[o + 7], hz = b[o + 11];
             float[] r0 = {b[o + 4], b[o + 5], b[o + 6]}, r1 = {b[o + 8], b[o + 9], b[o + 10]}, r2 = {b[o + 12], b[o + 13], b[o + 14]};
             double[] a = invert(r0, r1, r2); // local -> world axes
-            boolean mir = b[o + 22] > 0.5f;
+            boolean mir = b[o + 22] < 0; // the mirror slot: the row scale, negative for a mirrored part
+            float vScale = Math.abs(b[o + 22]);
             int packed = Math.round(b[o + 23]);
             float dx = packed & 255, dy = (packed >> 8) & 255, dz = packed >> 16, u0 = b[o + 20], v0 = b[o + 21];
             int skin = layer >= 0 ? Math.round(layer) + 1 : 0;
@@ -76,7 +77,7 @@ final class MobMesher {
                     else if (ln[1] > 0) { u = u0 + dz + dx + gx * dx; v = v0 + fz * dz; }
                     else if (ln[2] < 0) { u = u0 + dz + gx * dx; v = v0 + dz + fy * dy; }
                     else { u = u0 + 2 * dz + dx + (1 - gx) * dx; v = v0 + dz + fy * dy; }
-                    uv[c][0] = u; uv[c][1] = v;
+                    uv[c][0] = u; uv[c][1] = v * vScale;
                 }
                 // face normal back into the world: transpose of the inverse axes, as the OpenGL tracer
                 float nx = r0[0] * ln[0] + r1[0] * ln[1] + r2[0] * ln[2];

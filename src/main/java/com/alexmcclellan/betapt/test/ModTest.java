@@ -319,6 +319,8 @@ public final class ModTest {
         if (part("effects")) steps.add(m -> inline(m, ModTest::effectsStart)); // Path Tracer > Effects...
         if (part("effects")) steps.add(m -> mark("effects"));
         if (part("hand")) steps.add(m -> inline(m, ModTest::handStart)); // the traced hand against a wall, collision off and on
+        if (part("skin")) steps.add(m -> inline(m, ModTest::skinStart)); // a 64 x 64 player skin, Beta's renderer and traced
+        if (part("skin")) steps.add(m -> mark("skin"));
         if (part("hand")) steps.add(m -> mark("hand"));
         if (part("crack")) steps.add(m -> inline(m, ModTest::crackStart)); // the crack on a block being broken (IndustrialCraft's copper ore)
         if (part("crack")) steps.add(m -> mark("crack"));
@@ -1135,6 +1137,82 @@ public final class ModTest {
             fxUndo.clear();
             wait = BetaPTConfig.modtestQuick ? 2 : 10;
         });
+    }
+
+    /**
+     * A player in today's 64 x 64 skin (MojangFix loads those, with the left arm and leg in their own place and the
+     * hat, jacket and sleeve layers): you in third person, from Beta's renderer and both tracers. The test skin colours
+     * each part on its own (head red, body green, right arm blue, left arm yellow, right leg cyan, left leg magenta),
+     * so a tracer reading the skin wrong shows the wrong colours, or misses some. betapt/modtest-skin.png in the game
+     * folder, if there, is used instead (a real skin to look at).
+     */
+    private static void skinStart(Minecraft mc) {
+        report.append("\nA 64 x 64 player skin, third person\n");
+        clearPage(mc);
+        java.nio.file.Path f = BetaPTConfig.gameDir().resolve("betapt").resolve("modtest-skin.png");
+        boolean real = java.nio.file.Files.exists(f);
+        try {
+            if (!real) {
+                f = java.nio.file.Files.createTempFile("betapt-skin", ".png");
+                javax.imageio.ImageIO.write(testSkin(), "png", f.toFile());
+            }
+        } catch (Exception e) { report.append("  PROBLEM: couldn't write the test skin: ").append(e).append('\n'); return; }
+        final String url = f.toUri().toString();
+        final String savedUrl = mc.player.skinUrl;
+        final boolean savedThird = mc.options.thirdPerson;
+        int x0 = baseX + 3, z0 = baseZ + 3;
+        look(mc, x0 + 0.5, baseY + 1.62, z0 + 0.5, 0f, 10f);
+        mc.player.skinUrl = url;
+        mc.options.thirdPerson = true;
+        report.append("  skin: ").append(real ? f.getFileName() : "the test colours").append('\n');
+        steps.add(m -> { m.player.skinUrl = url; wait = 40; }); // MojangFix may set its own: put ours back, then let it load
+        threeShots("skin", List.of(), false);
+        steps.add(m -> {
+            if (!real) report.append("  colours seen (head, body, right arm, left arm, right leg, left leg):\n")
+                    .append("    Beta    ").append(skinColours("skin-beta")).append("\n    OpenGL  ").append(skinColours("skin-gl")).append('\n');
+            m.player.skinUrl = savedUrl;
+            m.options.thirdPerson = savedThird;
+            wait = 4;
+        });
+    }
+
+    private static final int[] SKIN_PARTS = {0xff3030, 0x30c030, 0x3050ff, 0xf0e020, 0x20e0e0, 0xe030e0};
+
+    /** The test skin: each part's six faces one colour; the outer layers left see-through. */
+    private static java.awt.image.BufferedImage testSkin() {
+        java.awt.image.BufferedImage img = new java.awt.image.BufferedImage(64, 64, java.awt.image.BufferedImage.TYPE_INT_ARGB);
+        // u, v, width, depth, height of each part's box in the 64 x 64 layout (head, body, right arm, left arm, right leg, left leg)
+        int[][] box = {{0, 0, 8, 8, 8}, {16, 16, 8, 4, 12}, {40, 16, 4, 4, 12}, {32, 48, 4, 4, 12}, {0, 16, 4, 4, 12}, {16, 48, 4, 4, 12}};
+        for (int i = 0; i < box.length; i++) {
+            int u = box[i][0], v = box[i][1], w = box[i][2], d = box[i][3], h = box[i][4];
+            for (int x = u; x < u + 2 * (w + d); x++) for (int y = v; y < v + d + h; y++)
+                if (y >= v + d || (x >= u + d && x < u + d + 2 * w)) img.setRGB(x, y, 0xff000000 | SKIN_PARTS[i]);
+        }
+        return img;
+    }
+
+    /** How many pixels of each test colour (by hue, as lighting changes brightness) a shot has. */
+    private static String skinColours(String shot) {
+        try {
+            java.awt.image.BufferedImage img = javax.imageio.ImageIO.read(dir.resolve(shot + ".png").toFile());
+            int[] n = new int[SKIN_PARTS.length];
+            float[] want = new float[SKIN_PARTS.length];
+            for (int i = 0; i < want.length; i++) want[i] = java.awt.Color.RGBtoHSB(SKIN_PARTS[i] >> 16 & 255, SKIN_PARTS[i] >> 8 & 255, SKIN_PARTS[i] & 255, null)[0];
+            float[] hsb = new float[3];
+            for (int y = 0; y < img.getHeight(); y++) for (int x = 0; x < img.getWidth(); x++) {
+                int c = img.getRGB(x, y);
+                java.awt.Color.RGBtoHSB(c >> 16 & 255, c >> 8 & 255, c & 255, hsb);
+                if (hsb[1] < 0.55f || hsb[2] < 0.15f) continue;
+                int best = -1; float bd = 0.04f;
+                for (int i = 0; i < want.length; i++) { float d = Math.abs(hsb[0] - want[i]); d = Math.min(d, 1 - d); if (d < bd) { bd = d; best = i; } }
+                if (best >= 0) n[best]++;
+            }
+            StringBuilder b = new StringBuilder();
+            for (int v : n) b.append(String.format(Locale.ROOT, "%6d", v));
+            return b.toString();
+        } catch (Exception e) {
+            return "(no " + shot + ".png)";
+        }
     }
 
     /** Set by the crack check: how far broken Beta draws the block you look at (-1: as Beta has it). */

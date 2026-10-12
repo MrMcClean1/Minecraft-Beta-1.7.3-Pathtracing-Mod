@@ -193,12 +193,15 @@ bool hitBox(vec3 o, vec3 invD, vec3 bmin, vec3 bmax, float tMin, float tMaxV, ou
 // ray (before maxT) wins; each mob's bounding box is tested first, so rays only look at the parts
 // of mobs they pass near. A part is a rotated box: the ray is moved into the box's own axes
 // (inverse matrix), where it's a plain box test. The texture is looked up the way Beta lays a
-// box's six faces out on the 64 x 32 skin; see-through pixels let the ray carry on.
+// box's six faces out on the skin (a 64 x 64 layer; Beta's 64 x 32 skins fill its top half); see-through
+// pixels let the ray carry on.
 // Per box (6 vec4): centre + half x | inverse axes rows (+ half y, half z) | albedo + skin layer |
-// texture offset u, v, mirror flag, box size in texels packed as x + y*256 + z*65536.
+// texture offset u, v, row scale (negative: mirrored), box size in texels packed as x + y*256 + z*65536.
+// The row scale turns the model's v into the layer's rows (1, or 2 for a 64 x 64 texture on a 64 x 32 model).
 vec4 skinTexel(vec4 meta, float layer, vec3 f, vec3 ln) {
     float u0 = meta.x, v0 = meta.y;
-    bool mir = meta.z > 0.5;
+    bool mir = meta.z < 0.0;
+    float vScale = abs(meta.z);
     int pk = int(meta.w + 0.5);
     float dx = float(pk & 255), dy = float((pk >> 8) & 255), dz = float(pk >> 16);
     float gx = mir ? 1.0 - f.x : f.x;               // mirrored parts swap left and right
@@ -211,7 +214,8 @@ vec4 skinTexel(vec4 meta, float layer, vec3 f, vec3 ln) {
     else if (ln.y > 0.0)   uv = vec2(u0 + dz + dx + gx * dx, v0 + f.z * dz);
     else if (ln.z < 0.0)   uv = vec2(u0 + dz + gx * dx,      v0 + dz + f.y * dy);
     else                   uv = vec2(u0 + 2.0 * dz + dx + (1.0 - gx) * dx, v0 + dz + f.y * dy);
-    ivec2 px = clamp(ivec2(floor(uv)), ivec2(0), ivec2(63, 31));
+    uv.y *= vScale;
+    ivec2 px = clamp(ivec2(floor(uv)), ivec2(0), ivec2(63, 63));
     return texelFetch(uSkins, ivec3(px, int(layer)), 0);
 }
 
