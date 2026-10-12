@@ -81,7 +81,7 @@ public final class StationCompat {
         int n = 0, missing = 0, w = tile * 16;
         Method gx = null, gy = null, gw = null, gh = null;
         int[] cells = cellsIn;
-        int cw = aw / tile, ch = ah / tile;
+        int cw = aw, ch = ah; // one cell per atlas pixel: StationAPI's sprites aren't aligned to the tile size
         if (copiesOut != null && cells == null) { cells = new int[cw * ch]; java.util.Arrays.fill(cells, -1); }
         int n0 = countOut[0];
         n = n0;
@@ -99,8 +99,8 @@ public final class StationCompat {
             int dx = (t & 15) * tile, dy = (t >> 4) * tile;
             if (Boolean.getBoolean("betapt.debugCaptureUv")) BetaPT.LOGGER.info("sprite {} -> tile {} at {},{} {}x{}", i, t, sx, sy, sw, sh);
             if (cells != null) // which grid tile each spot of the game atlas belongs to (BlockCapture's texture lookups)
-                for (int cy = sy / tile; cy < Math.min(ch, (sy + sh + tile - 1) / tile); cy++)
-                    for (int cx = sx / tile; cx < Math.min(cw, (sx + sw + tile - 1) / tile); cx++) cells[cy * cw + cx] = t;
+                for (int cy = sy; cy < Math.min(ch, sy + sh); cy++)
+                    for (int cx = sx; cx < Math.min(cw, sx + sw); cx++) cells[cy * cw + cx] = t;
             for (int y = 0; y < tile; y++)
                 for (int x = 0; x < tile; x++) {
                     int src = ((sy + y * sh / tile) * aw + sx + x * sw / tile) * 4, dst = ((dy + y) * w + dx + x) * 4;
@@ -159,8 +159,8 @@ public final class StationCompat {
                     }
                 if (Boolean.getBoolean("betapt.debugCaptureUv")) BetaPT.LOGGER.info("named sprite -> tile {} at {},{} {}x{}", t, sx, sy, sw, sh);
                 if (atlasCells != null)
-                    for (int cy = sy / tile; cy < Math.min(atlasCellsH, (sy + sh + tile - 1) / tile); cy++)
-                        for (int cx = sx / tile; cx < Math.min(atlasCellsW, (sx + sw + tile - 1) / tile); cx++) atlasCells[cy * atlasCellsW + cx] = t;
+                    for (int cy = sy; cy < Math.min(atlasCellsH, sy + sh); cy++)
+                        for (int cx = sx; cx < Math.min(atlasCellsW, sx + sw); cx++) atlasCells[cy * atlasCellsW + cx] = t;
                 if (sw == tile && sh == tile && cnt[0] * 4 + 3 < cp.length) { // can animate too
                     cp[cnt[0] * 4] = sx; cp[cnt[0] * 4 + 1] = sy; cp[cnt[0] * 4 + 2] = dx; cp[cnt[0] * 4 + 3] = dy; cnt[0]++;
                 }
