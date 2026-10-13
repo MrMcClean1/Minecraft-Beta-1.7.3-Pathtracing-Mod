@@ -62,6 +62,7 @@ public final class GetClassicMods {
             System.err.println("[Beta PT Modpack] Can't make the mods folder " + mods);
             System.exit(1);
         }
+        fixMineFactoryConfig(mods);
         int failed = 0, got = 0;
         for (String[] m : MODS) {
             File dest = new File(mods, m[0]);
@@ -78,6 +79,33 @@ public final class GetClassicMods {
             System.err.println("[Beta PT Modpack] " + failed + " classic mod(s) couldn't be downloaded. Check your internet connection and launch again,"
                     + " or put them in " + mods.getAbsolutePath() + " yourself (the list is in the pack's README).");
             System.exit(1);
+        }
+    }
+
+    /**
+     * MineFactory Reloaded animates its conveyor and harvester faces with a texture effect on a sprite number Apron hands
+     * out as a negative one; StationAPI then paints the animation over the grass block's top. MineFactory's own option
+     * AnimateBlockFaces=false uses still pictures instead, so it is set here (config/mod_MineFactory.cfg) before the game starts.
+     */
+    private static void fixMineFactoryConfig(File mods) {
+        try {
+            File parent = mods.getAbsoluteFile().getParentFile();
+            if (parent == null) return;
+            File cfg = new File(new File(parent, "config"), "mod_MineFactory.cfg");
+            java.util.List<String> lines = cfg.isFile() ? java.nio.file.Files.readAllLines(cfg.toPath(), java.nio.charset.StandardCharsets.UTF_8) : new java.util.ArrayList<String>();
+            boolean found = false, changed = false;
+            for (int i = 0; i < lines.size(); i++) {
+                if (lines.get(i).startsWith("AnimateBlockFaces=")) {
+                    found = true;
+                    if (!lines.get(i).equals("AnimateBlockFaces=false")) { lines.set(i, "AnimateBlockFaces=false"); changed = true; }
+                }
+            }
+            if (!found) { lines.add("AnimateBlockFaces=false"); changed = true; }
+            if (!changed) return;
+            cfg.getParentFile().mkdirs();
+            java.nio.file.Files.write(cfg.toPath(), lines, java.nio.charset.StandardCharsets.UTF_8);
+        } catch (Exception e) {
+            System.err.println("[Beta PT Modpack] Couldn't set MineFactory's AnimateBlockFaces option: " + e);
         }
     }
 
