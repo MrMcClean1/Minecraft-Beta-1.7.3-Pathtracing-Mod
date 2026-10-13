@@ -240,10 +240,10 @@ public final class VkLive extends VkBase {
                     VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT);
             mobScratchAddr = (address(mobScratch[0]) + 255) / 256 * 256;
 
-            // skins: a 64 x 32 x MAX_SKINS array, filled by setSkins
+            // skins: a 64 x 64 x MAX_SKINS array, filled by setSkins
             LongBuffer lp2 = stack.mallocLong(1);
             check(vkCreateImage(device, VkImageCreateInfo.calloc(stack).sType$Default().imageType(VK_IMAGE_TYPE_2D)
-                    .format(VK_FORMAT_R8G8B8A8_UNORM).extent(e -> e.width(64).height(32).depth(1)).mipLevels(1).arrayLayers(MAX_SKINS)
+                    .format(VK_FORMAT_R8G8B8A8_UNORM).extent(e -> e.width(64).height(64).depth(1)).mipLevels(1).arrayLayers(MAX_SKINS)
                     .samples(VK_SAMPLE_COUNT_1_BIT).tiling(VK_IMAGE_TILING_OPTIMAL)
                     .usage(VK_IMAGE_USAGE_SAMPLED_BIT | VK_IMAGE_USAGE_TRANSFER_DST_BIT)
                     .sharingMode(VK_SHARING_MODE_EXCLUSIVE).initialLayout(VK_IMAGE_LAYOUT_UNDEFINED), null, lp2), "skin image");
@@ -318,14 +318,14 @@ public final class VkLive extends VkBase {
                 VK_ACCESS_SHADER_READ_BIT, VK_PIPELINE_STAGE_TRANSFER_BIT, VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT);
     }
 
-    /** The mob skins, ARGB, 64 x 32 per layer, layers one after the other (EntityCapture's skin array). */
+    /** The mob skins, ARGB, 64 x 64 per layer, layers one after the other (EntityCapture's skin array). */
     public void setSkins(int[] argb, int layers) {
         waitFrame();
         layers = Math.min(layers, MAX_SKINS);
         if (layers <= 0) return;
-        long[] staging = hostBuffer(64L * 32 * 4 * layers, VK_BUFFER_USAGE_TRANSFER_SRC_BIT);
-        ByteBuffer px = MemoryUtil.memByteBuffer(map(staging), 64 * 32 * 4 * layers);
-        for (int i = 0; i < 64 * 32 * layers; i++) {
+        long[] staging = hostBuffer(64L * 64 * 4 * layers, VK_BUFFER_USAGE_TRANSFER_SRC_BIT);
+        ByteBuffer px = MemoryUtil.memByteBuffer(map(staging), 64 * 64 * 4 * layers);
+        for (int i = 0; i < 64 * 64 * layers; i++) {
             int c = argb[i];
             px.put((byte) (c >> 16)).put((byte) (c >> 8)).put((byte) c).put((byte) (c >>> 24));
         }
@@ -336,7 +336,7 @@ public final class VkLive extends VkBase {
             skinBarrier(cb, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL);
             VkBufferImageCopy.Buffer region = VkBufferImageCopy.calloc(1, stack);
             region.get(0).imageSubresource(r -> r.aspectMask(VK_IMAGE_ASPECT_COLOR_BIT).baseArrayLayer(0).layerCount(n))
-                    .imageExtent(e -> e.width(64).height(32).depth(1));
+                    .imageExtent(e -> e.width(64).height(64).depth(1));
             vkCmdCopyBufferToImage(cb, staging[0], skinImage, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, region);
             skinBarrier(cb, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL);
             endOneShot(cb);

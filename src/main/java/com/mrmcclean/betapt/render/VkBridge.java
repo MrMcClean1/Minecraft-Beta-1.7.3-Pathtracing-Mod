@@ -206,7 +206,7 @@ public final class VkBridge {
                     java.util.Arrays.fill(sentChunk, null);
                     sentSkins = 0;
                 }
-                if (skinPx != null) { if (skinPx.length > 0) mSetSkins.invoke(live, skinPx, skinPx.length / (64 * 32)); sentSkins = skins; }
+                if (skinPx != null) { if (skinPx.length > 0) mSetSkins.invoke(live, skinPx, skinPx.length / (64 * 64)); sentSkins = skins; }
                 mSetMobs.invoke(live, mobBoxes, mobCount, mobEntity);
                 voxels.readsWanted = System.nanoTime();
                 boolean fast = PathTracer.INSTANCE.fastLeaves;

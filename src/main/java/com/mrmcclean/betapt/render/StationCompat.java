@@ -81,7 +81,7 @@ public final class StationCompat {
         int n = 0, missing = 0, w = tile * 16;
         Method gx = null, gy = null, gw = null, gh = null;
         int[] cells = cellsIn;
-        int cw = aw / tile, ch = ah / tile;
+        int cw = aw, ch = ah; // one cell per atlas pixel: StationAPI's sprites aren't aligned to the tile size
         if (copiesOut != null && cells == null) { cells = new int[cw * ch]; java.util.Arrays.fill(cells, -1); }
         int n0 = countOut[0];
         n = n0;
@@ -99,8 +99,8 @@ public final class StationCompat {
             int dx = (t & 15) * tile, dy = (t >> 4) * tile;
             if (Boolean.getBoolean("betapt.debugCaptureUv")) BetaPT.LOGGER.info("sprite {} -> tile {} at {},{} {}x{}", i, t, sx, sy, sw, sh);
             if (cells != null) // which grid tile each spot of the game atlas belongs to (BlockCapture's texture lookups)
-                for (int cy = sy / tile; cy < Math.min(ch, (sy + sh + tile - 1) / tile); cy++)
-                    for (int cx = sx / tile; cx < Math.min(cw, (sx + sw + tile - 1) / tile); cx++) cells[cy * cw + cx] = t;
+                for (int cy = sy; cy < Math.min(ch, sy + sh); cy++)
+                    for (int cx = sx; cx < Math.min(cw, sx + sw); cx++) cells[cy * cw + cx] = t;
             for (int y = 0; y < tile; y++)
                 for (int x = 0; x < tile; x++) {
                     int src = ((sy + y * sh / tile) * aw + sx + x * sw / tile) * 4, dst = ((dy + y) * w + dx + x) * 4;
@@ -142,6 +142,13 @@ public final class StationCompat {
             int[] cp = new int[rows * 16 * 4], cnt = new int[2];
             int[] dims = gridFrom(terrain, atlasPx, aw, ah, out, tile, rows, cp, cnt, 0, count, null);
             int w0 = tile * 16;
+            // tiles that are the atlas's purple "no texture" fill: a block capture that lands on one has the wrong UVs
+            boolean[] miss = new boolean[count];
+            for (int i = 0; i < count; i++) {
+                int o = (((i >> 4) * tile + tile / 2) * w0 + (i & 15) * tile + tile / 2) * 4;
+                miss[i] = (out.get(o) & 255) == 214 && (out.get(o + 1) & 255) == 127 && (out.get(o + 2) & 255) == 255;
+            }
+            missingTiles = miss;
             for (int k = 0; k < named.size(); k++) {
                 int[] r = named.get(k);
                 int t = count + k, dx = (t & 15) * tile, dy = (t >> 4) * tile, sx = r[0], sy = r[1], sw = r[2], sh = r[3];
@@ -152,8 +159,8 @@ public final class StationCompat {
                     }
                 if (Boolean.getBoolean("betapt.debugCaptureUv")) BetaPT.LOGGER.info("named sprite -> tile {} at {},{} {}x{}", t, sx, sy, sw, sh);
                 if (atlasCells != null)
-                    for (int cy = sy / tile; cy < Math.min(atlasCellsH, (sy + sh + tile - 1) / tile); cy++)
-                        for (int cx = sx / tile; cx < Math.min(atlasCellsW, (sx + sw + tile - 1) / tile); cx++) atlasCells[cy * atlasCellsW + cx] = t;
+                    for (int cy = sy; cy < Math.min(atlasCellsH, sy + sh); cy++)
+                        for (int cx = sx; cx < Math.min(atlasCellsW, sx + sw); cx++) atlasCells[cy * atlasCellsW + cx] = t;
                 if (sw == tile && sh == tile && cnt[0] * 4 + 3 < cp.length) { // can animate too
                     cp[cnt[0] * 4] = sx; cp[cnt[0] * 4 + 1] = sy; cp[cnt[0] * 4 + 2] = dx; cp[cnt[0] * 4 + 3] = dy; cnt[0]++;
                 }
@@ -166,6 +173,7 @@ public final class StationCompat {
             scanBase = base; scanFrame = 0; scanChanged = new boolean[copyCount];
             int w = dims[0], h = dims[1];
             dumpGrid(out, w, h, "stationapi-terrain.png");
+            if (Boolean.getBoolean("betapt.debugAtlas")) dumpGrid(atlasPx, aw, ah, "game-atlas.png");
             if (gridTexture == 0) gridTexture = GL11.glGenTextures();
             int prev = GL11.glGetInteger(GL11.GL_TEXTURE_BINDING_2D);
             GL11.glBindTexture(GL11.GL_TEXTURE_2D, gridTexture);
@@ -358,6 +366,7 @@ public final class StationCompat {
 
     private static int[] atlasCells;
     private static int atlasCellsW, atlasCellsH;
+    private static boolean[] missingTiles = new boolean[0];
 
     /**
      * The terrain tile under a texture coordinate as a block renderer gives it to the Tessellator: the game atlas
@@ -367,7 +376,8 @@ public final class StationCompat {
         if (u < 0 || v < 0 || u >= 1 || v >= 1) return -1;
         if (!PRESENT) return (int) (u * 16) + 16 * (int) (v * 16);
         if (atlasCells == null) return -1;
-        return atlasCells[(int) (v * atlasCellsH) * atlasCellsW + (int) (u * atlasCellsW)];
+        int t = atlasCells[(int) (v * atlasCellsH) * atlasCellsW + (int) (u * atlasCellsW)];
+        return t >= 0 && t < missingTiles.length && missingTiles[t] ? -1 : t;
     }
 
     /** The animated tiles in our grid (water, lava, fire, portals, modded ones): x, y per tile, gridTile pixels square. */
@@ -418,12 +428,14 @@ public final class StationCompat {
     /**
      * The chunk's blocks in Beta's layout (index x << 11 | z << 7 | y, metadata as nibbles).
      * IDs up to MAX_ID - 1 (StationAPI's modded blocks are 256 and up); anything higher shows as stone.
+     * A chest's metadata is the way it looks (ChestLooks): Beta works that out from its neighbours.
      */
     public static void read(Chunk c, short[] ids, byte[] meta) {
         if (legacy(c)) {
             byte[] b = c.blocks;
             for (int i = 0; i < 32768; i++) ids[i] = (short) (b[i] & 255);
             System.arraycopy(c.meta.bytes, 0, meta, 0, 16384);
+            ChestLooks.mark(c, ids, meta);
             return;
         }
         long t0 = System.nanoTime();
@@ -440,6 +452,7 @@ public final class StationCompat {
                         meta[i >> 1] |= (byte) ((i & 1) == 0 ? m : m << 4);
                     }
                 }
+        ChestLooks.mark(c, ids, meta);
         readNanos += System.nanoTime() - t0;
         if (++reads == 256) BetaPT.LOGGER.info("StationAPI: reading a chunk takes {} ms on average", String.format("%.2f", readNanos / 256 / 1e6));
     }
