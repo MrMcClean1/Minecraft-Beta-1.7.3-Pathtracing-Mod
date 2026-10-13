@@ -17,6 +17,7 @@
     "AppletCanvasMixin",
     "VideoOptionsScreenMixin",
     "ModelPartMixin",
+    "TextureManagerMixin",
     "EntityRenderDispatcherMixin",
     "BlockEntityRenderDispatcherMixin",
     "ChatCaptureMixin",

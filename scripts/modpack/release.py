@@ -36,7 +36,10 @@ for line in open(os.path.join(PACK, "SOURCES.txt"), encoding="utf-8").read().spl
 LICENCES = {"StationAPI": "MIT", "apron": "MIT (patched copy, see below)", "aether": "MIT", "accessoryapi": "CC0-1.0",
             "mojangfixstationapi": "LGPL-3.0", "modmenu": "MIT", "InventoryTweaks": "MIT", "BlockHelper": "CC-BY-NC-SA-4.0",
             "betterworldoptions": "MIT", "GlassConfigAPI": "CC0-1.0", "glass-networking": "MIT", "mod-remapping-api": "CC0-1.0",
-            "Buildcraft": "MMPL-1.0.1", "AlwaysMoreItems": "MIT", "NyaLib": "MIT", "UniWrench": "MIT", "ee-balance": "MIT (Beta PT Modpack)"}
+            "Buildcraft": "MMPL-1.0.1", "AlwaysMoreItems": "MIT", "NyaLib": "MIT", "UniWrench": "MIT", "ee-balance": "MIT (Beta PT Modpack)",
+            "iron-chest": "GPL-3.0-or-later", "terminal": "MIT", "food_stacks": "MIT", "tams-backpacks": "CC0-1.0",
+            "netherstorage": "CC0-1.0", "appleslices": "MIT", "stapi-mocreatures": "GPL-3.0-only", "betterf3": "MIT",
+            "logisticspipes": "MMPL-1.0.1", "ReiMinimap": "MIT", "InvTweaks-1.31": "MIT (patched copy, see below)"}
 
 def licence(name):
     return next((v for k, v in LICENCES.items() if name.startswith(k)), "see the jar")
@@ -126,8 +129,9 @@ def classic_downloader():
     if not javac: sys.exit("release.py needs a JDK (javac) for get-classic-mods.jar: set JAVA_HOME")
     src = os.path.join(HERE, "classic-mods", "GetClassicMods.java")
     names = set(urllib_unquote(n) for n in CLASSIC_CLIENT)
-    listed = set(re.findall(r'\{"([^"]+)", "', open(src, encoding="utf-8").read().replace("\\u00b2", "\u00b2")))
-    if names != listed: sys.exit(f"GetClassicMods.java's list {sorted(listed)} doesn't match fetch.py's {sorted(names)}")
+    # second column: the file in the archive (the first is the name it's saved as, some are renamed or unpacked)
+    listed = set(urllib_unquote(n) for n in re.findall(r'\{"[^"]+", "([^"]+)"', open(src, encoding="utf-8").read()))
+    if not names <= listed: sys.exit(f"fetch.py's classic mods {sorted(names - listed)} aren't in GetClassicMods.java")
     with tempfile.TemporaryDirectory() as d:
         subprocess.run([javac, "--release", "8", "-nowarn", "-encoding", "UTF-8", "-d", d, src], check=True)
         buf = io.BytesIO()

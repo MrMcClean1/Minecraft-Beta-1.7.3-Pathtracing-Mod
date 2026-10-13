@@ -191,6 +191,14 @@ public final class EntityCapture {
     public static void addPart(float x0, float y0, float z0, float x1, float y1, float z1, float scale,
                                float px, float py, float pz, float pitch, float yaw, float roll,
                                int texU, int texV, int sx, int sy, int sz, boolean mirror) {
+        addPart(x0, y0, z0, x1, y1, z1, scale, px, py, pz, pitch, yaw, roll, texU, texV, sx, sy, sz, mirror, 32);
+    }
+
+    /** As above, for a model whose texture coordinates run over texHeight rows (32 in Beta; 64 for MojangFix's
+     *  player model, made for today's 64 x 64 skins). */
+    public static void addPart(float x0, float y0, float z0, float x1, float y1, float z1, float scale,
+                               float px, float py, float pz, float pitch, float yaw, float roll,
+                               int texU, int texV, int sx, int sy, int sz, boolean mirror, int texHeight) {
         if (!inEntity || boxCount >= MAX_BOXES) return;
         if (berDebug) com.mrmcclean.betapt.BetaPT.LOGGER.info("  part {} {} {} - {} {} {} pivot {} {} {} angles {} {} {}", x0, y0, z0, x1, y1, z1, px, py, pz, pitch, yaw, roll);
         GL11.glGetFloat(GL11.GL_MODELVIEW_MATRIX, mvBuf);
@@ -202,12 +210,18 @@ public final class EntityCapture {
         if (yaw != 0) m = mul(m, rotY(yaw));
         if (pitch != 0) m = mul(m, rotX(pitch));
         m = mul(m, scaleM(scale));
-        addBox(m, x0, y0, z0, x1, y1, z1, texU, texV, sx, sy, sz, mirror, -1);
+        addBox(m, x0, y0, z0, x1, y1, z1, texU, texV, sx, sy, sz, mirror, -1, texHeight);
     }
 
     /** One box given the matrix from its own units to eye space (as OpenGL's modelview); layerOverride >= 0 forces a skin layer. */
     private static void addBox(double[] m, double x0, double y0, double z0, double x1, double y1, double z1,
                                int texU, int texV, int sx, int sy, int sz, boolean mirror, int layerOverride) {
+        addBox(m, x0, y0, z0, x1, y1, z1, texU, texV, sx, sy, sz, mirror, layerOverride, 0);
+    }
+
+    /** texHeight: the rows the model's texture coordinates run over (0: they're the layer's own rows). */
+    private static void addBox(double[] m, double x0, double y0, double z0, double x1, double y1, double z1,
+                               int texU, int texV, int sx, int sy, int sz, boolean mirror, int layerOverride, int texHeight) {
         // into the world: worldRel = R^T (M q - t); A = R^T * M3 maps box directions into the world
         double[] a = new double[9];
         for (int r = 0; r < 3; r++) for (int c = 0; c < 3; c++) {
@@ -248,9 +262,13 @@ public final class EntityCapture {
             }
         }
         if (berDebug) com.mrmcclean.betapt.BetaPT.LOGGER.info("  -> world centre {} {} {} rel cam {} {} {}; A {}", wx - camX, wy - camY, wz - camZ, camX, camY, camZ, java.util.Arrays.toString(a));
+        // texture rows to layer rows: the texture fills the layer's width and as many rows as its shape gives
+        // (32 for a 64 x 32 mob skin, 64 for a 64 x 64 player skin); a model's v runs over texHeight rows of it.
+        // Carried in the mirror slot: its size, negative for a mirrored part.
+        double vScale = layer >= 0 && texHeight > 0 && layerOverride < 0 ? (double) skinRows[(int) layer] / texHeight : 1;
         boxes[boxCount++] = new double[]{wx, wy, wz, inv[0], inv[1], inv[2], inv[3], inv[4], inv[5], inv[6], inv[7], inv[8],
                 Math.abs(x1 - x0) * 0.5, Math.abs(y1 - y0) * 0.5, Math.abs(z1 - z0) * 0.5, cr, cg, cb,
-                layer, texU, texV, mirror ? 1 : 0, sx + sy * 256 + sz * 65536, alpha};
+                layer, texU, texV, mirror ? -vScale : vScale, sx + sy * 256 + sz * 65536, alpha};
         entCount[entityCount]++;
     }
 
@@ -326,7 +344,7 @@ public final class EntityCapture {
     public static int skinVersion() { return skinVersion; }
     private static int skinVersion;
 
-    /** Every skin copied in so far, ARGB, 64 x 32 per layer, layers one after the other (for the Vulkan tracer). */
+    /** Every skin copied in so far, ARGB, 64 x 64 per layer, layers one after the other (for the Vulkan tracer). */
     public static int[] skinPixels() {
         if (skinArray == 0 || (skinCount == 0 && !heldLayerUsed)) return new int[0];
         java.nio.ByteBuffer px = BufferUtils.createByteBuffer(SKIN_W * SKIN_H * 4 * MAX_SKINS);
@@ -342,10 +360,24 @@ public final class EntityCapture {
     }
     public static int skinArray() { return skinArray; }
 
-    // ---- skins: every 64 x 32 mob texture copied into one texture array the tracer can read ----
-    private static final int SKIN_W = 64, SKIN_H = 32, MAX_SKINS = 128;
+    // ---- skins: every mob texture copied into one texture array the tracer can read ----
+    // 64 x 64 layers: Beta's 64 x 32 mob skins fill the top half, today's 64 x 64 player skins (MojangFix) all of it
+    private static final int SKIN_W = 64, SKIN_H = 64, MAX_SKINS = 128;
     private static int skinArray, skinCount;
-    private static final Map<Integer, Integer> skinLayers = new HashMap<>();
+    private static final Map<Integer, Integer> skinLayers = new HashMap<>(); // GL texture -> layer (-1: not a skin)
+    private static final int[] skinRows = new int[MAX_SKINS];              // rows of its layer each texture fills
+    private static final java.util.ArrayDeque<Integer> freeLayers = new java.util.ArrayDeque<>();
+
+    /**
+     * Beta deleted a texture or loaded a new picture into it (a player's skin arriving, a texture pack change, a
+     * player leaving): its layer is copied again next time, or freed, as the texture's number can come back for
+     * something else.
+     */
+    public static void forgetTexture(int tex) {
+        Integer layer = skinLayers.remove(tex);
+        albedoCache.remove(tex);
+        if (layer != null && layer >= 0) freeLayers.add(layer);
+    }
 
     /** Layer of the texture Beta has bound right now (copied in the first time), or -1 if it isn't a 64 x 32 skin. */
     private static void ensureSkinArray() {
@@ -368,11 +400,12 @@ public final class EntityCapture {
         int h = GL11.glGetTexLevelParameteri(GL11.GL_TEXTURE_2D, 0, GL11.GL_TEXTURE_HEIGHT);
         // any size: Beta maps a model's texture coordinates onto the whole texture, so a bigger one (an HD pack, the
         // Aether's whale) is the same layout scaled up, and copySkin scales it back down to a layer
-        if (w > 0 && h > 0 && w <= 1024 && h <= 1024 && skinCount < MAX_SKINS - 1) { // the last layer is the held item's
+        if (w > 0 && h > 0 && w <= 1024 && h <= 1024 && (!freeLayers.isEmpty() || skinCount < MAX_SKINS - 1)) { // the last layer is the held item's
             ensureSkinArray();
-            layer = skinCount++;
+            layer = !freeLayers.isEmpty() ? freeLayers.poll() : skinCount++;
             skinVersion++;
-            copySkin(tex, layer);
+            skinRows[layer] = Math.max(1, Math.min(SKIN_H, Math.round(SKIN_W * (float) h / w)));
+            copySkin(tex, layer, skinRows[layer]);
         }
         skinLayers.put(tex, layer);
         return layer;
@@ -380,7 +413,7 @@ public final class EntityCapture {
     private static int skinReadFbo, skinDrawFbo;
 
     /** Skin texture -> array layer with a framebuffer blit (works whatever internal format the skin was loaded with). */
-    private static void copySkin(int tex, int layer) {
+    private static void copySkin(int tex, int layer, int rows) {
         if (skinReadFbo == 0) { skinReadFbo = org.lwjgl.opengl.GL30.glGenFramebuffers(); skinDrawFbo = org.lwjgl.opengl.GL30.glGenFramebuffers(); }
         int prevRead = GL11.glGetInteger(org.lwjgl.opengl.GL30.GL_READ_FRAMEBUFFER_BINDING);
         int prevDraw = GL11.glGetInteger(org.lwjgl.opengl.GL30.GL_DRAW_FRAMEBUFFER_BINDING);
@@ -392,8 +425,10 @@ public final class EntityCapture {
         // keep the same layout at a higher resolution
         int[] size = {org.lwjgl.opengl.GL45.glGetTextureLevelParameteri(tex, 0, GL11.GL_TEXTURE_WIDTH),
                 org.lwjgl.opengl.GL45.glGetTextureLevelParameteri(tex, 0, GL11.GL_TEXTURE_HEIGHT)};
-        int sw = size[0] > 0 ? size[0] : SKIN_W, sh = size[1] > 0 ? size[1] : SKIN_H;
-        org.lwjgl.opengl.GL30.glBlitFramebuffer(0, 0, sw, sh, 0, 0, SKIN_W, SKIN_H, GL11.GL_COLOR_BUFFER_BIT, GL11.GL_NEAREST);
+        int sw = size[0] > 0 ? size[0] : SKIN_W, sh = size[1] > 0 ? size[1] : rows;
+        // a reused layer may still hold an old skin below this one: clear it first
+        org.lwjgl.opengl.GL30.glClearBuffer(GL11.GL_COLOR, 0, (java.nio.FloatBuffer) BufferUtils.createFloatBuffer(4).put(new float[]{0, 0, 0, 0}).flip());
+        org.lwjgl.opengl.GL30.glBlitFramebuffer(0, 0, sw, sh, 0, 0, SKIN_W, rows, GL11.GL_COLOR_BUFFER_BIT, GL11.GL_NEAREST);
         org.lwjgl.opengl.GL30.glBindFramebuffer(org.lwjgl.opengl.GL30.GL_READ_FRAMEBUFFER, prevRead);
         org.lwjgl.opengl.GL30.glBindFramebuffer(org.lwjgl.opengl.GL30.GL_DRAW_FRAMEBUFFER, prevDraw);
     }

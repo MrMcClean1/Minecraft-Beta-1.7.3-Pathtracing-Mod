@@ -319,6 +319,8 @@ public final class ModTest {
         if (part("effects")) steps.add(m -> inline(m, ModTest::effectsStart)); // Path Tracer > Effects...
         if (part("effects")) steps.add(m -> mark("effects"));
         if (part("hand")) steps.add(m -> inline(m, ModTest::handStart)); // the traced hand against a wall, collision off and on
+        if (part("skin")) steps.add(m -> inline(m, ModTest::skinStart)); // a 64 x 64 player skin, Beta's renderer and traced
+        if (part("skin")) steps.add(m -> mark("skin"));
         if (part("hand")) steps.add(m -> mark("hand"));
         if (part("crack")) steps.add(m -> inline(m, ModTest::crackStart)); // the crack on a block being broken (IndustrialCraft's copper ore)
         if (part("crack")) steps.add(m -> mark("crack"));
@@ -740,7 +742,7 @@ public final class ModTest {
         report.append(RecipeViewerCheck.report());
         List<String[]> pages = new ArrayList<>();
         for (String[] p : RecipeViewerCheck.pages)
-            if (p[0].startsWith("eebalance.") || p[0].equals("minecraft.crafting") || p[0].startsWith("buildcraft")) pages.add(p);
+            if (p[0].startsWith("eebalance.") || !BetaPTConfig.modtestQuick && (p[0].equals("minecraft.crafting") || p[0].startsWith("buildcraft"))) pages.add(p);
         List<Step> s = new ArrayList<>();
         s.add(m -> { m.setScreen(new net.minecraft.client.gui.screen.ingame.InventoryScreen(m.player)); wait = 6; });
         s.add(m -> { hudShot = "recipes-inventory"; wait = 2; });
@@ -816,6 +818,46 @@ public final class ModTest {
             report.append("; an Extractor recipe there: ").append(ext == null ? "PROBLEM: moved (wrong machine)" : ext.startsWith("the + button refused") ? "refused, as it should be" : "PROBLEM: " + ext).append('\n');
             wait = 2;
         });
+        // a BuildCraft Quarry from raw materials, at the crafting table: its gears (diamond from gold from iron from
+        // stone from wooden), the sticks and the diamond pickaxe are all made first (Ctrl-click with parts missing)
+        final int[] quarry = {0, 0};
+        s.add(m -> {
+            m.setScreen(null);
+            for (int i = 0; i < 36; i++) m.player.inventory.main[i] = null;
+            for (net.minecraft.item.Item it : net.minecraft.item.Item.ITEMS)
+                if (it != null && it.getTranslationKey() != null && it.getTranslationKey().toLowerCase(Locale.ROOT).endsWith("quarry")) quarry[0] = it.id;
+            // exactly enough: its 7 gears (3 iron, 2 gold, 2 diamond) are each built up from a stone gear, so 7 wooden
+            // gears (28 sticks), 28 cobblestone, 28 iron, 16 gold; 8 + 3 diamonds with the pickaxe and its 2 sticks
+            int[][] give = {{17, 4}, {4, 28}, {265, 28}, {266, 16}, {264, 11}, {331, 1}}; // logs, cobblestone, iron, gold, diamonds, redstone
+            for (int i = 0; i < give.length; i++) m.player.inventory.main[9 + i] = new ItemStack(give[i][0], give[i][1], 0);
+            m.player.openCraftingScreen(table[0], table[1], table[2]);
+            wait = 6;
+        });
+        s.add(m -> {
+            if (quarry[0] == 0) { report.append("  Quarry: not in this pack\n"); return; }
+            Object w = RecipeViewerCheck.craftingRecipeFor(quarry[0]);
+            quarry[1] = w == null ? -2 : RecipeViewerCheck.craftWithParts(m, w, true);
+            StringBuilder dbg = new StringBuilder();
+            for (net.minecraft.item.Item it : net.minecraft.item.Item.ITEMS) {
+                if (it == null || it.getTranslationKey() == null) continue;
+                String k = it.getTranslationKey().toLowerCase(Locale.ROOT);
+                if (k.endsWith("gear") || it.id == 280 || it.id == 278 || it.id == 5) {
+                    Object rw = RecipeViewerCheck.craftingRecipeFor(it.id);
+                    dbg.append(k).append('=').append(rw == null ? "norecipe" : RecipeViewerCheck.craftWithParts(m, rw, false) + "/" + rw.getClass().getSimpleName()).append(' ');
+                }
+            }
+            report.append("  [debug plans: ").append(dbg).append("]\n");
+            report.append("  crafting table, BuildCraft Quarry from logs, cobblestone, iron, gold, diamonds and redstone: ")
+                    .append(quarry[1] > 0 ? quarry[1] + " crafts planned" : quarry[1] == -2 ? "PROBLEM: no recipe found" : "PROBLEM: no plan (" + planFailure() + ")");
+            wait = 60; // one craft a tick
+        });
+        s.add(m -> {
+            if (quarry[0] == 0) return;
+            int got = RecipeViewerCheck.count(m, quarry[0]);
+            StringBuilder left = new StringBuilder();
+            for (ItemStack st : m.player.inventory.main) if (st != null && st.itemId != quarry[0]) left.append(st.itemId).append('x').append(st.count).append(' ');
+            report.append(got == 1 ? ", made" : ", PROBLEM: " + got + " quarries").append(" (left over: ").append(left.length() == 0 ? "nothing" : left.toString().trim()).append(")\n");
+        });
         s.add(m -> {
             m.setScreen(null);
             for (int i = 0; i < 36; i++) m.player.inventory.main[i] = saved[i];
@@ -842,6 +884,10 @@ public final class ModTest {
             }
         } catch (Throwable ignored) {}
         return null;
+    }
+
+    private static String planFailure() {
+        try { return String.valueOf(Class.forName("com.mrmcclean.eebalance.ami.CraftPlanner").getField("lastFailure").get(null)); } catch (Throwable t) { return "?"; }
     }
 
     private static int extractorOutput() {
@@ -1091,6 +1137,76 @@ public final class ModTest {
             fxUndo.clear();
             wait = BetaPTConfig.modtestQuick ? 2 : 10;
         });
+    }
+
+    /**
+     * A player in today's 64 x 64 skin (MojangFix loads those, with the left arm and leg in their own place and the
+     * hat, jacket and sleeve layers): you in third person, from Beta's renderer and both tracers. The test skin colours
+     * each part on its own (head red, body green, right arm blue, left arm yellow, right leg cyan, left leg magenta),
+     * so a tracer reading the skin wrong shows the wrong colours, or misses some. betapt/modtest-skin.png in the game
+     * folder, if there, is used instead (a real skin to look at).
+     */
+    private static void skinStart(Minecraft mc) {
+        report.append("\nA 64 x 64 player skin, third person\n");
+        clearPage(mc);
+        java.nio.file.Path f = BetaPTConfig.gameDir().resolve("betapt").resolve("modtest-skin.png");
+        boolean real = java.nio.file.Files.exists(f);
+        java.awt.image.BufferedImage img;
+        try { img = real ? javax.imageio.ImageIO.read(f.toFile()) : testSkin(); }
+        catch (Exception e) { report.append("  PROBLEM: couldn't read the skin: ").append(e).append('\n'); return; }
+        final boolean savedThird = mc.options.thirdPerson;
+        int x0 = baseX + 3, z0 = baseZ + 3;
+        look(mc, x0 + 0.5, baseY + 1.62, z0 + 0.5, 0f, 10f);
+        mc.options.thirdPerson = true;
+        report.append("  skin: ").append(real ? f.getFileName() : "the test colours").append(" ").append(img.getWidth()).append(" x ").append(img.getHeight()).append('\n');
+        // loaded straight into the texture the player is drawn with (what a skin arriving from the server does)
+        steps.add(m -> { int id = m.textureManager.getTextureId(m.player.getTexture()); m.textureManager.load(img, id); wait = 40; });
+        threeShots("skin", List.of(), false);
+        steps.add(m -> {
+            if (!real) report.append("  colours seen (head, body, right arm, left arm, right leg, left leg):\n")
+                    .append("    Beta    ").append(skinColours("skin-beta")).append("\n    OpenGL  ").append(skinColours("skin-gl")).append('\n');
+            m.options.thirdPerson = savedThird;
+            wait = 4;
+        });
+    }
+
+    private static final int[] SKIN_PARTS = {0xff3030, 0x30c030, 0x3050ff, 0xf0e020, 0x20e0e0, 0xe030e0};
+
+    /** The test skin: each part's six faces one colour; the outer layers left see-through. */
+    private static java.awt.image.BufferedImage testSkin() {
+        java.awt.image.BufferedImage img = new java.awt.image.BufferedImage(64, 64, java.awt.image.BufferedImage.TYPE_INT_ARGB);
+        // u, v, width, depth, height of each part's box in the 64 x 64 layout (head, body, right arm, left arm, right leg, left leg)
+        int[][] box = {{0, 0, 8, 8, 8}, {16, 16, 8, 4, 12}, {40, 16, 4, 4, 12}, {32, 48, 4, 4, 12}, {0, 16, 4, 4, 12}, {16, 48, 4, 4, 12}};
+        for (int i = 0; i < box.length; i++) {
+            int u = box[i][0], v = box[i][1], w = box[i][2], d = box[i][3], h = box[i][4];
+            for (int x = u; x < u + 2 * (w + d); x++) for (int y = v; y < v + d + h; y++)
+                if (y >= v + d || (x >= u + d && x < u + d + 2 * w)) img.setRGB(x, y, 0xff000000 | SKIN_PARTS[i]);
+        }
+        return img;
+    }
+
+    /** How many pixels of each test colour (by hue, as lighting changes brightness) a shot has. */
+    private static String skinColours(String shot) {
+        try {
+            java.awt.image.BufferedImage img = javax.imageio.ImageIO.read(dir.resolve(shot + ".png").toFile());
+            int[] n = new int[SKIN_PARTS.length];
+            float[] want = new float[SKIN_PARTS.length];
+            for (int i = 0; i < want.length; i++) want[i] = java.awt.Color.RGBtoHSB(SKIN_PARTS[i] >> 16 & 255, SKIN_PARTS[i] >> 8 & 255, SKIN_PARTS[i] & 255, null)[0];
+            float[] hsb = new float[3];
+            for (int y = 0; y < img.getHeight(); y++) for (int x = 0; x < img.getWidth(); x++) {
+                int c = img.getRGB(x, y);
+                java.awt.Color.RGBtoHSB(c >> 16 & 255, c >> 8 & 255, c & 255, hsb);
+                if (hsb[1] < 0.55f || hsb[2] < 0.15f) continue;
+                int best = -1; float bd = 0.04f;
+                for (int i = 0; i < want.length; i++) { float d = Math.abs(hsb[0] - want[i]); d = Math.min(d, 1 - d); if (d < bd) { bd = d; best = i; } }
+                if (best >= 0) n[best]++;
+            }
+            StringBuilder b = new StringBuilder();
+            for (int v : n) b.append(String.format(Locale.ROOT, "%6d", v));
+            return b.toString();
+        } catch (Exception e) {
+            return "(no " + shot + ".png)";
+        }
     }
 
     /** Set by the crack check: how far broken Beta draws the block you look at (-1: as Beta has it). */
@@ -1729,6 +1845,47 @@ public final class ModTest {
         return false;
     }
 
+    /**
+     * The pack server's optional features (EE Balance: anticheat, factions, Essentials-style commands), each turned on
+     * in server.properties, tried by an op with the commands a player types. One player, so what needs two (/tpa, a
+     * faction keeping others out) isn't covered.
+     */
+    private static void mpFeatures() {
+        report.append("\nServer features\n");
+        String[][] tries = {
+                {"/motd", "Welcome", "motd: "}, {"/sethome h1", "Home h1 set", "sethome: "}, {"/homes", "Homes (1/", "homes: "},
+                {"/setwarp w1", "Warp w1 set", "setwarp: "}, {"/warps", "Warps:", "warps: "},
+                {"/msg Tester hello", "[you -> Tester] ", "msg: "}, {"/back", "Nowhere to go back", "back with nowhere to go: "},
+                {"/f create TestFac", "Made the faction TestFac", "f create: "}, {"/f claim", "Claimed this chunk", "f claim: "},
+                {"/f claim", "yours already", "f claim again: "}, {"/f info", "leader tester", "f info: "},
+                {"/f map", "Map (north up)", "f map: "}, {"/f sethome", "set TestFac's home", "f sethome: "},
+                {"/f unclaim", "free land again", "f unclaim: "}, {"/f disband", "was disbanded", "f disband: "},
+                {"/anticheat status", "[Anticheat] ", "anticheat status: "}, {"/delhome h1", "Home h1 deleted", "delhome: "},
+                {"/delwarp w1", "Warp w1 deleted", "delwarp: "},
+        };
+        if (Boolean.getBoolean("betapt.mpAnticheat")) { // a hacked client's digging out of reach: kicked, then banned for a while
+            steps.add(m -> {
+                for (int i = 0; i < 6; i++)
+                    m.getNetworkHandler().sendPacket(new net.minecraft.network.packet.c2s.play.PlayerActionC2SPacket(0, (int) m.player.x + 60, 64, (int) m.player.z, 1));
+                wait = 60;
+            });
+            steps.add(m -> report.append("  PROBLEM: six digs 60 blocks away and the server didn't kick\n"));
+            return;
+        }
+        for (String[] t : tries) steps.add(m -> { command(m, t[0]); expect(t[1], t[2], 6); wait = 6; });
+        steps.add(m -> { command(m, "/sethome back1"); expect("Home back1 set", "sethome: ", 6); wait = 6; });
+        steps.add(m -> { command(m, "/pt go 3 3"); expect("pt go", "moved away: ", 30); wait = 60; });
+        for (String[] t : new String[][]{{"/home back1", "home"}, {"/spawn", "spawn"}, {"/back", "back"}}) {
+            steps.add(m -> { command(m, t[0]); wait = 140; }); // 3 s delay, and the server's chat comes back
+            steps.add(m -> {
+                StringBuilder b = new StringBuilder();
+                synchronized (chat) { for (int i = chatMark; i < chat.size(); i++) b.append(" | ").append(chat.get(i).replaceAll("\u00a7.", "")); }
+                report.append("  ").append(t[1]).append(": ").append(b.length() == 0 ? "NO ANSWER" : b.toString()).append('\n');
+            });
+        }
+        steps.add(m -> { command(m, "/delhome back1"); wait = 6; });
+    }
+
     private static void serverHealth(String label) {
         steps.add(m -> { if (packServer()) { command(m, "/pt tps"); expectAll("pt tps", label, 10); } });
     }
@@ -1941,6 +2098,7 @@ public final class ModTest {
         boolean cmdOnly = Boolean.getBoolean("betapt.mpCommandsOnly");
         if (cmdOnly) PathTracer.INSTANCE.enabled = false;
         report.append("Multiplayer test on ").append(BetaPTConfig.modtestServer).append(" as ").append(mc.player.name).append('\n');
+        if (Boolean.getBoolean("betapt.mpFeatures")) { mpFeatures(); return; } // just the pack server's optional features
         partStart = System.nanoTime();
         String me = mc.player.name;
         long day = startTime - startTime % 24000;
