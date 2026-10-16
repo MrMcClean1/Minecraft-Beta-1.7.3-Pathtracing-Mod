@@ -100,6 +100,18 @@ final class ChunkMesher {
         return holes(id) || ((word >> 16) & FLAG_CUTOUT) != 0;
     }
     /** True if a full, solid cube is at x,y,z (hides the faces touching it). */
+    /**
+     * The same liquid at x, y, z as block id: water's two ids, lava's two, or a modded liquid's still and flowing
+     * blocks (neighbouring ids, like BuildCraft's oil). Stacked, it's drawn full height with no faces between.
+     */
+    private boolean sameLiquid(int id, int x, int y, int z) {
+        if (y < 0 || y > 127) return false;
+        int n = id(x, y, z);
+        if (id == 8 || id == 9) return n == 8 || n == 9;
+        if (id == 10 || id == 11) return n == 10 || n == 11;
+        return Math.abs(n - id) <= 1 && n != 0 && (info[(n * 16 + meta(x, y, z)) * 9] & 15) == LIQUID;
+    }
+
     private boolean solidCube(int x, int y, int z) {
         int id = id(x, y, z);
         if (id == 0 || clearId(id)) return false;
@@ -206,14 +218,12 @@ final class ChunkMesher {
                         Group g = water ? clear : opaque;
                         int b = (info[entry * 9 + 7] >>> 4) * 20;
                         float top = blockBoxes[b + 5];
-                        int above = id(x, y + 1, z);
-                        boolean sameAbove = water ? (above == 8 || above == 9) : (above == 10 || above == 11);
+                        boolean sameAbove = sameLiquid(id, x, y + 1, z);
                         if (sameAbove) top = 1f;
                         for (int f = 0; f < 6; f++) {
                             int nx = x + (int) N[f][0], ny = y + (int) N[f][1], nz = z + (int) N[f][2];
                             if (ny < 0) continue;
-                            int nid = id(nx, ny, nz);
-                            boolean sameLiquid = water ? (nid == 8 || nid == 9) : (nid == 10 || nid == 11);
+                            boolean sameLiquid = sameLiquid(id, nx, ny, nz);
                             if (sameLiquid && !(f == 1 && top < 1f)) continue; // inside the lake: no face (a lowered top always shows)
                             if (solidCube(nx, ny, nz) && !(f == 1 && top < 1f)) continue;
                             int tile = info[entry * 9 + 1 + f] & 0xFFFF;

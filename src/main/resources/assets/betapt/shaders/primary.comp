@@ -169,7 +169,10 @@ void main() {
                 // Water and lava: one box with a lowered surface. Kept separate from the multi-box
                 // code below: a ray crossing a lake visits dozens of water cells, so each must be cheap.
                 vec3 bmin = blockBox[(blockInfo[entry * 9u + 7u] >> 4) * 5u].xyz, bmax = blockBox[(blockInfo[entry * 9u + 7u] >> 4) * 5u + 1u].xyz;
-                if ((voxel(wb + ivec3(0, 1, 0)) & 4095u) == id || (id == 8u && (voxel(wb + ivec3(0, 1, 0)) & 4095u) == 9u) || (id == 9u && (voxel(wb + ivec3(0, 1, 0)) & 4095u) == 8u)) bmax.y = 1.0;
+                uint va = voxel(wb + ivec3(0, 1, 0)), above = va & 4095u;
+                bool sameLiquid = id <= 9u ? (above == 8u || above == 9u) : id <= 11u ? (above == 10u || above == 11u)
+                        : (above == id || above == id + 1u || above + 1u == id) && (blockInfo[(above * 16u + (va >> 12)) * 9u] & 15u) == LIQUID;
+                if (sameLiquid) bmax.y = 1.0;
                 if (hitBox(lo, invD, bmin, bmax, t, tExit, tHit, n)) {
                     face = faceOf(n);
                     uv = faceUV(face, lo + d * tHit);
