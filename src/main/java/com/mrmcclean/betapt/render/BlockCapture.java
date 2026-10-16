@@ -93,7 +93,12 @@ public final class BlockCapture {
             t.startQuads();
             listening = true;
             int texBefore = DEBUG_UV ? org.lwjgl.opengl.GL11.glGetInteger(org.lwjgl.opengl.GL11.GL_TEXTURE_BINDING_2D) : 0;
-            new BlockRenderManager(worldFor(view)).render(b, 0, 64, 0);
+            int pass = renderPass(0);
+            try {
+                new BlockRenderManager(worldFor(view)).render(b, 0, 64, 0);
+            } finally {
+                renderPass(pass);
+            }
             if (DEBUG_UV) {
                 int texAfter = org.lwjgl.opengl.GL11.glGetInteger(org.lwjgl.opengl.GL11.GL_TEXTURE_BINDING_2D);
                 BetaPT.LOGGER.info("capture {} texture before {} after {} ({}x{})", b.id, texBefore, texAfter,
@@ -168,6 +173,31 @@ public final class BlockCapture {
     }
 
     private static final boolean DEBUG_UV = Boolean.getBoolean("betapt.debugCaptureUv");
+    private static java.lang.reflect.Field passField;
+    private static boolean passTried;
+
+    /**
+     * BuildCraft draws its pipes in two passes and keeps which one Beta is on in RenderHelper.currentRenderPass; in
+     * the second (see-through) pass an uncoloured pipe draws nothing. That number stays at whatever the last chunk
+     * Beta built left it, so a capture made after a second pass found no pipe at all and pipes were missing from
+     * the path traced view. Captures run in the first pass. Returns the pass it was on (-1 without BuildCraft).
+     */
+    private static int renderPass(int pass) {
+        if (!passTried) {
+            passTried = true;
+            try {
+                passField = Class.forName("net.danygames2014.buildcraft.util.RenderHelper").getField("currentRenderPass");
+            } catch (Throwable ignored) {}
+        }
+        if (passField == null || pass < 0) return -1;
+        try {
+            int was = passField.getInt(null);
+            passField.setInt(null, pass);
+            return was;
+        } catch (Throwable t) {
+            return -1;
+        }
+    }
     private static net.minecraft.world.BlockView proxy;
     private static boolean proxyTried;
 
