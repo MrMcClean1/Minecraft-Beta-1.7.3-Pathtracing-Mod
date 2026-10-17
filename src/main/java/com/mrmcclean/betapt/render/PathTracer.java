@@ -239,6 +239,9 @@ public final class PathTracer {
      * instead of testing every leaf face they pass.
      */
     public boolean fastLeaves = false;
+    /** This frame's grass side overlay (1 + tile, 0 on Fast graphics) and whether the camera is under water (Vulkan gets them too). */
+    private int grassOverlay;
+    private boolean camInWater;
 
     /*
      * Optional effects (Path Tracer > Effects...), each its own switch; the presets set them too.
@@ -875,11 +878,23 @@ public final class PathTracer {
         float viewDist = traceDistance > 0 ? Math.min(traceDistance, 248) : betaDist;
         GL20.glUniform1f(loc(p, "uMaxDist"), Math.min(viewDist, 248f));
         GL20.glUniform1i(loc(p, "uFastLeaves"), fastLeaves ? 1 : 0);
+        // Fancy graphics: Beta lays tile 38 over grass sides in the biome's grass colour (Fast leaves the plain side)
+        grassOverlay = mc.options.fancyGraphics ? (StationCompat.terrainTile(net.minecraft.block.Block.BLOCKS[2], 38) & 0xFFFF) + 1 : 0;
+        GL20.glUniform1i(loc(p, "uGrassOverlay"), grassOverlay);
+        camInWater = mc.camera.isInFluid(net.minecraft.block.material.Material.WATER);
         maxDist = Math.min(viewDist, 248f);
         // Effects: rain haze pulls the fog in (at full rain it starts at 40% of the usual distance, ends at 65%)
         float haze = fxHaze && !mc.world.dimension.isNether ? mc.world.getRainGradient(tickDelta) : 0f;
-        GL20.glUniform1f(loc(p, "uFogStart"), viewDist * 0.25f * (1f - 0.6f * haze));
-        GL20.glUniform1f(loc(p, "uFogEnd"), viewDist * (1f - 0.35f * haze));
+        if (camInWater) {
+            // under water, Beta's thick blue fog (exponential, density 0.1: nearly all fog by 28 blocks)
+            float b = 0.2f + 0.8f * daylight;
+            GL20.glUniform3f(loc(p, "uFogColor"), 0.02f * b, 0.02f * b, 0.2f * b);
+            GL20.glUniform1f(loc(p, "uFogStart"), 0f);
+            GL20.glUniform1f(loc(p, "uFogEnd"), 28f);
+        } else {
+            GL20.glUniform1f(loc(p, "uFogStart"), viewDist * 0.25f * (1f - 0.6f * haze));
+            GL20.glUniform1f(loc(p, "uFogEnd"), viewDist * (1f - 0.35f * haze));
+        }
 
         int terrain = StationCompat.terrainTexture(mc.textureManager.getTextureId("/terrain.png"));
         bindTexture(8, GL11.GL_TEXTURE_2D, palette.pbrSpecular());
@@ -1112,6 +1127,8 @@ public final class PathTracer {
         f[44] = fxTime; f[45] = fxWind; f[46] = fxWetness;
         iv[12] = mc.world.dimension.isNether ? effects() & ~(FX_WET | FX_GODRAYS | FX_HAZE) : effects();
         iv[13] = handEntity(); // vkpath.comp Params.ifx.y
+        iv[14] = grassOverlay; // Params.ifx.z
+        iv[15] = camInWater ? 1 : 0; // Params.ifx.w
         // mobs: the boxes uploaded for this frame just above (none when traced mobs are off)
         int mobCount = entityCount > 0 ? EntityCapture.lastUploadedCount() : 0;
         int[] tex = VkBridge.liveTrace(mc, voxels, blocks.cpuInfo, blocks.cpuBoxes, width, height, f, iv, voxels.lightFloats(),

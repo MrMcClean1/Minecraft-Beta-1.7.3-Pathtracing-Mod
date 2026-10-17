@@ -523,16 +523,68 @@ public final class VkLive extends VkBase {
     public void setFastLeaves(boolean fast) { fastLeaves = fast; }
     private volatile boolean fastLeaves;
 
+    /**
+     * Every chunk Vulkan has, by position: {slot, ids, meta, grass, foliage} (copies nobody changes). The mesher reads
+     * the blocks just over a chunk's edges from its neighbours here, so a lake or a wall that runs on into the next
+     * chunk has no faces along the chunk border (water there was a surface: it tinted and mirrored like the top).
+     */
+    private final java.util.concurrent.ConcurrentHashMap<Long, Object[]> known = new java.util.concurrent.ConcurrentHashMap<>();
+    private final long[] slotKey = new long[SLOTS];
+    private final boolean[] slotKnown = new boolean[SLOTS];
+    private static long chunkKey(int cx, int cz) { return (long) cx << 32 ^ (cz & 0xFFFFFFFFL); }
+    private static final int[][] SIDES = {{-1, 0}, {1, 0}, {0, -1}, {0, 1}}; // ChunkMesher's neighbour order: west, east, north, south
+
     public void setChunk(int s, int cx, int cz, short[] ids, byte[] meta, int[] grass, int[] foliage) {
-        int n = ++seq[s];
-        boolean fast = fastLeaves;
         // copies: the game keeps changing its own arrays while the worker reads these
         short[] i2 = ids.clone();
         byte[] m2 = meta.clone();
         int[] g2 = grass.clone(), f2 = foliage.clone();
+        long key = chunkKey(cx, cz);
+        forget(s, key);
+        Object[] prev = known.put(key, new Object[]{s, i2, m2, g2, f2});
+        slotKey[s] = key;
+        slotKnown[s] = true;
+        mesh(s, cx, cz, i2, m2, g2, f2);
+        // a neighbour meets this chunk for the first time, or the blocks along their shared edge changed: mesh it again
+        for (int k = 0; k < 4; k++) {
+            Object[] nb = known.get(chunkKey(cx + SIDES[k][0], cz + SIDES[k][1]));
+            if (nb == null) continue;
+            if (prev != null && !edgeChanged((short[]) prev[1], (byte[]) prev[2], i2, m2, k)) continue;
+            mesh((Integer) nb[0], cx + SIDES[k][0], cz + SIDES[k][1], (short[]) nb[1], (byte[]) nb[2], (int[]) nb[3], (int[]) nb[4]);
+        }
+    }
+
+    /** The slot held another chunk before (or is being dropped): that chunk is gone from the neighbour table. */
+    private void forget(int s, long newKey) {
+        if (!slotKnown[s] || slotKey[s] == newKey) return;
+        Object[] old = known.get(slotKey[s]);
+        if (old != null && (Integer) old[0] == s) known.remove(slotKey[s], old);
+        slotKnown[s] = false;
+    }
+
+    /** The edge this chunk shares with neighbour k (west, east, north, south): any block or meta changed there? */
+    private static boolean edgeChanged(short[] a, byte[] am, short[] b, byte[] bm, int k) {
+        for (int i = 0; i < 16; i++)
+            for (int y = 0; y < 128; y++) {
+                int x = k == 0 ? 0 : k == 1 ? 15 : i, z = k == 2 ? 0 : k == 3 ? 15 : i;
+                int idx = x << 11 | z << 7 | y;
+                if (a[idx] != b[idx] || am[idx >> 1] != bm[idx >> 1]) return true;
+            }
+        return false;
+    }
+
+    private void mesh(int s, int cx, int cz, short[] i2, byte[] m2, int[] g2, int[] f2) {
+        int n = ++seq[s];
+        boolean fast = fastLeaves;
         mesher.submit(() -> {
             try {
-                ChunkMesher m = new ChunkMesher(i2, m2, g2, f2, blockInfo, blockBoxes, fast);
+                short[][] nIds = new short[4][];
+                byte[][] nMeta = new byte[4][];
+                for (int k = 0; k < 4; k++) {
+                    Object[] nb = known.get(chunkKey(cx + SIDES[k][0], cz + SIDES[k][1]));
+                    if (nb != null) { nIds[k] = (short[]) nb[1]; nMeta[k] = (byte[]) nb[2]; }
+                }
+                ChunkMesher m = new ChunkMesher(i2, m2, g2, f2, blockInfo, blockBoxes, fast, nIds, nMeta);
                 if (n != seq[s]) return; // already replaced: don't make buffers for it
                 // the buffers and the empty search trees are made here too, off the game's thread: allocating
                 // GPU memory and copying the triangles cost the game 2 to 3 ms a chunk when it did it itself
@@ -688,6 +740,7 @@ public final class VkLive extends VkBase {
 
     /** Removes a chunk (unloaded). */
     public void dropChunk(int s) {
+        forget(s, Long.MIN_VALUE);
         seq[s]++; // any mesh still on its way for it is stale
         retire(s);
     }

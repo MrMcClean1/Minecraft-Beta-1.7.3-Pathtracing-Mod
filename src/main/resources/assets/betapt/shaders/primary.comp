@@ -27,6 +27,7 @@ uniform vec3  uSkyColor, uFogColor, uSunDir;
 uniform float uDaylight;     // 0 night .. 1 noon
 uniform float uMaxDist;      // how far rays go, in blocks
 uniform int uFastLeaves;      // Leaves: Fast: solid, Beta's Fast graphics texture (the tile after the see-through one)
+uniform int uGrassOverlay;    // Fancy graphics: 1 + the tile Beta lays over grass sides in the biome's colour (38), 0 on Fast
 uniform float uFogStart, uFogEnd; // Beta's linear fog, in blocks
 uniform int   uTileSize;     // pixels per terrain.png tile (16 for vanilla)
 
@@ -95,6 +96,8 @@ vec3 tintFor(uint tintType, ivec3 b, uint entry) {
 }
 
 // Ray vs axis-aligned box in block-local space. Returns entry t and the entry normal.
+uint liquidKind(uint id) { return id == 8u ? 9u : id == 10u ? 11u : id; } // water's two ids are one water, lava's one lava
+
 bool hitBox(vec3 o, vec3 invD, vec3 bmin, vec3 bmax, float tMin, float tMaxV, out float tHit, out vec3 n) {
     vec3 t0 = (bmin - o) * invD, t1 = (bmax - o) * invD;
     vec3 tn = min(t0, t1), tf = max(t0, t1);
@@ -173,7 +176,9 @@ void main() {
                 bool sameLiquid = id <= 9u ? (above == 8u || above == 9u) : id <= 11u ? (above == 10u || above == 11u)
                         : (above == id || above == id + 1u || above + 1u == id) && (blockInfo[(above * 16u + (va >> 12)) * 9u] & 15u) == LIQUID;
                 if (sameLiquid) bmax.y = 1.0;
-                if (hitBox(lo, invD, bmin, bmax, t, tExit, tHit, n)) {
+                if (t <= 0.0 && all(greaterThanEqual(lo, bmin)) && all(lessThanEqual(lo, bmax))) {
+                    insideTranslucent = liquidKind(id); // the camera is under water: already inside, no surface here
+                } else if (hitBox(lo, invD, bmin, bmax, t, tExit, tHit, n)) {
                     face = faceOf(n);
                     uv = faceUV(face, lo + d * tHit);
                     found = true;
@@ -279,15 +284,19 @@ void main() {
                 if (tex.a > ALPHA_CUT || (translucent && tex.a > 0.0)) {
                     vec3 albedo = tex.rgb;
                     if ((tintMask & (1u << uint(face))) != 0u) albedo *= tintFor(tintType, wb, entry);
+                    if (id == 2u && face >= 2 && tile != 68u && uGrassOverlay > 0) { // Fancy grass: the side's grass edge in the biome's colour
+                        vec4 ov = atlas(uint(uGrassOverlay - 1), uv);
+                        albedo = mix(albedo, ov.rgb * tintFor(1u, wb, entry), step(0.1, ov.a)); // drawn with alpha test, as Beta does: a pixel covers or it doesn't
+                    }
                     float shade = (shape == CROSS ? 0.9 : faceShade(face)) * (0.2 + 0.8 * uDaylight);
                     vec3 c = albedo * shade;
                     if (translucent) {
-                        if (insideTranslucent != id) {   // only the surface you look through, not every block of water
+                        if (insideTranslucent != liquidKind(id)) {   // only the surface you look through, not every block of water
                             float a = clamp(tex.a, 0.35, 0.9);
                             accum += trans * a * c;
                             trans *= 1.0 - a;
                         }
-                        insideTranslucent = id;
+                        insideTranslucent = liquidKind(id);
                         if (trans < 0.05) { hit = true; hitDist = tHit; break; }
                     } else {
                         accum += trans * c;
