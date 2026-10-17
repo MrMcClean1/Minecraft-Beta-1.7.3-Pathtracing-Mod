@@ -133,7 +133,7 @@ def classic_downloader():
     javac = os.path.join(jh, "bin", "javac") if os.path.exists(os.path.join(jh, "bin", "javac")) else shutil.which("javac")
     if not javac: sys.exit("release.py needs a JDK (javac) for get-classic-mods.jar: set JAVA_HOME")
     src = os.path.join(HERE, "classic-mods", "GetClassicMods.java")
-    names = set(urllib_unquote(n) for n in CLASSIC_CLIENT)
+    names = set(urllib_unquote(n) for n in CLASSIC_CLIENT) - {"InvTweaks-1.31_b173.zip"}  # shipped patched, not downloaded
     # second column: the file in the archive (the first is the name it's saved as, some are renamed or unpacked)
     listed = set(urllib_unquote(n) for n in re.findall(r'\{"[^"]+", "([^"]+)"', open(src, encoding="utf-8").read()))
     if not names <= listed: sys.exit(f"fetch.py's classic mods {sorted(names - listed)} aren't in GetClassicMods.java")
@@ -169,7 +169,7 @@ extra = {"get-classic-mods.jar": classic_downloader(),
          "licenses/Apron-LICENSE.txt": open(os.path.join(HERE, "licenses", "Apron-LICENSE.txt"), encoding="utf-8").read(),
          # Block Helper's "show advanced info" key off Ctrl (IndustrialCraft's suit key) onto left Alt; Beta keeps its
          # own defaults for every setting not in this file
-         ".minecraft/options.txt": "key_waila.keybind.showadvanced:56\nkey_Debug Graph:209\n",
+         ".minecraft/options.txt": open(os.path.join(REPO_PACK, "client", "instance", ".minecraft", "options.txt"), encoding="utf-8").read(),
          # path tracer defaults (from the repo's client instance): render scale 75%, 65% in the Twilight Forest, Leaves Fancy
          ".minecraft/config/betapt-settings.properties": TF_SETTINGS,
          # MineFactory's moving faces off (they painted over grass tops; the downloader sets it each launch too)
