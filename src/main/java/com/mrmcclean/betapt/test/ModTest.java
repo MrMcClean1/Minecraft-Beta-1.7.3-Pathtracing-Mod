@@ -1850,7 +1850,120 @@ public final class ModTest {
      * in server.properties, tried by an op with the commands a player types. One player, so what needs two (/tpa, a
      * faction keeping others out) isn't covered.
      */
+    /** A player by name in the client's world, or null. */
+    private static net.minecraft.entity.player.PlayerEntity playerNamed(Minecraft mc, String name) {
+        for (Object o : mc.world.players)
+            if (o instanceof net.minecraft.entity.player.PlayerEntity pl && name.equalsIgnoreCase(pl.name)) return pl;
+        return null;
+    }
+
+    /** Repeats until done() says so or seconds pass; then report(ok). */
+    private static void until(int seconds, java.util.function.Predicate<Minecraft> done, java.util.function.BiConsumer<Minecraft, Boolean> then) {
+        steps.add(new Step() {
+            long end;
+            @Override public void run(Minecraft m) {
+                if (end == 0) end = System.nanoTime() + seconds * 1_000_000_000L;
+                boolean ok = done.test(m);
+                if (!ok && System.nanoTime() < end) { steps.addFirst(this); wait = 5; return; }
+                then.accept(m, ok);
+            }
+        });
+    }
+
+    /**
+     * -Dbetapt.mpSecond: the second player of the two-player test (another client, a non-op). It answers what the
+     * first one (-Dbetapt.mpTwo) asks (make it an op too: Beta keeps non-ops from building within 16 blocks of the
+ * spawn point, where the test runs, so it doesn't drown somewhere random): accepts teleport requests and faction invites, and on a whispered
+     * "[test] dig x y z" or "[test] hit name" breaks that block or hits that player. "[test] quit" ends it.
+     */
+    private static void mpSecond() {
+        report.append("\nSecond player (answers the first)\n");
+        steps.add(new Step() {
+            long end;
+            int seen;
+            @Override public void run(Minecraft m) {
+                if (end == 0) { end = System.nanoTime() + 900_000_000_000L; synchronized (chat) { seen = chat.size(); } }
+                List<String> lines;
+                synchronized (chat) { lines = new ArrayList<>(chat.subList(Math.min(seen, chat.size()), chat.size())); seen = chat.size(); }
+                for (String raw : lines) {
+                    String c = raw.replaceAll("\u00a7.", "");
+                    if (c.contains("wants to come to you") || c.contains("asks you to come to them")) {
+                        m.player.sendChatMessage("/tpaccept"); report.append("  accepted: ").append(c).append('\n');
+                    }
+                    int j = c.indexOf("/f join ");
+                    if (c.contains("invited you to the faction") && j >= 0) {
+                        m.player.sendChatMessage(c.substring(j).trim()); report.append("  joined: ").append(c).append('\n');
+                    }
+                    int t = c.indexOf("[test] ");
+                    if (t < 0) continue;
+                    String[] a = c.substring(t + 7).trim().split(" +");
+                    try {
+                        switch (a[0]) {
+                            case "dig" -> {
+                                int x = Integer.parseInt(a[1]), y = Integer.parseInt(a[2]), z = Integer.parseInt(a[3]);
+                                m.getNetworkHandler().sendPacket(new net.minecraft.network.packet.c2s.play.PlayerActionC2SPacket(0, x, y, z, 1));
+                                m.getNetworkHandler().sendPacket(new net.minecraft.network.packet.c2s.play.PlayerActionC2SPacket(2, x, y, z, 1));
+                                report.append("  dug at ").append(x).append(' ').append(y).append(' ').append(z).append('\n');
+                            }
+                            case "hit" -> {
+                                net.minecraft.entity.player.PlayerEntity target = playerNamed(m, a[1]);
+                                if (target != null) m.interactionManager.attackEntity(m.player, target);
+                                report.append("  hit ").append(a[1]).append(target == null ? " (not in sight)" : "").append('\n');
+                            }
+                            case "quit" -> { report.append("  told to stop\n"); return; }
+                            default -> {}
+                        }
+                    } catch (Throwable e) { report.append("  couldn't do ").append(c).append(": ").append(e).append('\n'); }
+                }
+                if (System.nanoTime() < end) { steps.addFirst(this); wait = 2; }
+            }
+        });
+    }
+
+    /**
+     * -Dbetapt.mpTwo (with mpFeatures, as an op): the server features that need two players, with a second client
+     * (-Dbetapt.mpSecond) on the server as "Second". Away from spawn protection: /tpahere brings the other player,
+     * a stranger can't break blocks on your faction's land but a member can, members can't hurt each other
+     * (factions-friendly-fire=false) and a stranger can (pvp=true).
+     */
+    private static void mpTwoPlayers() {
+        String other = System.getProperty("betapt.mpOther", "Second");
+        report.append("\nTwo players (with ").append(other).append(")\n");
+        final int[] pos = new int[3];
+        final int[] hp = new int[1];
+        until(180, m -> playerNamed(m, other) != null, (m, ok) -> { report.append(ok ? "  PASS " : "  PROBLEM ").append(other).append(ok ? " is on the server\n" : " never came online (3 min)\n"); if (!ok) steps.clear(); });
+        steps.add(m -> command(m, "/tpahere " + other));
+        until(30, m -> { var o = playerNamed(m, other); return o != null && Math.abs(o.x - m.player.x) + Math.abs(o.z - m.player.z) < 5; },
+                (m, ok) -> report.append(ok ? "  PASS /tpahere: " + other + " accepted and arrived beside you\n" : "  PROBLEM /tpahere: " + other + " didn't arrive (30 s)\n"));
+        steps.add(m -> { command(m, "/f create TwoFac"); wait = 20; });
+        steps.add(m -> { command(m, "/f claim"); expect("Claimed this chunk", "claim for the two-player test: ", 6); });
+        steps.add(m -> {
+            pos[0] = (int) Math.floor(m.player.x) + 1; pos[1] = (int) Math.floor(m.player.boundingBox.minY); pos[2] = (int) Math.floor(m.player.z);
+            command(m, "/pt setblock " + pos[0] + " " + (pos[1] - 1) + " " + pos[2] + " 1"); wait = 10; // stone under the torch
+        });
+        steps.add(m -> { command(m, "/pt setblock " + pos[0] + " " + pos[1] + " " + pos[2] + " 50"); wait = 40; });
+
+        steps.add(m -> { command(m, "/msg " + other + " [test] dig " + pos[0] + " " + pos[1] + " " + pos[2]); wait = 80; });
+        steps.add(m -> report.append(m.world.getBlockId(pos[0], pos[1], pos[2]) == 50 ? "  PASS a stranger can't break a block on your faction's land (the torch is still there)\n"
+                : "  PROBLEM a stranger broke a block on your faction's land (block " + m.world.getBlockId(pos[0], pos[1], pos[2]) + ")\n"));
+        steps.add(m -> { command(m, "/f invite " + other); wait = 80; });
+        steps.add(m -> { command(m, "/f info"); expect(other.toLowerCase(Locale.ROOT), "members after the invite: ", 6); });
+        steps.add(m -> { command(m, "/msg " + other + " [test] dig " + pos[0] + " " + pos[1] + " " + pos[2]); wait = 80; });
+        steps.add(m -> report.append(m.world.getBlockId(pos[0], pos[1], pos[2]) != 50 ? "  PASS a member can break blocks on the faction's land\n"
+                : "  PROBLEM a member couldn't break the torch (or the dig didn't reach the server)\n"));
+        steps.add(m -> { hp[0] = m.player.health; command(m, "/msg " + other + " [test] hit " + m.player.name); wait = 60; });
+        steps.add(m -> report.append(m.player.health >= hp[0] ? "  PASS faction members can't hurt each other (health " + hp[0] + " to " + m.player.health + ")\n"
+                : "  PROBLEM a faction member hurt you (health " + hp[0] + " to " + m.player.health + ")\n"));
+        steps.add(m -> { command(m, "/f kick " + other); wait = 40; });
+        steps.add(m -> { hp[0] = m.player.health; command(m, "/msg " + other + " [test] hit " + m.player.name); wait = 60; });
+        steps.add(m -> report.append(m.player.health < hp[0] ? "  PASS a player outside your faction can hurt you (pvp on; health " + hp[0] + " to " + m.player.health + ")\n"
+                : "  PROBLEM a stranger's hit did nothing (health " + hp[0] + "; pvp off, or the hit didn't reach?)\n"));
+        steps.add(m -> { command(m, "/f disband"); wait = 20; });
+        steps.add(m -> { command(m, "/msg " + other + " [test] quit"); wait = 20; });
+    }
+
     private static void mpFeatures() {
+        if (Boolean.getBoolean("betapt.mpSecond")) { mpSecond(); return; }
         report.append("\nServer features\n");
         String[][] tries = {
                 {"/motd", "Welcome", "motd: "}, {"/sethome h1", "Home h1 set", "sethome: "}, {"/homes", "Homes (1/", "homes: "},
@@ -1884,6 +1997,7 @@ public final class ModTest {
             });
         }
         steps.add(m -> { command(m, "/delhome back1"); wait = 6; });
+        if (Boolean.getBoolean("betapt.mpTwo")) mpTwoPlayers();
     }
 
     private static void serverHealth(String label) {
