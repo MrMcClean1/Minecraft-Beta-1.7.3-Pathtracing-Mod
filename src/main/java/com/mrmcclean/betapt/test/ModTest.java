@@ -1959,6 +1959,7 @@ public final class ModTest {
         steps.add(m -> report.append(m.player.health >= hp[0] ? "  PASS faction members can't hurt each other (health " + hp[0] + " to " + m.player.health + ")\n"
                 : "  PROBLEM a faction member hurt you (health " + hp[0] + " to " + m.player.health + ")\n"));
         steps.add(m -> { command(m, "/f kick " + other); wait = 40; });
+        steps.add(m -> { command(m, "/tpahere " + other); wait = 120; }); // beside you again, in plain sight (a hit needs line of sight)
         steps.add(m -> { hp[0] = m.player.health; command(m, "/msg " + other + " [test] hit " + m.player.name); wait = 60; });
         steps.add(m -> report.append(m.player.health < hp[0] ? "  PASS a player outside your faction can hurt you (pvp on; health " + hp[0] + " to " + m.player.health + ")\n"
                 : "  PROBLEM a stranger's hit did nothing (health " + hp[0] + "; pvp off, or the hit didn't reach?)\n"));
