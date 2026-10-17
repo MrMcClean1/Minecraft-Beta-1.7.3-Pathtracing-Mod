@@ -1,8 +1,8 @@
 # Publishes the release files from release\<version> (made by release.py) to GitHub, and sets each repo's
 # description and topics. Needs the GitHub CLI, signed in:  winget install GitHub.cli  then  gh auth login
 # Push both repos and their v<version> tags first. Running it again updates the releases (files are replaced).
-#   powershell -ExecutionPolicy Bypass -File publish-github.ps1 [-Version 0.9.0]
-param([string]$Version = "0.9.0")
+#   powershell -ExecutionPolicy Bypass -File publish-github.ps1 [-Version 1.0.0]
+param([string]$Version = "1.0.0")
 $ErrorActionPreference = "Stop"
 $rel = Resolve-Path (Join-Path $PSScriptRoot "..\..\..\release\$Version")
 if (-not (Get-Command gh -ErrorAction SilentlyContinue)) { throw "Install the GitHub CLI first: winget install GitHub.cli, then gh auth login" }

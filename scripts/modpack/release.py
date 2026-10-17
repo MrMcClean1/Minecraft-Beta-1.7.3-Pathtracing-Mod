@@ -119,8 +119,13 @@ instance_zip(os.path.join(OUT, "BetaPT.zip"), "BetaPT", instance_cfg(f"Beta PT {
              [], {"README.txt": VANILLA_README}, [17, 21])
 
 # ---- 2. the modpack (client)
-client = os.path.join(PACK, "client", "mods")
-open_mods = [os.path.join(client, f) for f in os.listdir(client) if f.endswith(".jar")]
+# the pack as the modpack repo has it (its client instance and server are what the players and the Pi run); the
+# classic mods aren't in it (the downloader gets them), the pack's own patched Inventory Tweaks is
+REPO_PACK = os.path.join(ROOT, "modpack-repo")
+client = os.path.join(REPO_PACK, "client", "instance", ".minecraft", "mods")
+open_mods = sorted(os.path.join(client, f) for f in os.listdir(client)
+                   if os.path.isfile(os.path.join(client, f)) and f != "betapt.jar"
+                   and (f.endswith(".jar") or f == "InvTweaks-1.31-betapt.zip"))
 def classic_downloader():
     """get-classic-mods.jar from classic-mods/GetClassicMods.java (Java 8 bytecode, so any Java runs it)."""
     import subprocess, tempfile
@@ -166,13 +171,15 @@ extra = {"get-classic-mods.jar": classic_downloader(),
          # own defaults for every setting not in this file
          ".minecraft/options.txt": "key_waila.keybind.showadvanced:56\nkey_Debug Graph:209\n",
          # path tracer defaults (from the repo's client instance): render scale 75%, 65% in the Twilight Forest, Leaves Fancy
-         ".minecraft/config/betapt-settings.properties": TF_SETTINGS}
+         ".minecraft/config/betapt-settings.properties": TF_SETTINGS,
+         # MineFactory's moving faces off (they painted over grass tops; the downloader sets it each launch too)
+         ".minecraft/config/mod_MineFactory.cfg": open(os.path.join(REPO_PACK, "client", "instance", ".minecraft", "config", "mod_MineFactory.cfg"), encoding="utf-8").read()}
 instance_zip(os.path.join(OUT, "BetaPT-Modpack.zip"), "BetaPTModpack",
              instance_cfg(f"Beta PT Modpack {ver}", f"Path tracer + StationAPI, Aether, IC2, BuildCraft, RedPower and more ({ver}). Needs Java 21.", 6144, pre),
              open_mods, extra, [21])
 
 # ---- 3. the modpack server
-srv = os.path.join(PACK, "server")
+srv = os.path.join(REPO_PACK, "server")
 smods = [os.path.join(srv, "mods", f) for f in os.listdir(os.path.join(srv, "mods")) if f.endswith(".jar")]
 get = ["#!/usr/bin/env bash",
        "# Downloads what can't be re-shared: Mojang's Beta 1.7.3 server jar (from BetaCraft's archive, checked against",
@@ -185,9 +192,10 @@ get = ["#!/usr/bin/env bash",
 for n in CLASSIC_SERVER:
     get.append(f"[ -f 'mods/{n}' ] || curl -fL -o 'mods/{n}' '{ARCH}{n}'")
 start = open(os.path.join(srv, "start.sh"), encoding="utf-8").read()
-start = start.replace('cd "$(dirname "$0")"\n', 'cd "$(dirname "$0")"\n[ -f minecraft_server.jar ] || ./get-server-files.sh\n')
+if "get-server-files.sh" not in start:
+    start = start.replace('cd "$(dirname "$0")"\n', 'cd "$(dirname "$0")"\n[ -f minecraft_server.jar ] || ./get-server-files.sh\n')
 props = re.sub(r"(?m)^server-port=.*$", "server-port=25565", open(os.path.join(srv, "server.properties"), encoding="utf-8").read())
-readme = open(os.path.join(srv, "README-PI.md"), encoding="utf-8").read().split("\n## Updating the server")[0].replace("35002", "25565")  # the update section is about our own Pi
+readme = open(os.path.join(srv, "README.md"), encoding="utf-8").read().split("\n## Updating the server")[0].replace("35002", "25565")  # the update section is about our own Pi
 tpath = os.path.join(OUT, "BetaPT-Modpack-Server.tar.gz")
 with tarfile.open(tpath, "w:gz") as t:
     def add_bytes(arc, data, mode=0o644):
