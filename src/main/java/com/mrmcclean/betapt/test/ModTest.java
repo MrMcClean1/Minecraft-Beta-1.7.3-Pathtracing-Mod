@@ -849,7 +849,7 @@ public final class ModTest {
             report.append("  [debug plans: ").append(dbg).append("]\n");
             report.append("  crafting table, BuildCraft Quarry from logs, cobblestone, iron, gold, diamonds and redstone: ")
                     .append(quarry[1] > 0 ? quarry[1] + " crafts planned" : quarry[1] == -2 ? "PROBLEM: no recipe found" : "PROBLEM: no plan (" + planFailure() + ")");
-            wait = 60; // one craft a tick
+            wait = 300; // one craft a tick at best (41 of them); a slow frame rate stretches it (the Vulkan check ran out at 60)
         });
         s.add(m -> {
             if (quarry[0] == 0) return;

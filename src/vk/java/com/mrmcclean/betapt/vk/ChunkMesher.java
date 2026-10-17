@@ -130,6 +130,13 @@ final class ChunkMesher {
         return Math.abs(n - id) <= 1 && n != 0 && (info[(n * 16 + meta(x, y, z)) * 9] & 15) == LIQUID;
     }
 
+    /** Height of the liquid's surface in the block at x, y, z (1 under more of it). */
+    private float liquidTop(int x, int y, int z) {
+        int n = id(x, y, z);
+        float top = boxes[(info[(n * 16 + meta(x, y, z)) * 9 + 7] >>> 4) * 20 + 5];
+        return sameLiquid(n, x, y + 1, z) ? 1f : top;
+    }
+
     private boolean solidCube(int x, int y, int z) {
         int id = id(x, y, z);
         if (id == 0 || clearId(id)) return false;
@@ -252,11 +259,18 @@ final class ChunkMesher {
                             int nx = x + (int) N[f][0], ny = y + (int) N[f][1], nz = z + (int) N[f][2];
                             if (ny < 0) continue;
                             boolean sameLiquid = sameLiquid(id, nx, ny, nz);
-                            if (sameLiquid && !(f == 1 && top < 1f)) continue; // inside the lake: no face (a lowered top always shows)
+                            // beside the same liquid at a lower level (flowing water steps down): only the strip above
+                            // its surface, or a ray looks through the step into the water with no face to tint it
+                            // (lighter seams along a stream, and a dark wall when looking out from under water)
+                            float bottom = 0f;
+                            if (sameLiquid && f >= 2) {
+                                bottom = liquidTop(nx, ny, nz);
+                                if (bottom >= top - 1e-4f) continue;
+                            } else if (sameLiquid && !(f == 1 && top < 1f)) continue; // inside the lake: no face (a lowered top always shows)
                             if (solidCube(nx, ny, nz) && !(f == 1 && top < 1f)) continue;
                             int tile = info[entry * 9 + 1 + f] & 0xFFFF;
                             for (int c = 0; c < 4; c++) {
-                                float cy = CORNER[f][c][1] * top;
+                                float cy = f == 1 ? top : f == 0 ? 0f : bottom + CORNER[f][c][1] * (top - bottom);
                                 p[c][0] = x + CORNER[f][c][0]; p[c][1] = y + cy; p[c][2] = z + CORNER[f][c][2];
                                 uv[c] = faceUV(f, CORNER[f][c][0], cy, CORNER[f][c][2]);
                             }
