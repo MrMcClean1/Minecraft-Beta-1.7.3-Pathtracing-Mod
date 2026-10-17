@@ -29,6 +29,8 @@ public class EffectsScreen extends Screen {
         this.buttons.add(new ButtonWidget(9, right, top + 72, 150, 20, text(9)));
         // the test switch: what runs at the next title screen (then it switches itself off)
         this.buttons.add(new ButtonWidget(7, this.width / 2 - 100, top + 96, 200, 20, testText()));
+        // particles and rain (moved here from the main page, which has the Quality button now)
+        this.buttons.add(new ButtonWidget(10, this.width / 2 - 100, top + 120, 200, 20, text(10)));
         this.buttons.add(new ButtonWidget(200, this.width / 2 - 100, top + 144, 200, 20, "Done"));
     }
 
@@ -50,6 +52,7 @@ public class EffectsScreen extends Screen {
             case 6 -> "Water waves: " + onOff(pt.fxWaves);
             case 8 -> "Nights: " + (pt.darkNights ? "Dark (Beta)" : "Bright");
             case 9 -> "Hand collision: " + onOff(pt.handCollide);
+            case 10 -> "Particles, rain: " + (pt.particleLight ? "Traced light" : "Beta");
             default -> "";
         };
     }
@@ -65,6 +68,7 @@ public class EffectsScreen extends Screen {
             "Runs once from the title screen, then turns itself off.",
             "Dark dims the picture at night, as Beta's nights are.",
             "OFF: walls you stand at don't hide the traced hand (Beta).",
+            "Traced light: smoke, bits and rain lit by the path tracer.",
     };
     private int hovered;
 
@@ -80,6 +84,7 @@ public class EffectsScreen extends Screen {
             case 6 -> pt.fxWaves = !pt.fxWaves;
             case 8 -> pt.darkNights = !pt.darkNights;
             case 9 -> pt.handCollide = !pt.handCollide;
+            case 10 -> pt.particleLight = !pt.particleLight;
             case 7 -> { // Off -> Quick -> Full -> Multiplayer (if a server is known) -> Benchmark -> Off
                 var all = com.mrmcclean.betapt.config.BetaPTConfig.TestMode.values();
                 var next = all[(com.mrmcclean.betapt.config.BetaPTConfig.testMode().ordinal() + 1) % all.length];
@@ -103,11 +108,11 @@ public class EffectsScreen extends Screen {
         hovered = 0;
         for (Object o : this.buttons) {
             ButtonWidget w = (ButtonWidget) o;
-            int bw = w.id == 7 ? 200 : 150;
-            if (w.id >= 1 && w.id <= 9 && mouseX >= w.x && mouseY >= w.y && mouseX < w.x + bw && mouseY < w.y + 20) hovered = w.id;
+            int bw = w.id == 7 || w.id == 10 ? 200 : 150;
+            if (w.id >= 1 && w.id <= 10 && mouseX >= w.x && mouseY >= w.y && mouseX < w.x + bw && mouseY < w.y + 20) hovered = w.id;
         }
         String help = hovered > 0 ? HELP[hovered] : "Presets set these too. Done on the main page saves.";
-        this.drawCenteredTextWithShadow(this.textRenderer, help, this.width / 2, top + 124, 0xA0A0A0);
+        this.drawCenteredTextWithShadow(this.textRenderer, help, this.width / 2, Math.min(this.height - 10, top + 168), 0xA0A0A0); // under Done
         super.render(mouseX, mouseY, delta);
     }
 }

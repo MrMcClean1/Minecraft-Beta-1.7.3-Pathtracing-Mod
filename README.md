@@ -60,7 +60,7 @@ own renderer, F4 steps through the presets (Off, Beta, Faithful, Realistic).
   waves, darker nights.
 - A denoiser built for one ray per pixel, and AMD FidelityFX Super Resolution 3.1 so you can trace fewer pixels
   and upscale.
-- Presets from "as Beta as possible" to realistic light, and settings per dimension (the Nether, the Aether or the
+- Style presets from "as Beta as possible" to realistic light, Quality levels Very Low to Very High (or Auto, picked by your frame rate), and settings per dimension (the Nether, the Aether or the
   Twilight Forest can each keep their own).
 - Works with StationAPI and modded blocks and mobs: their shapes and textures are read from what Beta's own
   renderer draws, so custom-rendered blocks such as RedPower gates and BuildCraft engines look right.
@@ -92,7 +92,8 @@ Options > Video Settings > Path Tracer... Changes show straight away and are sav
 | Torch | Torches (and glowstone, jack o'lanterns, lava buckets) carried by you, by everyone, or dropped, light the world |
 | Hand | Drawn by Beta in the traced light's colour, or fully traced (casts shadows). A traced hand shows even where it reaches into a wall you stand against, as Beta draws it; Hand collision on the Effects page lets the wall hide it |
 | Reflect | OFF, Water (water, ice, glass), or All (also iron, gold, diamond blocks and obsidian) |
-| Preset | Off (Beta's own renderer), Beta, Faithful or Realistic sets all of the look-related settings and effects at once; "Custom" once you change one. F4 steps through them in game |
+| Style | Off (Beta's own renderer), Beta, Faithful or Realistic sets all of the look-related settings and effects at once; "Custom" once you change one. F4 steps through them in game |
+| Quality | Very Low, Low, Medium, High or Very High: the settings that cost frame rate (render scale, trace distance, bounces, denoiser, reflections, traced mobs, leaves), from the fastest to the best looking; "Custom" once you change one. **Auto** tries them from Very High down for a few seconds each and keeps the best one that holds 60 fps (it says which in chat). The style, brightness and effects stay as they are |
 | Effects... | The optional effects page, below |
 
 **Effects** (Path Tracer... > Effects..., each its own switch; the presets set them too: Beta none, Faithful wet surfaces and god rays, Realistic all six):

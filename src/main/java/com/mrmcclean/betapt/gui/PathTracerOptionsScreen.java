@@ -48,7 +48,9 @@ public class PathTracerOptionsScreen extends Screen {
                 v -> "Trace distance: " + distanceName(sliderToDistance(v)), v -> pt.traceDistance = sliderToDistance(v)));
         // presets: Beta -> Faithful -> Realistic; shows "Custom" once something is changed by hand
         presetButton = new ButtonWidget(12, left, top + 120, 150, 20, presetText());
-        this.buttons.add(new ButtonWidget(15, right, top + 120, 150, 20, particleText()));
+        // quality: Very Low .. Very High (what costs frame rate), Auto (tries them and keeps the best that holds 60 fps)
+        qualityButton = new ButtonWidget(21, right, top + 120, 150, 20, qualityText());
+        this.buttons.add(qualityButton);
         this.buttons.add(presetButton);
         // Reset and Done share the last row: at 2560x1440 with GUI Scale on Auto the screen is only
         // 240 units tall, and a separate Done row below the help text would fall off the bottom
@@ -72,7 +74,12 @@ public class PathTracerOptionsScreen extends Screen {
     }
     private String leavesText() { return "Leaves: " + (PathTracer.INSTANCE.fastLeaves ? "Fast" : "Fancy"); }
     private String bounceText() { return "Bounces: " + PathTracer.INSTANCE.bounces; }
-    private String particleText() { return "Particles, rain: " + (PathTracer.INSTANCE.particleLight ? "Traced light" : "Beta"); }
+    private ButtonWidget qualityButton;
+    private String qualityText() {
+        if (com.mrmcclean.betapt.render.Quality.autoRunning()) return "Quality: Auto (testing...)";
+        com.mrmcclean.betapt.render.Quality q = com.mrmcclean.betapt.render.Quality.of(PathTracer.INSTANCE);
+        return "Quality: " + (q == null ? "Custom" : q.label);
+    }
     private String handText() { return "Hand: " + (PathTracer.INSTANCE.handMode == PathTracer.HAND_TRACED ? "Traced" : "Beta"); }
     private String reflectText() {
         int r = PathTracer.INSTANCE.reflections;
@@ -88,7 +95,7 @@ public class PathTracerOptionsScreen extends Screen {
 
     private String presetText() {
         PathTracer.Preset p = PathTracer.INSTANCE.preset();
-        return "Preset: " + (p == null ? "Custom" : p.label);
+        return "Style: " + (p == null ? "Custom" : p.label);
     }
 
     static int sliderToDistance(float v) {
@@ -151,7 +158,15 @@ public class PathTracerOptionsScreen extends Screen {
             }
             case 18 -> { pt.fastLeaves = !pt.fastLeaves; b.text = leavesText(); }
             case 16 -> { pt.reflections = (pt.reflections + 2) % 3; b.text = reflectText(); } // All -> Water -> OFF
-            case 15 -> { pt.particleLight = !pt.particleLight; b.text = particleText(); }
+            case 21 -> { // Very Low -> Low -> Medium -> High -> Very High -> Auto -> Very Low; Custom goes to Medium
+                com.mrmcclean.betapt.render.Quality q = com.mrmcclean.betapt.render.Quality.of(pt);
+                com.mrmcclean.betapt.render.Quality[] all = com.mrmcclean.betapt.render.Quality.values();
+                if (com.mrmcclean.betapt.render.Quality.autoRunning()) { com.mrmcclean.betapt.render.Quality.cancelAuto(); all[0].apply(pt); }
+                else if (q == null) com.mrmcclean.betapt.render.Quality.MEDIUM.apply(pt);
+                else if (q.ordinal() == all.length - 1) com.mrmcclean.betapt.render.Quality.startAuto(pt);
+                else all[q.ordinal() + 1].apply(pt);
+                this.init(); // the sliders move to the level's values
+            }
             case 14 -> { pt.handMode = 1 - pt.handMode; b.text = handText(); }
             case 13 -> { pt.heldLights = (pt.heldLights + 2) % 3; b.text = heldText(); } // Everyone -> Yours -> OFF
             case 12 -> {
@@ -201,6 +216,7 @@ public class PathTracerOptionsScreen extends Screen {
             this.drawCenteredTextWithShadow(this.textRenderer, "Own settings also in: " + String.join(", ", others),
                     this.width / 2, Math.min(this.height - 10, this.height / 6 + 192), 0xA0A0A0);
         if (presetButton != null) presetButton.text = presetText(); // turns to "Custom" as soon as a slider moves
+        if (qualityButton != null) qualityButton.text = qualityText();
         super.render(mouseX, mouseY, delta);
     }
 }

@@ -202,6 +202,7 @@ public class GameRendererMixin {
     private void betapt$afterHud(float tickDelta, CallbackInfo ci) {
         AutoTest.afterHud(this.client);
         com.mrmcclean.betapt.test.ModTest.afterHud(this.client);
+        com.mrmcclean.betapt.render.Quality.frame(this.client);
         PathTracer.INSTANCE.endFrame();
     }
 
