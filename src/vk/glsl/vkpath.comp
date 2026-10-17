@@ -79,6 +79,8 @@ layout(set = 0, binding = 15) uniform sampler2D uAtlasN;     // M9: LabPBR norma
 #define uWet          P.fx.z
 #define uEffects      P.ifx.x
 #define uHandEnt      P.ifx.y   // 1 + the traced hand's mob index when blocks mustn't hide it (Hand collision: OFF), else 0
+#define uGrassOverlay P.ifx.z   // Fancy graphics: 1 + the tile laid over grass sides (ChunkMesher marks them), 0 on Fast
+#define uCamInWater   P.ifx.w   // 1 while the camera is under water
 const uint MASK_SOLID = 1u, MASK_CLEAR = 2u, MASK_MOBS = 4u;
 const uint KIND_CROSS = 1u, KIND_MOB = 2u, KIND_FACE2 = 3u; // FACE2: one square between two touching see-through blocks
 
@@ -146,6 +148,11 @@ vec4 texel(Tri t, vec2 bary, vec3 wp) {
     if (kindOf(t) == KIND_MOB) { vec3 c; vec4 m = mobTexel(t, uv, c); return vec4(pow(c, vec3(1.0 / 2.2)), m.a); }
     vec4 tex = atlas((t.a.x >> 16), uv);
     if ((t.a.y & (1u << 24)) != 0u) tex.rgb *= vec3((t.a.y >> 16) & 255u, (t.a.y >> 8) & 255u, t.a.y & 255u) / 255.0;
+    // Fancy grass: a grass side (ChunkMesher sets bit 25 and the biome's colour) gets Beta's grass edge in that colour
+    if ((t.a.y & (1u << 25)) != 0u && uGrassOverlay > 0) {
+        vec4 ov = atlas(uint(uGrassOverlay - 1), uv);
+        tex.rgb = mix(tex.rgb, ov.rgb * vec3((t.a.y >> 16) & 255u, (t.a.y >> 8) & 255u, t.a.y & 255u) / 255.0, step(0.1, ov.a)); // drawn with alpha test, as Beta does: a pixel covers or it doesn't
+    }
     return tex;
 }
 // Leaves while gSolidLeaves (the bounce light, the effects' rays): Beta's solid leaf texture, the tile after
@@ -244,6 +251,7 @@ Hit trace(vec3 o, vec3 d, float maxT, bool anyHit, bool primary) {
     rayQueryInitializeEXT(q, uScene, gl_RayFlagsNoneEXT, MASK_CLEAR, o, 0.0, d, tEnd);
     float enterSum = 0.0, exitSum = 0.0;
     int enters = 0, exits = 0;
+    if (primary && uCamInWater != 0) enters = 1; // a camera ray starts under water: it went in at t = 0
     while (rayQueryProceedEXT(q)) {
         if (rayQueryGetIntersectionTypeEXT(q, false) != gl_RayQueryCandidateIntersectionTriangleEXT) continue;
         float tc = rayQueryGetIntersectionTEXT(q, false);

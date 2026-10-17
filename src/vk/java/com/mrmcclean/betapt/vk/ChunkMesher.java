@@ -71,13 +71,31 @@ final class ChunkMesher {
         return (Math.round(x * 127) & 255) | (Math.round(y * 127) & 255) << 8 | (Math.round(z * 127) & 255) << 16;
     }
 
+    /** The blocks of the four chunks around this one (west, east, north, south; null: not loaded), for faces on its edges. */
+    private final short[][] nIds;
+    private final byte[][] nMeta;
+
+    /** Which neighbour holds x, z (just over an edge: -1 or 16), or -1 inside this chunk or past a corner. */
+    private static int side(int x, int z) {
+        boolean xin = x >= 0 && x <= 15, zin = z >= 0 && z <= 15;
+        if (xin && zin) return -1;
+        if (zin) return x < 0 ? 0 : 1;
+        if (xin) return z < 0 ? 2 : 3;
+        return -2;
+    }
     private int id(int x, int y, int z) {
-        if (x < 0 || z < 0 || x > 15 || z > 15 || y < 0 || y > 127) return 0;
-        return ids[x << 11 | z << 7 | y] & 0xFFFF;
+        if (y < 0 || y > 127) return 0;
+        int k = side(x, z);
+        if (k == -1) return ids[x << 11 | z << 7 | y] & 0xFFFF;
+        if (k < 0 || nIds == null || nIds[k] == null) return 0;
+        return nIds[k][(x & 15) << 11 | (z & 15) << 7 | y] & 0xFFFF;
     }
     private int meta(int x, int y, int z) {
-        int i = x << 11 | z << 7 | y;
-        return (i & 1) == 0 ? meta[i >> 1] & 15 : (meta[i >> 1] >> 4) & 15;
+        int k = side(x, z);
+        byte[] arr = k == -1 ? meta : k >= 0 && nMeta != null ? nMeta[k] : null;
+        if (arr == null || y < 0 || y > 127) return 0;
+        int i = (x & 15) << 11 | (z & 15) << 7 | y;
+        return (i & 1) == 0 ? arr[i >> 1] & 15 : (arr[i >> 1] >> 4) & 15;
     }
     private int shapeAt(int x, int y, int z) {
         int id = id(x, y, z);
@@ -173,6 +191,13 @@ final class ChunkMesher {
      * 0xRRGGBB per column (x * 16 + z). blockInfo, blockBoxes: BlockTable's tables.
      */
     ChunkMesher(short[] ids, byte[] meta, int[] grass, int[] foliage, int[] blockInfo, float[] blockBoxes, boolean fastLeaves) {
+        this(ids, meta, grass, foliage, blockInfo, blockBoxes, fastLeaves, null, null);
+    }
+
+    ChunkMesher(short[] ids, byte[] meta, int[] grass, int[] foliage, int[] blockInfo, float[] blockBoxes, boolean fastLeaves,
+                short[][] nIds, byte[][] nMeta) {
+        this.nIds = nIds;
+        this.nMeta = nMeta;
         this.fastLeaves = fastLeaves;
         this.ids = ids;
         this.meta = meta;
@@ -211,7 +236,10 @@ final class ChunkMesher {
                                 p[c][0] = x + CORNER[f][c][0]; p[c][1] = y + CORNER[f][c][1]; p[c][2] = z + CORNER[f][c][2];
                                 uv[c] = orient(faceUV(f, CORNER[f][c][0], CORNER[f][c][1], CORNER[f][c][2]), turn);
                             }
-                            g.quad(p, uv, id, tile, kind, tint(word, f, x, z, grass, foliage, entry), N[f][0], N[f][1], N[f][2]);
+                            int faceTint = tint(word, f, x, z, grass, foliage, entry);
+                            // a grass side: the biome's grass colour and bit 25, for Fancy graphics' grass edge (vkpath.comp's texel)
+                            if (id == 2 && f >= 2 && tile != 68 && faceTint == 0) faceTint = (grass[x * 16 + z] & 0xFFFFFF) | 1 << 25;
+                            g.quad(p, uv, id, tile, kind, faceTint, N[f][0], N[f][1], N[f][2]);
                         }
                     } else if (shape == LIQUID) {
                         boolean water = id == 8 || id == 9;
