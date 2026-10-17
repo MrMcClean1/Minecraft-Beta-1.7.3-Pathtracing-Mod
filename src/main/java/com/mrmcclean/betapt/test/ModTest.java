@@ -1960,9 +1960,10 @@ public final class ModTest {
                 : "  PROBLEM a faction member hurt you (health " + hp[0] + " to " + m.player.health + ")\n"));
         steps.add(m -> { command(m, "/f kick " + other); wait = 40; });
         steps.add(m -> { command(m, "/tpahere " + other); wait = 120; }); // beside you again, in plain sight (a hit needs line of sight)
-        steps.add(m -> { hp[0] = m.player.health; command(m, "/msg " + other + " [test] hit " + m.player.name); wait = 60; });
-        steps.add(m -> report.append(m.player.health < hp[0] ? "  PASS a player outside your faction can hurt you (pvp on; health " + hp[0] + " to " + m.player.health + ")\n"
-                : "  PROBLEM a stranger's hit did nothing (health " + hp[0] + "; pvp off, or the hit didn't reach?)\n"));
+        // watched as it lands: with spawn-monsters=false the server is on Peaceful, which heals a heart a second
+        steps.add(m -> { hp[0] = m.player.health; command(m, "/msg " + other + " [test] hit " + m.player.name); });
+        until(8, m -> m.player.health < hp[0], (m, ok) -> report.append(ok ? "  PASS a player outside your faction can hurt you (pvp on; health " + hp[0] + " to " + m.player.health + ")\n"
+                : "  PROBLEM a stranger's hit did nothing (health " + hp[0] + ", armour " + armour(m) + "; pvp off, or the hit didn't reach?)\n"));
         // faction wars (faction-wars=true): the other player's faction at war with yours may break blocks in your land
         steps.add(m -> { command(m, "/msg " + other + " [test] cmd /f create SecondFac"); wait = 60; });
         steps.add(m -> { command(m, "/f war SecondFac"); expect("at war with", "f war: ", 6); });
@@ -2401,5 +2402,10 @@ public final class ModTest {
             BetaPT.LOGGER.error("Modpack test report", e);
         }
         if (BetaPTConfig.modtestQuit) mc.scheduleStop();
+    }
+    private static int armour(net.minecraft.client.Minecraft m) {
+        int n = 0;
+        for (net.minecraft.item.ItemStack st : m.player.inventory.armor) if (st != null) n++;
+        return n;
     }
 }
