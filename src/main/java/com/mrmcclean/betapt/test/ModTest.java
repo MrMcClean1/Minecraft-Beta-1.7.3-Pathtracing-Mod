@@ -1910,6 +1910,10 @@ public final class ModTest {
                                 if (target != null) m.interactionManager.attackEntity(m.player, target);
                                 report.append("  hit ").append(a[1]).append(target == null ? " (not in sight)" : "").append('\n');
                             }
+                            case "cmd" -> { // a chat command the first player wants typed here
+                                String cmd = c.substring(c.indexOf("[test] cmd ") + 11).trim();
+                                m.player.sendChatMessage(cmd); report.append("  typed ").append(cmd).append('\n');
+                            }
                             case "quit" -> { report.append("  told to stop\n"); return; }
                             default -> {}
                         }
@@ -1958,6 +1962,20 @@ public final class ModTest {
         steps.add(m -> { hp[0] = m.player.health; command(m, "/msg " + other + " [test] hit " + m.player.name); wait = 60; });
         steps.add(m -> report.append(m.player.health < hp[0] ? "  PASS a player outside your faction can hurt you (pvp on; health " + hp[0] + " to " + m.player.health + ")\n"
                 : "  PROBLEM a stranger's hit did nothing (health " + hp[0] + "; pvp off, or the hit didn't reach?)\n"));
+        // faction wars (faction-wars=true): the other player's faction at war with yours may break blocks in your land
+        steps.add(m -> { command(m, "/msg " + other + " [test] cmd /f create SecondFac"); wait = 60; });
+        steps.add(m -> { command(m, "/f war SecondFac"); expect("at war with", "f war: ", 6); });
+        steps.add(m -> { command(m, "/pt setblock " + pos[0] + " " + pos[1] + " " + pos[2] + " 50"); wait = 40; });
+        steps.add(m -> { command(m, "/msg " + other + " [test] dig " + pos[0] + " " + pos[1] + " " + pos[2]); wait = 80; });
+        steps.add(m -> report.append(m.world.getBlockId(pos[0], pos[1], pos[2]) != 50 ? "  PASS faction wars: a faction at war with yours can break blocks in your land\n"
+                : "  PROBLEM faction wars: the other faction couldn't break the torch in your land (faction-wars off?)\n"));
+        steps.add(m -> { command(m, "/f peace SecondFac"); wait = 20; });
+        steps.add(m -> { command(m, "/msg " + other + " [test] cmd /f peace TwoFac"); wait = 60; });
+        steps.add(m -> { command(m, "/pt setblock " + pos[0] + " " + pos[1] + " " + pos[2] + " 50"); wait = 40; });
+        steps.add(m -> { command(m, "/msg " + other + " [test] dig " + pos[0] + " " + pos[1] + " " + pos[2]); wait = 80; });
+        steps.add(m -> report.append(m.world.getBlockId(pos[0], pos[1], pos[2]) == 50 ? "  PASS faction wars: after peace your land is protected again\n"
+                : "  PROBLEM faction wars: after peace the other faction still broke the torch\n"));
+        steps.add(m -> { command(m, "/msg " + other + " [test] cmd /f disband"); wait = 20; });
         steps.add(m -> { command(m, "/f disband"); wait = 20; });
         steps.add(m -> { command(m, "/msg " + other + " [test] quit"); wait = 20; });
     }
@@ -1966,6 +1984,8 @@ public final class ModTest {
         if (Boolean.getBoolean("betapt.mpSecond")) { mpSecond(); return; }
         report.append("\nServer features\n");
         String[][] tries = {
+                {"/endgame reload", "End game:", "endgame reload: "}, {"/goals", "Your goals", "goals: "}, {"/goals top", "Goals reached", "goals top: "},
+                {"/worldamounts", "This world's amounts", "worldamounts: "}, {"/timber sneak", "only while you sneak", "timber sneak: "}, {"/timber always", "Timber: always", "timber always: "},
                 {"/motd", "Welcome", "motd: "}, {"/sethome h1", "Home h1 set", "sethome: "}, {"/homes", "Homes (1/", "homes: "},
                 {"/setwarp w1", "Warp w1 set", "setwarp: "}, {"/warps", "Warps:", "warps: "},
                 {"/msg Tester hello", "[you -> Tester] ", "msg: "}, {"/back", "Nowhere to go back", "back with nowhere to go: "},
