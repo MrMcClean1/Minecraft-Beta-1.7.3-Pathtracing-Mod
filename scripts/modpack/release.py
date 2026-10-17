@@ -169,6 +169,8 @@ extra = {"get-classic-mods.jar": classic_downloader(),
          "licenses/Apron-LICENSE.txt": open(os.path.join(HERE, "licenses", "Apron-LICENSE.txt"), encoding="utf-8").read(),
          # Block Helper's "show advanced info" key off Ctrl (IndustrialCraft's suit key) onto left Alt; Beta keeps its
          # own defaults for every setting not in this file
+         # Rei's Minimap keeps its keys in its own file (zoom on Y, so Z stays the sort key)
+         ".minecraft/mods/rei_minimap/keyconfig.txt": open(os.path.join(client, "rei_minimap", "keyconfig.txt"), encoding="utf-8").read(),
          ".minecraft/options.txt": open(os.path.join(REPO_PACK, "client", "instance", ".minecraft", "options.txt"), encoding="utf-8").read(),
          # path tracer defaults (from the repo's client instance): render scale 75%, 65% in the Twilight Forest, Leaves Fancy
          ".minecraft/config/betapt-settings.properties": TF_SETTINGS,
