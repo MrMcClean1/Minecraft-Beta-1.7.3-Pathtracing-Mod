@@ -347,13 +347,16 @@ public final class BlockTable {
             else if (cn.contains("Cable")) h = cableHalfWidth(b, meta);            // IC2 cables: thickness by type
             if (h > 0) {
                 float lo = 0.5f - h, hi = 0.5f + h;
+                // BuildCraft's diamond pipes (and Logistics Pipes') have a texture per direction, coloured by where the filters
+                // send things; each arm takes the one for its direction (down, up, north, south, west, east)
+                int[] dt = pipeSideTiles(b);
                 p.add(new Part(lo, lo, lo, hi, hi, hi));
-                p.add(new Part(0, lo, lo, lo, hi, hi, IF_JOINS_WEST, -1));
-                p.add(new Part(hi, lo, lo, 1, hi, hi, IF_JOINS_EAST, -1));
-                p.add(new Part(lo, lo, 0, hi, hi, lo, IF_JOINS_NORTH, -1));
-                p.add(new Part(lo, lo, hi, hi, hi, 1, IF_JOINS_SOUTH, -1));
-                p.add(new Part(lo, 0, lo, hi, lo, hi, IF_JOINS_DOWN, -1));
-                p.add(new Part(lo, hi, lo, hi, 1, hi, IF_JOINS_UP, -1));
+                p.add(new Part(0, lo, lo, lo, hi, hi, IF_JOINS_WEST, dt != null ? dt[4] : -1));
+                p.add(new Part(hi, lo, lo, 1, hi, hi, IF_JOINS_EAST, dt != null ? dt[5] : -1));
+                p.add(new Part(lo, lo, 0, hi, hi, lo, IF_JOINS_NORTH, dt != null ? dt[2] : -1));
+                p.add(new Part(lo, lo, hi, hi, hi, 1, IF_JOINS_SOUTH, dt != null ? dt[3] : -1));
+                p.add(new Part(lo, 0, lo, hi, lo, hi, IF_JOINS_DOWN, dt != null ? dt[0] : -1));
+                p.add(new Part(lo, hi, lo, hi, 1, hi, IF_JOINS_UP, dt != null ? dt[1] : -1));
                 return p;
             }
             // the boxes Beta's renderer drew (opposite faces paired up), when there are a few and they aren't one full cube
@@ -408,6 +411,29 @@ public final class BlockTable {
             net.minecraft.block.entity.BlockEntity be = view.getBlockEntity(0, 64, 0);
             return be != null && net.minecraft.client.render.block.entity.BlockEntityRenderDispatcher.INSTANCE.hasRenderer(be);
         } catch (Throwable t) { return false; }
+    }
+
+    /** A BuildCraft pipe's texture tile for each direction (down, up, north, south, west, east) when they differ, else null. */
+    private static int[] pipeSideTiles(net.minecraft.block.Block b) {
+        try {
+            Class<?> dir = Class.forName("net.modificationstation.stationapi.api.util.math.Direction");
+            Class<?> be = Class.forName("net.danygames2014.buildcraft.block.entity.pipe.PipeBlockEntity");
+            Class<?> conn = Class.forName("net.danygames2014.buildcraft.block.entity.pipe.PipeConnectionType");
+            java.lang.reflect.Method m = b.getClass().getMethod("getTextureIdentifierForSide", be, dir, conn);
+            @SuppressWarnings({"unchecked", "rawtypes"}) Object normal = Enum.valueOf((Class) conn, "NORMAL");
+            int[] out = new int[6];
+            boolean differ = false;
+            String[] names = {"DOWN", "UP", "NORTH", "SOUTH", "WEST", "EAST"};
+            for (int i = 0; i < 6; i++) {
+                @SuppressWarnings({"unchecked", "rawtypes"}) Object d = Enum.valueOf((Class) dir, names[i]);
+                out[i] = StationCompat.tileOfName(m.invoke(b, null, d, normal));
+                if (out[i] < 0) return null;
+                if (out[i] != out[0]) differ = true;
+            }
+            return differ ? out : null;
+        } catch (Throwable t) {
+            return null;
+        }
     }
 
     private static float clamp01(float v) { return Math.max(0, Math.min(1, v)); }
