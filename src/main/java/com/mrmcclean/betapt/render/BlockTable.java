@@ -106,7 +106,8 @@ public final class BlockTable {
         java.util.ArrayList<float[]> boxList = new java.util.ArrayList<>();
         int counted = 0, multi = 0, nBlocks = StationCompat.blockCount();
         for (int id = 0; id < StationCompat.MAX_ID; id++) {
-            Block b = id < nBlocks ? Block.BLOCKS[id] : null;
+            final int src = Orientations.original(id); // an extra ID (a turned IC2 machine) draws its block
+            Block b = src < nBlocks ? Block.BLOCKS[src] : null;
             for (int meta = 0; meta < 16; meta++) {
                 int shape = AIR, tint = TINT_NONE, tintMask = 0, flags = 0, constTint = 0xFFFFFF;
                 int[] tex = new int[6], raw = new int[6];
@@ -121,8 +122,9 @@ public final class BlockTable {
                         // a modded block drawn by its own renderer: its bounds as a box (better than leaving a hole)
                         default -> render < 0 ? SKIP : CUBE;
                     };
-                    view.id = id;
+                    view.id = src;
                     view.meta = meta;
+                    Orientations.apply(view, id);
                     // chests: the metadata is which way the chest looks, from its neighbours (ChestLooks)
                     int[][] chest = id == ChestLooks.CHEST ? ChestLooks.all() : null;
                     int mirrored = 0;
@@ -173,7 +175,7 @@ public final class BlockTable {
                                 java.util.Arrays.toString(raw), java.util.Arrays.toString(tex), b.getTexture(2, 0));
                     }
                     if (shape == CUBE) {
-                        parts = partsFor(b, id, meta, render, view);
+                        parts = partsFor(b, src, meta, render, view);
                         if (parts.size() != 1 || !parts.get(0).full()) shape = BOX;
                         if (parts.size() > 1) multi++;
                     }
@@ -188,7 +190,7 @@ public final class BlockTable {
                         // not opaque but not blended either: holes in the texture, like vanilla leaves and glass
                         // (the OpenGL tracer tests every texture pixel anyway; Vulkan only tests blocks marked so)
                         if (shape == CUBE && (flags & FLAG_TRANSLUCENT) == 0
-                                && id < net.minecraft.block.Block.BLOCKS_OPAQUE.length && !net.minecraft.block.Block.BLOCKS_OPAQUE[id]) flags |= FLAG_CUTOUT;
+                                && src < net.minecraft.block.Block.BLOCKS_OPAQUE.length && !net.minecraft.block.Block.BLOCKS_OPAQUE[src]) flags |= FLAG_CUTOUT;
                     }
                     if (render == 2) flags |= FLAG_BOX_UV;   // torches: texture centred on the stick
 
@@ -212,6 +214,7 @@ public final class BlockTable {
                 // a modded cube Beta calls solid whose texture still has see-through pixels (BuildCraft's render block):
                 // Beta's alpha test lets you see through them, so Vulkan has to test its pixels too
                 if (id >= 97 && shape == CUBE && (flags & (FLAG_TRANSLUCENT | FLAG_CUTOUT)) == 0 && hasHoles(tex)) flags |= FLAG_CUTOUT;
+                if (b != null && id != 0) Orientations.restore(view, id);
                 if (shape == AIR || shape == SKIP) parts = java.util.List.of();
                 if (parts.size() > MAX_BOXES) parts = parts.subList(0, MAX_BOXES);
                 info.put(shape | tint << 4 | tintMask << 8 | flags << 16);
