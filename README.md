@@ -160,7 +160,9 @@ the time of day and the tracer timings, and says the rest needs EE Balance.
 - Other mods that change how the world, sky or entities are drawn will likely clash the same way.
 - StationAPI (the modpack's loader): supported. Modded blocks (IDs up to 4095) are traced with the shapes and
   textures Beta's own renderer draws, including custom-rendered ones (RedPower gates, BuildCraft pipes and
-  engines); modded light blocks glow in their own colour; modded mobs are traced from their model boxes.
+  engines); modded light blocks glow in their own colour; modded mobs are traced from their model boxes. Blocks
+  that keep which way they face outside their metadata (Iron Chests' block states, IndustrialCraft's machines in
+  their block entity, with their lit front while running) are traced facing the way they were placed.
 
 ## Known limits
 

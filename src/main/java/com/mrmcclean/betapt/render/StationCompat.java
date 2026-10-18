@@ -259,11 +259,13 @@ public final class StationCompat {
 
     public static int luminance(int id) {
         int[] l = net.minecraft.block.Block.BLOCKS_LIGHT_LUMINANCE;
+        id = Orientations.original(id);
         return id >= 0 && id < l.length ? l[id] : 0;
     }
 
     public static boolean opaque(int id) {
         boolean[] o = net.minecraft.block.Block.BLOCKS_OPAQUE;
+        id = Orientations.original(id);
         return id >= 0 && id < o.length && o[id];
     }
 
@@ -436,6 +438,7 @@ public final class StationCompat {
             for (int i = 0; i < 32768; i++) ids[i] = (short) (b[i] & 255);
             System.arraycopy(c.meta.bytes, 0, meta, 0, 16384);
             ChestLooks.mark(c, ids, meta);
+            Orientations.mark(c, ids, meta);
             return;
         }
         long t0 = System.nanoTime();
@@ -453,6 +456,7 @@ public final class StationCompat {
                     }
                 }
         ChestLooks.mark(c, ids, meta);
+        Orientations.mark(c, ids, meta);
         readNanos += System.nanoTime() - t0;
         if (++reads == 256) BetaPT.LOGGER.info("StationAPI: reading a chunk takes {} ms on average", String.format("%.2f", readNanos / 256 / 1e6));
     }

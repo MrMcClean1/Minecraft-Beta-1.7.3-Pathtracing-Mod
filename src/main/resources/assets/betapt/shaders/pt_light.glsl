@@ -346,9 +346,10 @@ void main() {
         }
     }
     if (fxOn(FX_GODRAYS) && uSunDir.y > 0.02) {
-        // points along the ray: 4 looking toward the sun (where the scattering is strong), 2 across, 1 away from it
-        float cs = dot(d, uSunDir);
-        godN = cs > 0.5 ? 4 : cs > 0.0 ? 2 : 1;
+        // two points along every ray. (It used to be 4 toward the sun, 2 across, 1 away: fewer points are noisier, the
+        // denoiser's outlier clamp darkens noisy pixels more, so where the count changed a straight line crossed the
+        // screen, the plane square to the sun: the "shadow line" through the leaves.)
+        godN = 2;
         godEnd = min(h.hit ? h.t : uMaxDist, 40.0);
         jit = rnd();
         iGod = fxN; fxN += godN;

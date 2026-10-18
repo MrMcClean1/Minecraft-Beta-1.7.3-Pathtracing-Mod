@@ -100,7 +100,8 @@ public final class BlockPalette {
 
         FloatBuffer colors = BufferUtils.createFloatBuffer(StationCompat.MAX_ID * 16 * 4);
         for (int id = 0; id < StationCompat.MAX_ID; id++) {
-            Block block = id < StationCompat.blockCount() ? Block.BLOCKS[id] : null;
+            int src = Orientations.original(id);
+            Block block = src < StationCompat.blockCount() ? Block.BLOCKS[src] : null;
             for (int meta = 0; meta < 16; meta++) {
                 float[] c = {0, 0, 0, 0};
                 if (block != null) {
