@@ -186,7 +186,10 @@ public final class BlockTable {
                     }
                     if (id == 79) flags |= FLAG_TRANSLUCENT; // ice
                     if (id >= 97 && (shape == CUBE || shape == BOX)) { // a modded see-through block Beta blends (Aether's quicksoil glass, aerogel)
-                        try { if (b.getRenderLayer() == 1) flags |= FLAG_TRANSLUCENT; } catch (Throwable ignored) {}
+                        // BuildCraft's pipes draw their second pass in layer 1, but a pipe is a frame with a clear middle: tinting it
+                        // as glass (Vulkan's blended group) filled the middle with a dark film that hid the items inside
+                        boolean pipe = b.getClass().getName().contains("Pipe");
+                        try { if (b.getRenderLayer() == 1 && !pipe) flags |= FLAG_TRANSLUCENT; } catch (Throwable ignored) {}
                         // not opaque but not blended either: holes in the texture, like vanilla leaves and glass
                         // (the OpenGL tracer tests every texture pixel anyway; Vulkan only tests blocks marked so)
                         if (shape == CUBE && (flags & FLAG_TRANSLUCENT) == 0
