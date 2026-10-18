@@ -33,7 +33,7 @@ public final class StationCompat {
     /** Our 16-tiles-wide copy of the terrain textures (0 = not built). */
     public static int gridTexture;
     public static int gridTile;
-    private static int[] copies = new int[0]; // per tile: srcX, srcY, dstX, dstY (same-size tiles only)
+    private static int[] copies = new int[0]; // per tile: srcX, srcY, dstX, dstY, srcW, srcH (a sprite wider or taller than a tile, like the flowing lava and water, is scaled into its tile)
     private static int copyCount, frame;
     /** The game atlas the grid was built from; StationAPI rebuilds it on resource reloads (joining a server, for one). */
     private static int builtAtlas, builtW, builtH, readFbo, drawFbo;
@@ -67,7 +67,7 @@ public final class StationCompat {
 
     /**
      * Copies every sprite of a StationAPI atlas into a grid 16 tiles wide (tile index t at column t % 16,
-     * row t / 16), from the game atlas pixels (RGBA, aw x ah). copiesOut gets {srcX, srcY, dstX, dstY} for
+     * row t / 16), from the game atlas pixels (RGBA, aw x ah). copiesOut gets {srcX, srcY, dstX, dstY, srcW, srcH} for
      * the tiles that can be re-copied as they are (same size). Returns {width, height, tile size} or null.
      */
     private static int[] gridFrom(Object atl, ByteBuffer atlasPx, int aw, int ah, ByteBuffer out, int tile, int rows, int[] copiesOut, int[] countOut) throws Exception {
@@ -106,8 +106,8 @@ public final class StationCompat {
                     int src = ((sy + y * sh / tile) * aw + sx + x * sw / tile) * 4, dst = ((dy + y) * w + dx + x) * 4;
                     for (int c = 0; c < 4; c++) out.put(dst + c, atlasPx.get(src + c));
                 }
-            if (copiesOut != null && sw == tile && sh == tile && n * 4 + 3 < copiesOut.length) {
-                copiesOut[n * 4] = sx; copiesOut[n * 4 + 1] = sy; copiesOut[n * 4 + 2] = dx; copiesOut[n * 4 + 3] = dy; n++;
+            if (copiesOut != null && sw >= tile && sh >= tile && sw <= tile * 4 && sh <= tile * 4 && n * 6 + 5 < copiesOut.length) {
+                copiesOut[n * 6] = sx; copiesOut[n * 6 + 1] = sy; copiesOut[n * 6 + 2] = dx; copiesOut[n * 6 + 3] = dy; copiesOut[n * 6 + 4] = sw; copiesOut[n * 6 + 5] = sh; n++;
             }
         }
         if (cells != null) { atlasCells = cells; atlasCellsW = cw; atlasCellsH = ch; }
@@ -139,7 +139,7 @@ public final class StationCompat {
             for (int[] r : namedSprites(aw, ah)) if (!numbered.contains((long) r[0] << 32 | r[1])) named.add(r);
             int rows = (count + named.size() + 15) / 16;
             ByteBuffer out = BufferUtils.createByteBuffer(16 * tile * rows * tile * 4);
-            int[] cp = new int[rows * 16 * 4], cnt = new int[2];
+            int[] cp = new int[rows * 16 * 6], cnt = new int[2];
             int[] dims = gridFrom(terrain, atlasPx, aw, ah, out, tile, rows, cp, cnt, 0, count, null);
             int w0 = tile * 16;
             // tiles that are the atlas's purple "no texture" fill: a block capture that lands on one has the wrong UVs
@@ -161,8 +161,8 @@ public final class StationCompat {
                 if (atlasCells != null)
                     for (int cy = sy; cy < Math.min(atlasCellsH, sy + sh); cy++)
                         for (int cx = sx; cx < Math.min(atlasCellsW, sx + sw); cx++) atlasCells[cy * atlasCellsW + cx] = t;
-                if (sw == tile && sh == tile && cnt[0] * 4 + 3 < cp.length) { // can animate too
-                    cp[cnt[0] * 4] = sx; cp[cnt[0] * 4 + 1] = sy; cp[cnt[0] * 4 + 2] = dx; cp[cnt[0] * 4 + 3] = dy; cnt[0]++;
+                if (sw >= tile && sh >= tile && sw <= tile * 4 && sh <= tile * 4 && cnt[0] * 6 + 5 < cp.length) { // can animate too
+                    cp[cnt[0] * 6] = sx; cp[cnt[0] * 6 + 1] = sy; cp[cnt[0] * 6 + 2] = dx; cp[cnt[0] * 6 + 3] = dy; cp[cnt[0] * 6 + 4] = sw; cp[cnt[0] * 6 + 5] = sh; cnt[0]++;
                 }
             }
             if (!named.isEmpty()) BetaPT.LOGGER.info("StationAPI: {} model textures added after the numbered ones", named.size());
@@ -315,10 +315,10 @@ public final class StationCompat {
         }
         for (int i = 0; i < copyCount; i++) {
             if (scanChanged[i]) continue;
-            int sx = copies[i * 4], sy = copies[i * 4 + 1];
+            int sx = copies[i * 6], sy = copies[i * 6 + 1], cw = copies[i * 6 + 4], ch = copies[i * 6 + 5];
             search:
-            for (int y = 0; y < t; y++)
-                for (int x = 0; x < t; x++) {
+            for (int y = 0; y < ch; y++)
+                for (int x = 0; x < cw; x++) {
                     int o = ((sy + y) * w + sx + x) * 4;
                     if (now.getInt(o) != scanBase.getInt(o)) { scanChanged[i] = true; break search; }
                 }
@@ -331,9 +331,9 @@ public final class StationCompat {
             return;
         }
         n = 0;
-        int[] kept = new int[copyCount * 4];
+        int[] kept = new int[copyCount * 6];
         for (int i = 0; i < copyCount; i++)
-            if (scanChanged[i]) { System.arraycopy(copies, i * 4, kept, n * 4, 4); n++; }
+            if (scanChanged[i]) { System.arraycopy(copies, i * 6, kept, n * 6, 6); n++; }
         BetaPT.LOGGER.info("StationAPI: {} of {} tiles animate; only those are copied each frame", n, copyCount);
         copies = kept; copyCount = n; scanBase = null; scanChanged = null;
     }
@@ -386,7 +386,7 @@ public final class StationCompat {
     public static int[] animatedTiles() {
         if (gridTexture == 0 || stale || scanBase != null) return new int[0]; // still finding out which ones move
         int[] out = new int[copyCount * 2];
-        for (int i = 0; i < copyCount; i++) { out[i * 2] = copies[i * 4 + 2]; out[i * 2 + 1] = copies[i * 4 + 3]; }
+        for (int i = 0; i < copyCount; i++) { out[i * 2] = copies[i * 6 + 2]; out[i * 2 + 1] = copies[i * 6 + 3]; }
         return out;
     }
 
@@ -410,8 +410,8 @@ public final class StationCompat {
             org.lwjgl.opengl.GL30.glBindFramebuffer(org.lwjgl.opengl.GL30.GL_DRAW_FRAMEBUFFER, drawFbo);
             org.lwjgl.opengl.GL30.glFramebufferTexture2D(org.lwjgl.opengl.GL30.GL_DRAW_FRAMEBUFFER, org.lwjgl.opengl.GL30.GL_COLOR_ATTACHMENT0, GL11.GL_TEXTURE_2D, gridTexture, 0);
             for (int i = 0; i < copyCount; i++) {
-                int sx = copies[i * 4], sy = copies[i * 4 + 1], dx = copies[i * 4 + 2], dy = copies[i * 4 + 3];
-                org.lwjgl.opengl.GL30.glBlitFramebuffer(sx, sy, sx + gridTile, sy + gridTile, dx, dy, dx + gridTile, dy + gridTile,
+                int sx = copies[i * 6], sy = copies[i * 6 + 1], dx = copies[i * 6 + 2], dy = copies[i * 6 + 3], sw = copies[i * 6 + 4], sh = copies[i * 6 + 5];
+                org.lwjgl.opengl.GL30.glBlitFramebuffer(sx, sy, sx + sw, sy + sh, dx, dy, dx + gridTile, dy + gridTile,
                         GL11.GL_COLOR_BUFFER_BIT, GL11.GL_NEAREST);
             }
             org.lwjgl.opengl.GL30.glBindFramebuffer(org.lwjgl.opengl.GL30.GL_READ_FRAMEBUFFER, prevRead);
