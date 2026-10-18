@@ -532,7 +532,10 @@ void main() {
                 vec3 r2 = reflect(d, ww);
                 if (r2.y > 0.02) { wn = ww; rd = r2; }
             }
-            float F = fresnel(0.02, dot(-d, wn));
+            // the light on the water sets how well it mirrors: bright (open sky, sun, a torch beside it) it is a clear
+            // mirror, in a dark cave it is a dull black pool; lava is opaque and glows, so it never mirrors
+            float wLit = clamp(max(skyVis * (0.25 + 0.75 * uDaylight), dot(sunW, vec3(0.3, 0.6, 0.1)) + 2.0 * dot(torch, vec3(0.3, 0.6, 0.1))), 0.0, 1.0);
+            float F = fresnel(0.02, dot(-d, wn)) * mix(0.3, 1.0, sqrt(wLit));
             vec3 R = reflectedLight(wp, rd);
             albedo *= 1.0 - F;
             extra = extra * (1.0 - F) + F * R;
