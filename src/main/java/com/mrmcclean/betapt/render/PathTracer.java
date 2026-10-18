@@ -79,7 +79,7 @@ public final class PathTracer {
     private final java.nio.FloatBuffer probeRead = org.lwjgl.BufferUtils.createFloatBuffer(4 * (1 + 16 * 8 * 16));
     public boolean broken; // set if the shader failed to load; we then fall back to vanilla
 
-    /** F8 cycles: path traced, flat (M3 look), debug map (surface), debug map (cutaway at eye level). */
+    /** The view key (Home) cycles: path traced, flat (M3 look), debug map (surface), debug map (cutaway at eye level). */
     public enum View { PATH, FLAT, MAP_SURFACE, MAP_CUTAWAY, VULKAN }
     /** M8c: true when this frame's six trace pictures came from the Vulkan hardware tracer. */
     public boolean vkActive;

@@ -154,7 +154,7 @@ public class GameRendererMixin {
         if (down && !betapt$toggleHeld) PathTracer.INSTANCE.enabled = !PathTracer.INSTANCE.enabled;
         betapt$toggleHeld = down;
 
-        // F8 cycles the traced view and the two debug maps.
+        // The view key (Home) cycles the traced view and the two debug maps.
         boolean f8 = keysAllowed && Keyboard.isKeyDown(com.mrmcclean.betapt.config.BetaPTKeys.VIEW.code);
         if (f8 && !betapt$cutawayHeld) {
             PathTracer.View[] views = PathTracer.View.values();
