@@ -366,6 +366,46 @@ public final class StationCompat {
         return out;
     }
 
+    private static java.util.Map<String, int[]> spriteByName;
+
+    /**
+     * The grid tile of a texture StationAPI knows by name (a BuildCraft pipe's per-direction texture, say), found by the
+     * last part of its name; -1 if it isn't there. Needs the grid built (atlasCells).
+     */
+    public static int tileOfName(Object identifier) {
+        if (identifier == null || atlasCells == null) return -1;
+        try {
+            String want = identifier.toString();
+            want = want.substring(want.lastIndexOf(':') + 1);
+            want = want.substring(want.lastIndexOf('/') + 1);
+            if (spriteByName == null) {
+                java.util.Map<String, int[]> m = new java.util.HashMap<>();
+                ClassLoader cl = StationCompat.class.getClassLoader();
+                Object manager = Class.forName("net.modificationstation.stationapi.api.client.StationRenderAPI", true, cl).getMethod("getBakedModelManager").invoke(null);
+                Object id = Class.forName("net.modificationstation.stationapi.api.client.texture.atlas.Atlases", true, cl).getField("GAME_ATLAS_TEXTURE").get(null);
+                Object atlasTex = null;
+                for (Method mm : manager.getClass().getMethods()) if (mm.getName().equals("getAtlas") && mm.getParameterCount() == 1) atlasTex = mm.invoke(manager, id);
+                java.lang.reflect.Field f = atlasTex.getClass().getDeclaredField("sprites");
+                f.setAccessible(true);
+                for (java.util.Map.Entry<?, ?> e : ((java.util.Map<?, ?>) f.get(atlasTex)).entrySet()) {
+                    Object sp = e.getValue(), contents = sp.getClass().getMethod("getContents").invoke(sp);
+                    int x = (Integer) sp.getClass().getMethod("getX").invoke(sp), y = (Integer) sp.getClass().getMethod("getY").invoke(sp);
+                    int w = (Integer) contents.getClass().getMethod("getWidth").invoke(contents), h = (Integer) contents.getClass().getMethod("getHeight").invoke(contents);
+                    String k = e.getKey().toString();
+                    m.putIfAbsent(k.substring(Math.max(k.lastIndexOf('/'), k.lastIndexOf(':')) + 1), new int[]{x, y, w, h});
+                }
+                spriteByName = m;
+            }
+            int[] r = spriteByName.get(want);
+            if (r == null) return -1;
+            int cx = r[0] + r[2] / 2, cy = r[1] + r[3] / 2;
+            if (cx >= atlasCellsW || cy >= atlasCellsH) return -1;
+            return atlasCells[cy * atlasCellsW + cx];
+        } catch (Throwable t) {
+            return -1;
+        }
+    }
+
     private static int[] atlasCells;
     private static int atlasCellsW, atlasCellsH;
     private static boolean[] missingTiles = new boolean[0];
