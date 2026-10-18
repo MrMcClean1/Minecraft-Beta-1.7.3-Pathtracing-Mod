@@ -199,3 +199,7 @@ The mod is MIT licensed, a personal project by MrMcClean. Not affiliated with Mo
 - AMD FidelityFX Super Resolution 3.1 (MIT), ported to OpenGL: `shaders/fsr3/`.
 - LWJGL 3 (BSD) for the Vulkan side.
 - Babric and the Fabric toolchain.
+
+## Optional Alpha 1.1.2_01 look
+
+`scripts/alpha-pack/build-alpha-pack.bat` (needs Java) builds **Alpha 1.1.2_01.zip**, a texture pack, from Mojang's own Alpha and Beta jars (it downloads them from Mojang's launcher servers and checks their checksums; nothing of Mojang's is stored here). Alpha and Beta 1.7.3 share almost every texture, so the pack carries what differs: grass, leaves and water in Alpha's flat green and blue with no biome colours, Alpha's cobblestone, cobweb, ladder, rails and brick, its block-breaking cracks, rain and particles. Put the zip in the instance's `.minecraft/texturepacks` folder and pick it under Mods and Texture Packs. It works with the path tracer on either backend.
