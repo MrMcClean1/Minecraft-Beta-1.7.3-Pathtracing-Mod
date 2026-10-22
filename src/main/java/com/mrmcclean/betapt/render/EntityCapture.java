@@ -51,6 +51,9 @@ public final class EntityCapture {
     private static int nextKey;
     private static java.util.HashMap<Integer, double[]> lastCentres = new java.util.HashMap<>();
     private static final float[] entMotion = new float[MAX_ENTITIES * 4];
+    /** Entities that are block entities (engines): fixed in place, so they get no motion (see end()). */
+    private static final boolean[] entBer = new boolean[MAX_ENTITIES];
+    private static boolean nextBer;
     private static int motionCount, motionBuffer;
     private static final int[] lastBoxEntity = new int[MAX_BOXES];
 
@@ -103,6 +106,7 @@ public final class EntityCapture {
             if (!com.mrmcclean.betapt.render.BlockTable.BER_IDS.contains(mc.world.getBlockId(be.x, be.y, be.z))) continue;
             nextKey = System.identityHashCode(be);
             entityBrightness = 1f;
+            nextBer = true;
             beginEntity(dx + 0.5, dy + 0.5, dz + 0.5);
             berDebug = DEBUG_BER && be.getClass().getSimpleName().startsWith("Redstone") && (berLogged++ % 60) == 0;
             if (berDebug) com.mrmcclean.betapt.BetaPT.LOGGER.info("ber {} at {} {} {}", be.getClass().getSimpleName(), be.x, be.y, be.z);
@@ -125,7 +129,9 @@ public final class EntityCapture {
             }
             if (n > 0) { cx /= n; cy /= n; cz /= n; }
             double[] was = entKey[e] != 0 ? lastCentres.get(entKey[e]) : null;
-            boolean ok = was != null && Math.abs(was[0] - cx) + Math.abs(was[1] - cy) + Math.abs(was[2] - cz) < 4; // not a teleport
+            // An engine stays where it is; only its piston moves. The boxes' average position follows the piston, and as the
+            // whole engine's motion it made the still parts reproject from the wrong place and shimmer. No motion for them.
+            boolean ok = !entBer[e] && was != null && Math.abs(was[0] - cx) + Math.abs(was[1] - cy) + Math.abs(was[2] - cz) < 4; // not a teleport
             entMotion[e * 4] = ok ? (float) (cx - was[0]) : 0f;
             entMotion[e * 4 + 1] = ok ? (float) (cy - was[1]) : 0f;
             entMotion[e * 4 + 2] = ok ? (float) (cz - was[2]) : 0f;
@@ -168,12 +174,15 @@ public final class EntityCapture {
 
     public static void beginEntity(double x, double y, double z) {
         inEntity = false;
+        boolean ber = nextBer;
+        nextBer = false;
         if (!active || entityCount >= MAX_ENTITIES) return;
         // x, y, z are relative to the camera; skip far-away mobs
         if (x * x + y * y + z * z > MAX_DISTANCE * MAX_DISTANCE) return;
         entFirst[entityCount] = boxCount;
         entCount[entityCount] = 0;
         entKey[entityCount] = nextKey;
+        entBer[entityCount] = ber;
         nextKey = 0;
         inEntity = true;
     }
