@@ -1,0 +1,9 @@
+{
+  "required": true,
+  "minVersion": "0.8",
+  "package": "com.mrmcclean.betapt.bots.mixin",
+  "plugin": "com.mrmcclean.betapt.bots.mixin.BotsMixinPlugin",
+  "compatibilityLevel": "JAVA_17",
+  "client": ["BotChatClientMixin", "BotRenderersMixin", "EntityRegistryInvoker", "BotTestTickMixin"],
+  "injectors": { "defaultRequire": 1 }
+}

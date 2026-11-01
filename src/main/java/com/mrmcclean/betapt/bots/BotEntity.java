@@ -1,0 +1,328 @@
+package com.mrmcclean.betapt.bots;
+
+import net.minecraft.block.Block;
+import net.minecraft.entity.Entity;
+import net.minecraft.entity.ItemEntity;
+import net.minecraft.entity.LivingEntity;
+import net.minecraft.entity.ai.pathing.Path;
+import net.minecraft.entity.player.PlayerEntity;
+import net.minecraft.item.FoodItem;
+import net.minecraft.item.Item;
+import net.minecraft.item.ItemStack;
+import net.minecraft.nbt.NbtCompound;
+import net.minecraft.nbt.NbtList;
+import net.minecraft.util.math.MathHelper;
+import net.minecraft.util.math.Vec3d;
+import net.minecraft.world.World;
+
+import java.util.ArrayList;
+import java.util.List;
+
+/**
+ * A bot's body: a player-shaped mob with its own 36-slot inventory, an owner, a home, and a {@link Brain} that
+ * decides what it does. It never dies for good: at zero health it drops what it carries, wakes up at home (or by its
+ * owner) and goes back for its things. Name and held item reach other players through the data tracker.
+ */
+public class BotEntity extends LivingEntity {
+    public final ItemStack[] inv = new ItemStack[36];
+    public String owner = "";
+    public int homeX, homeY, homeZ;
+    public boolean hasHome;
+    public final Brain brain = new Brain(this);
+    private Path path;
+    private int pathX = Integer.MIN_VALUE, pathY, pathZ, pathAge, stuckTicks;
+    private double lastX, lastZ, bestDist = Double.MAX_VALUE;
+    private int lastGoalX = Integer.MIN_VALUE, lastGoalZ;
+    public int swingTicks, wallTicks, errors;
+    /** The stack in hand (one of inv). */
+    public ItemStack heldStack;
+
+    public BotEntity(World world) {
+        super(world);
+        this.texture = "/mob/char.png";
+        this.movementSpeed = 0.7F;
+        this.health = 20;
+        this.setBoundingBoxSpacing(0.6F, 1.8F);
+        this.standingEyeHeight = 1.62F;
+        this.stepHeight = 0.5F;
+    }
+
+    @Override
+    protected void initDataTracker() {
+        super.initDataTracker();
+        this.dataTracker.startTracking(16, "Bot");
+        this.dataTracker.startTracking(17, 0);
+    }
+
+    public String botName() { return this.dataTracker.getString(16); }
+    public void setBotName(String n) { this.dataTracker.set(16, n); }
+
+    @Override
+    public ItemStack getHeldItem() {
+        int id = this.dataTracker.getInt(17);
+        return id > 0 && id < 32000 && (id < 256 ? Bots.block(id) != null : Item.ITEMS[id] != null) ? new ItemStack(id, 1, 0) : null;
+    }
+
+    public void hold(ItemStack s) {
+        int id = s == null ? 0 : s.itemId;
+        if (this.dataTracker.getInt(17) != id) this.dataTracker.set(17, id);
+    }
+
+    @Override protected boolean canDespawn() { return false; }
+    @Override public String getTexture() { return "/mob/char.png"; }
+    @Override protected String getHurtSound() { return "random.hurt"; }
+    @Override protected String getDeathSound() { return "random.hurt"; }
+    @Override protected String getRandomSound() { return null; }
+
+    // ------------------------------------------------------------------ ticking
+
+    @Override
+    protected void tickLiving() {
+        Bots.tickShared(this.world);
+        if (this.world.isRemote) return;
+        // stuck inside a block (sand fell, a door closed): climb out like a player would dig out
+        if (isInsideWall()) { if (++wallTicks > 4) { setPosition(x, world.getTopY(MathHelper.floor(x), MathHelper.floor(z)) + 0.1, z); wallTicks = 0; } } else wallTicks = 0;
+        this.sidewaysSpeed = 0;
+        this.forwardSpeed = 0;
+        this.jumping = false;
+        try { brain.tick(); } catch (Throwable t) { if (errors++ < 3) { StringBuilder sb = new StringBuilder(); for (StackTraceElement e : t.getStackTrace()) { if (sb.length() > 400) break; sb.append(" at ").append(e); } Bots.log("brain error for " + botName() + ": " + t + sb); } }
+        if (this.isSubmergedInWater() || this.isTouchingLava()) this.jumping = true;
+        if (DEBUG && age % 40 == 0) Bots.log(String.format("debug %s at %.1f %.1f %.1f fwd %.2f yaw %.0f ground %s mode %s job %s path %s",
+                botName(), x, y, z, forwardSpeed, yaw, onGround, brain.mode, brain.job, path != null));
+    }
+    static final boolean DEBUG = Boolean.getBoolean("classicbots.debug");
+
+    @Override
+    public void tick() {
+        if (DEBUG && age % 40 == 0) Bots.log("tick " + botName() + " interp " + interpolateOnly + " health " + health + " dead " + dead + " remote " + world.isRemote);
+        super.tick();
+        if (swingTicks > 0) { swingTicks--; this.swingAnimationProgress = (8 - swingTicks) / 8.0F; } else this.swingAnimationProgress = 0;
+    }
+
+    public boolean see(Entity e) { return canSee(e); }
+
+    public void swing() { if (swingTicks <= 0) swingTicks = 8; }
+
+    // ------------------------------------------------------------------ movement
+
+    /** Walk toward a spot; true once within reach. Uses Beta's own path finder, straight-line steps where it has none. */
+    public boolean walkTo(double tx, double ty, double tz, double reach) {
+        double dx = tx - x, dz = tz - z, dy = ty - y;
+        if (dx * dx + dz * dz < reach * reach && Math.abs(dy) < 2.5) { path = null; return true; }
+        int bx = MathHelper.floor(tx), by = MathHelper.floor(ty), bz = MathHelper.floor(tz);
+        if (path == null || pathAge++ > 40 || bx != pathX || by != pathY || bz != pathZ) {
+            path = world.findPath(this, bx, by, bz, 40.0F);
+            pathX = bx; pathY = by; pathZ = bz; pathAge = 0;
+        }
+        Vec3d node = null;
+        if (path != null) {
+            node = path.getNodePosition(this);
+            while (node != null && node.squaredDistanceTo(x, node.y, z) < 0.6 * 0.6 * 4) {
+                path.next();
+                if (path.isFinished()) { node = null; path = null; } else node = path.getNodePosition(this);
+            }
+        }
+        double gx = node != null ? node.x : tx, gz = node != null ? node.z : tz, gy = node != null ? node.y : ty;
+        double h2 = dx * dx + dz * dz;
+        if (h2 < 0.8 * 0.8) {
+            // right above or below the spot: no amount of walking gets there, so dig down or climb up
+            forwardSpeed = 0;
+            if (Math.abs(dy) >= 2.5) brain.stuck(tx, ty, tz);
+            return false;
+        }
+        steer(gx, gy, gz);
+        // stuck: not getting closer for 3 seconds (walking in circles counts too)
+        double d = Math.sqrt(h2) + Math.abs(dy);
+        if (d < bestDist - 0.5) { bestDist = d; stuckTicks = 0; brain.progress(); } else stuckTicks++;
+        if (bx != lastGoalX || bz != lastGoalZ) { lastGoalX = bx; lastGoalZ = bz; bestDist = d; stuckTicks = 0; }
+        if (stuckTicks > 60) { stuckTicks = 0; bestDist = d; path = null; brain.stuck(tx, ty, tz); }
+        return false;
+    }
+
+    private void steer(double gx, double gy, double gz) {
+        float want = (float) (Math.atan2(gz - z, gx - x) * 180.0 / Math.PI) - 90.0F;
+        float turn = want - yaw;
+        while (turn < -180) turn += 360;
+        while (turn >= 180) turn -= 360;
+        yaw += Math.max(-40, Math.min(40, turn));
+        forwardSpeed = movementSpeed;
+        if (gy > boundingBox.minY + 0.5 || horizontalCollision) jumping = true;
+    }
+
+    public void stopMoving() { path = null; forwardSpeed = 0; }
+
+    public void face(double tx, double ty, double tz) {
+        double dx = tx - x, dz = tz - z, dy = ty - (y + getEyeHeight());
+        yaw = (float) (Math.atan2(dz, dx) * 180.0 / Math.PI) - 90.0F;
+        pitch = (float) -(Math.atan2(dy, Math.sqrt(dx * dx + dz * dz)) * 180.0 / Math.PI);
+        bodyYaw = yaw;
+    }
+
+    // ------------------------------------------------------------------ inventory
+
+    public int count(int id) {
+        int n = 0;
+        for (ItemStack s : inv) if (s != null && s.itemId == id) n += s.count;
+        return n;
+    }
+
+    public int count(java.util.Set<Integer> ids) {
+        int n = 0;
+        for (ItemStack s : inv) if (s != null && ids.contains(s.itemId)) n += s.count;
+        return n;
+    }
+
+    /** Put a stack in; what doesn't fit is left in s (count > 0). */
+    public boolean add(ItemStack s) {
+        if (s == null || s.count <= 0) return true;
+        for (ItemStack t : inv) {
+            if (t != null && t.itemId == s.itemId && t.getDamage() == s.getDamage() && t.count < t.getMaxCount()) {
+                int m = Math.min(s.count, t.getMaxCount() - t.count);
+                t.count += m; s.count -= m;
+                if (s.count <= 0) return true;
+            }
+        }
+        for (int i = 0; i < inv.length; i++) if (inv[i] == null) { inv[i] = s.copy(); s.count = 0; return true; }
+        return false;
+    }
+
+    /** Take up to n of an item out; returns how many. */
+    public int take(int id, int n) {
+        int got = 0;
+        for (int i = inv.length - 1; i >= 0 && got < n; i--) {
+            ItemStack s = inv[i];
+            if (s == null || s.itemId != id) continue;
+            int m = Math.min(n - got, s.count);
+            s.count -= m; got += m;
+            if (s.count <= 0) inv[i] = null;
+        }
+        return got;
+    }
+
+    public boolean full() { for (ItemStack s : inv) if (s == null) return false; return true; }
+
+    public int freeSlots() { int n = 0; for (ItemStack s : inv) if (s == null) n++; return n; }
+
+    public void dropAll() {
+        for (int i = 0; i < inv.length; i++) if (inv[i] != null) { dropItem(inv[i], 0.5F); inv[i] = null; }
+        hold(null);
+    }
+
+    /** Hand items to a player: into their inventory if close, else thrown to them. */
+    public int giveTo(PlayerEntity p, int id, int n) {
+        int given = 0;
+        while (given < n) {
+            int m = take(id, Math.min(64, n - given));
+            if (m <= 0) break;
+            ItemStack s = new ItemStack(id, m, 0);
+            for (ItemStack t : inv) if (t != null && t.itemId == id) { s = new ItemStack(id, m, t.getDamage()); break; }
+            if (getDistance(p) < 3 && p.inventory.addStack(s) && s.count <= 0) { given += m; continue; }
+            ItemEntity e = dropItem(s, 1.0F);
+            if (e != null) {
+                double dx = p.x - x, dz = p.z - z, d = Math.max(0.1, Math.sqrt(dx * dx + dz * dz));
+                e.velocityX = dx / d * 0.3; e.velocityZ = dz / d * 0.3; e.velocityY = 0.25; e.pickupDelay = 10;
+            }
+            given += m;
+        }
+        return given;
+    }
+
+    /** Pick up items lying within reach (like a player walking over them). */
+    public void pickUp() {
+        List l = world.collectEntitiesByClass(ItemEntity.class, boundingBox.expand(1.5, 0.5, 1.5));
+        for (Object o : l) {
+            ItemEntity e = (ItemEntity) o;
+            if (e.dead || e.stack == null) continue;
+            if (e.pickupDelay > 0 && e.age < 40 && brain.thrownByOwner(e)) continue;
+            add(e.stack);
+            if (e.stack.count <= 0) { e.markDead(); world.playSound(this, "random.pop", 0.2F, ((random.nextFloat() - random.nextFloat()) * 0.7F + 1.0F) * 2.0F); }
+        }
+    }
+
+    // ------------------------------------------------------------------ fighting and fainting
+
+    @Override
+    public boolean damage(Entity source, int amount) {
+        if (world.isRemote) return false;
+        if (source instanceof PlayerEntity && ((PlayerEntity) source).name.equals(owner) && !brain.ownerCanHurt()) return false;
+        if (source instanceof BotEntity && ((BotEntity) source).owner.equals(owner)) return false;
+        if (health - amount <= 0 && health > 0) { Bots.log(botName() + " knocked out by " + (source == null ? (isInsideWall() ? "suffocation" : air <= 0 ? "drowning" : fireTicks > 0 ? "fire or lava" : "a fall or the world") : source.getClass().getSimpleName())); faint(); return true; }
+        boolean r = super.damage(source, amount);
+        if (r && source instanceof LivingEntity && source != this) brain.attackedBy((LivingEntity) source);
+        return r;
+    }
+
+    private void faint() {
+        int fx = MathHelper.floor(x), fy = MathHelper.floor(y), fz = MathHelper.floor(z);
+        boolean had = false;
+        for (ItemStack s : inv) if (s != null) had = true;
+        dropAll();
+        health = 20;
+        fireTicks = 0;
+        PlayerEntity o = Bots.player(world, owner);
+        if (hasHome) setPositionAndAngles(homeX + 0.5, homeY + 0.1, homeZ + 0.5, yaw, 0);
+        else if (o != null) setPositionAndAngles(o.x, o.y, o.z, yaw, 0);
+        brain.fainted(fx, fy, fz, had);
+    }
+
+    // ------------------------------------------------------------------ owner interaction
+
+    @Override
+    public boolean interact(PlayerEntity p) {
+        if (world.isRemote) return true;
+        ItemStack held = p.inventory.getSelectedItem();
+        if (held != null && (p.name.equals(owner) || BotConfig.anyoneCommands)) {
+            ItemStack copy = held.copy();
+            if (add(copy) || copy.count < held.count) {
+                held.count = copy.count;
+                if (held.count <= 0) p.inventory.main[p.inventory.selectedSlot] = null;
+                brain.say("Thanks for the " + Bots.name(held.itemId) + ".");
+                brain.equipBest();
+            } else brain.say("My pockets are full.");
+            return true;
+        }
+        brain.say(brain.statusLine());
+        return true;
+    }
+
+    // ------------------------------------------------------------------ saving
+
+    @Override
+    public void writeNbt(NbtCompound nbt) {
+        super.writeNbt(nbt);
+        nbt.putString("BotName", botName());
+        nbt.putString("Owner", owner);
+        nbt.putBoolean("HasHome", hasHome);
+        nbt.putInt("HomeX", homeX); nbt.putInt("HomeY", homeY); nbt.putInt("HomeZ", homeZ);
+        NbtList l = new NbtList();
+        for (int i = 0; i < inv.length; i++) if (inv[i] != null) {
+            NbtCompound c = new NbtCompound();
+            c.putByte("Slot", (byte) i);
+            inv[i].writeNbt(c);
+            l.add(c);
+        }
+        nbt.put("Inv", l);
+        brain.write(nbt);
+    }
+
+    @Override
+    public void readNbt(NbtCompound nbt) {
+        super.readNbt(nbt);
+        setBotName(nbt.getString("BotName"));
+        owner = nbt.getString("Owner");
+        hasHome = nbt.getBoolean("HasHome");
+        homeX = nbt.getInt("HomeX"); homeY = nbt.getInt("HomeY"); homeZ = nbt.getInt("HomeZ");
+        NbtList l = nbt.getList("Inv");
+        for (int i = 0; l != null && i < l.size(); i++) {
+            NbtCompound c = (NbtCompound) l.get(i);
+            int s = c.getByte("Slot") & 255;
+            if (s < inv.length) inv[s] = new ItemStack(c);
+        }
+        brain.read(nbt);
+        brain.equipBest();
+    }
+
+    public static boolean isFood(ItemStack s) { return s != null && s.itemId >= 256 && Item.ITEMS[s.itemId] instanceof FoodItem; }
+
+    public List<ItemStack> stacks() { List<ItemStack> l = new ArrayList<>(); for (ItemStack s : inv) if (s != null) l.add(s); return l; }
+}
