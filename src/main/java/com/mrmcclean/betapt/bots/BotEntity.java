@@ -87,8 +87,9 @@ public class BotEntity extends LivingEntity {
         this.jumping = false;
         try { brain.tick(); } catch (Throwable t) { if (errors++ < 3) { StringBuilder sb = new StringBuilder(); for (StackTraceElement e : t.getStackTrace()) { if (sb.length() > 400) break; sb.append(" at ").append(e); } Bots.log("brain error for " + botName() + ": " + t + sb); } }
         if (this.isSubmergedInWater() || this.isTouchingLava()) this.jumping = true;
-        if (DEBUG && age % 40 == 0) Bots.log(String.format("debug %s at %.1f %.1f %.1f fwd %.2f yaw %.0f ground %s mode %s job %s path %s",
-                botName(), x, y, z, forwardSpeed, yaw, onGround, brain.mode, brain.job, path != null));
+        if (DEBUG && age % 40 == 0) Bots.log(String.format("debug %s at %.1f %.1f %.1f fwd %.2f yaw %.0f ground %s mode %s job %s path %s jobTicks %d enemy %s owner %s",
+                botName(), x, y, z, forwardSpeed, yaw, onGround, brain.mode, brain.job, path != null, brain.jobTicks, brain.enemy == null ? "-" : brain.enemy.getClass().getSimpleName() + " d" + Math.round(getDistance(brain.enemy)),
+                Bots.player(world, owner) == null ? "-" : String.format("%.1f %.1f %.1f", Bots.player(world, owner).x, Bots.player(world, owner).y, Bots.player(world, owner).z)));
     }
     static final boolean DEBUG = Boolean.getBoolean("classicbots.debug");
 
@@ -111,7 +112,7 @@ public class BotEntity extends LivingEntity {
         if (dx * dx + dz * dz < reach * reach && Math.abs(dy) < 2.5) { path = null; return true; }
         int bx = MathHelper.floor(tx), by = MathHelper.floor(ty), bz = MathHelper.floor(tz);
         if (path == null || pathAge++ > 40 || bx != pathX || by != pathY || bz != pathZ) {
-            path = world.findPath(this, bx, by, bz, 40.0F);
+            try { path = world.findPath(this, bx, by, bz, 40.0F); } catch (RuntimeException e) { path = null; } // a target past the loaded area
             pathX = bx; pathY = by; pathZ = bz; pathAge = 0;
         }
         Vec3d node = null;
@@ -209,6 +210,8 @@ public class BotEntity extends LivingEntity {
     }
 
     /** Hand items to a player: into their inventory if close, else thrown to them. */
+    private final java.util.Map<Entity, Boolean> tossed = new java.util.WeakHashMap<>();
+
     public int giveTo(PlayerEntity p, int id, int n) {
         int given = 0;
         while (given < n) {
@@ -216,11 +219,18 @@ public class BotEntity extends LivingEntity {
             if (m <= 0) break;
             ItemStack s = new ItemStack(id, m, 0);
             for (ItemStack t : inv) if (t != null && t.itemId == id) { s = new ItemStack(id, m, t.getDamage()); break; }
-            if (getDistance(p) < 3 && p.inventory.addStack(s) && s.count <= 0) { given += m; continue; }
+            // close by (handing it over, not throwing): straight into their inventory, whatever doesn't fit is thrown
+            if (getDistance(p) < 6.5) {
+                p.inventory.addStack(s);
+                if (DEBUG) Bots.log("debug give " + m + " of " + id + " to " + p.name + "@" + System.identityHashCode(p) + " d " + Math.round(getDistance(p)) + " left " + s.count);
+                if (s.count <= 0) { given += m; continue; }
+            } else if (DEBUG) Bots.log("debug throw " + m + " of " + id + " to " + p.name + " d " + Math.round(getDistance(p)));
             ItemEntity e = dropItem(s, 1.0F);
             if (e != null) {
+                tossed.put(e, Boolean.TRUE);
                 double dx = p.x - x, dz = p.z - z, d = Math.max(0.1, Math.sqrt(dx * dx + dz * dz));
-                e.velocityX = dx / d * 0.3; e.velocityZ = dz / d * 0.3; e.velocityY = 0.25; e.pickupDelay = 10;
+                double v = Math.min(0.9, d / 11.0); // lands about at their feet (air drag, ~13 ticks up and down)
+                e.velocityX = dx / d * v; e.velocityZ = dz / d * v; e.velocityY = 0.25; e.pickupDelay = 10;
             }
             given += m;
         }
@@ -234,6 +244,7 @@ public class BotEntity extends LivingEntity {
             ItemEntity e = (ItemEntity) o;
             if (e.dead || e.stack == null) continue;
             if (e.pickupDelay > 0 && e.age < 40 && brain.thrownByOwner(e)) continue;
+            if (tossed.containsKey(e) && e.age < 200) continue; // what it just threw to someone
             add(e.stack);
             if (e.stack.count <= 0) { e.markDead(); world.playSound(this, "random.pop", 0.2F, ((random.nextFloat() - random.nextFloat()) * 0.7F + 1.0F) * 2.0F); }
         }
