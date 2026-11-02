@@ -641,9 +641,9 @@ public final class PathTracer {
 
         // Beta has just set its camera up: use exactly that (the legacy order runs before Beta's camera exists)
         Camera cam = legacyFrame ? Camera.from(mc.camera, tickDelta) : Camera.fromGl(mc.camera, tickDelta);
+        try { net.minecraft.world.World w = mc.world; FarTerrain.tick(w, w.dimension.id == 0, cam.x, cam.z, FarGen.key(w), FarGen.seed(w), s -> FarGen.create(w, s)); } catch (Throwable ignored) {}
         voxels.update(mc.world, cam.x, cam.z);
         lastCam = cam;
-        try { net.minecraft.world.World w = mc.world; FarTerrain.tick(w, w.dimension.id == 0, cam.x, cam.z, FarGen.key(w), FarGen.seed(w), s -> FarGen.create(w, s)); } catch (Throwable ignored) {}
         lightCut = lightingJumped(mc, tickDelta) || resumed;
         resumed = false;
 
