@@ -10,6 +10,8 @@
   "server": [],
   "client": [
     "MinecraftMixin",
+    "FarGenMixin",
+    "FarSeedMixin",
     "WorldLightQueueAccessor",
     "InGameHudMixin",
     "GameRendererMixin",
