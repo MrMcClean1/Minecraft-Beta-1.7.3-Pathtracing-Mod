@@ -23,6 +23,9 @@ public final class FarGen {
 
     /** Called on the far terrain thread. */
     public static FarTerrain.Gen create(World world, long seed) {
+        // StationAPI's world generation reads the world's biome data on its own path, which the game is using at the
+        // same time: a second generator on another thread isn't safe there (a pack fills in from saves and visits)
+        if (StationCompat.PRESENT) throw new IllegalStateException("not with StationAPI");
         // another world type (a pack's Skylands, superflat, Indev...) makes other land: only Beta's own is copied
         Object src = world.getChunkSource();
         for (Class<?> k = src.getClass(); k != null && k != Object.class; k = k.getSuperclass())
