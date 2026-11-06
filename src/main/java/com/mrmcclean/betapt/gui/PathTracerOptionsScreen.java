@@ -151,7 +151,8 @@ public class PathTracerOptionsScreen extends Screen {
             }
             case 8 -> { pt.entityShadows = !pt.entityShadows; b.text = mobText(); }
             case 20 -> this.minecraft.setScreen(new EffectsScreen(this));
-            case 17 -> { pt.bounces = pt.bounces == 1 ? 2 : 1; b.text = bounceText(); }
+            case 17 -> { pt.bounces = pt.bounces % 3 + 1; // 1 -> 2 -> 3 (3: for a fast ray tracing card)
+                b.text = bounceText(); }
             case 19 -> { // this dimension's own settings on (a copy of what's showing) or off (back to the shared ones)
                 PtSettings.setOwnSettings(!PtSettings.ownSettings(), dimName());
                 this.init();
