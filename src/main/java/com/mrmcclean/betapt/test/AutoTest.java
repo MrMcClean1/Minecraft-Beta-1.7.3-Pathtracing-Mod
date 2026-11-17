@@ -31,7 +31,7 @@ import java.util.Arrays;
  * comparison, writes a report to .minecraft/betapt/, and quits.
  */
 public final class AutoTest {
-    enum Stage { WAIT_TITLE, LOADING, WARMUP, SAMPLE_PT, PROBE_PT, VK_PROBE, VK_LIVE, VK_BOUNCE2, RAW_PT, MARKER_PLACED, MARKER_RESTORED, PAN_PT, SWEEP_PT, LOOK_PT, SWITCH_VANILLA, SAMPLE_VANILLA, SWEEP_VANILLA, GALLERY_VANILLA, GALLERY_PT, FLASH_PT, FLASH_VK, PBR_VK, LAVA_NIGHT_VK, HAND_TRACED_VK, DN_SETTLE, DN_AFTER, DN_SETTLED, FALLBACK_GL, FLASH_VANILLA, MENU, MP_JOIN, MP_SETTLE, MP_LEAVE, DONE }
+    enum Stage { WAIT_TITLE, LOADING, WARMUP, SAMPLE_PT, PROBE_PT, VK_PROBE, VK_LIVE, VK_BOUNCE2, RTX, RAW_PT, MARKER_PLACED, MARKER_RESTORED, PAN_PT, SWEEP_PT, LOOK_PT, SWITCH_VANILLA, SAMPLE_VANILLA, SWEEP_VANILLA, GALLERY_VANILLA, GALLERY_PT, FLASH_PT, FLASH_VK, PBR_VK, LAVA_NIGHT_VK, HAND_TRACED_VK, DN_SETTLE, DN_AFTER, DN_SETTLED, FALLBACK_GL, FLASH_VANILLA, MENU, MP_JOIN, MP_SETTLE, MP_LEAVE, DONE }
 
     // Times of day photographed in both renderers: Beta time 6000 is noon, 12000 sunset, 18000 midnight.
     static final long[] SWEEP_TIMES = {6000, 12000, 12800, 18000, 23300};
@@ -417,8 +417,27 @@ public final class AutoTest {
                     report.append(String.format("Second bounce (Vulkan, same view): frame %.2f ms average, Vulkan %.2f ms GPU%n", frame, g / n));
                     screenshot(mc, "vk-bounce2");
                     pt.bounces = 1;
-                    {
-                    }
+                    rtxStep = 0;
+                    rtxStart();
+                }
+            }
+            case RTX -> {
+                keepLooking(mc);
+                if (now >= stageEndNanos) {
+                    PathTracer pt = PathTracer.INSTANCE;
+                    String nv = com.mrmcclean.betapt.render.VkBridge.nvStatus, win = com.mrmcclean.betapt.render.VkBridge.presentStatus;
+                    // DLSS-G turns itself off while the window isn't focused (a test in the background): it's checked as switched on
+                    boolean ok = rtxStep == 0 ? nv.contains("DLSS running") : rtxStep == 1 ? nv.contains("Ray Reconstruction running")
+                            : win.startsWith("Vulkan window: ") && !win.contains("stopped") && !win.contains("off") && nv.contains("Frame Generation on");
+                    if (rtxStep == 0) report.append("NVIDIA RTX (Vulkan tracer, render scale 67%):\n");
+                    report.append("  ").append(ok ? "PASS " : "FAIL ").append(RTX_NAMES[rtxStep]).append(": ").append(nv);
+                    if (rtxStep == 2) report.append("; ").append(win);
+                    report.append('\n');
+                    screenshot(mc, "rtx-" + rtxStep);
+                    if (++rtxStep < RTX_NAMES.length) { rtxStart(); return; }
+                    pt.rayReconstruction = false; pt.frameGeneration = false;
+                    pt.upscaler = PathTracer.UPSCALER_FSR; pt.renderScale = 1f;
+                    com.mrmcclean.betapt.render.VkBridge.reopen();
                     pt.view = PathTracer.View.PATH;
                     // one frame with the denoiser off, to compare with the raw 1-sample image
                     pt.denoise = false;
@@ -721,6 +740,19 @@ public final class AutoTest {
         mc.player.prevZ = mc.player.lastTickZ = lockZ;
         mc.player.velocityX = mc.player.velocityY = mc.player.velocityZ = 0;
         ((com.mrmcclean.betapt.mixin.EntityAccessor) mc.player).betapt$setFallDistance(0f); // the camera may hover a few blocks up; no fall damage when released
+    }
+
+    // NVIDIA RTX: DLSS, then with Ray Reconstruction, then with Frame Generation (its Vulkan window), 4 s each
+    static final String[] RTX_NAMES = {"DLSS", "DLSS + Ray Reconstruction", "DLSS + Frame Generation"};
+    static int rtxStep;
+    static void rtxStart() {
+        PathTracer pt = PathTracer.INSTANCE;
+        pt.upscaler = PathTracer.UPSCALER_DLSS;
+        pt.renderScale = 0.67f;
+        pt.rayReconstruction = rtxStep == 1;
+        pt.frameGeneration = rtxStep == 2;
+        com.mrmcclean.betapt.render.VkBridge.reopen();
+        next(Stage.RTX, rtxStep == 0 ? 8.0 : 4.0); // the first one starts Streamline: a new Vulkan device, every chunk sent again
     }
 
     static void next(Stage s, double seconds) {
