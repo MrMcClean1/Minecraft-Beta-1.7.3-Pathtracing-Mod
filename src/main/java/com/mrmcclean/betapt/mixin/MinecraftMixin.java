@@ -45,6 +45,11 @@ public class MinecraftMixin {
         com.mrmcclean.betapt.test.ModTest.afterTick((Minecraft) (Object) this);
     }
 
+    /** Frame Generation: the finished frame goes out through Vulkan too, just before the window swaps (VkBridge.presentFrame). */
+    @Inject(method = "run", at = @At(value = "INVOKE", target = "Lorg/lwjgl/opengl/Display;update()V"))
+    private void betapt$present(CallbackInfo ci) {
+        com.mrmcclean.betapt.render.VkBridge.presentFrame((Minecraft) (Object) this);
+    }
     /** The frame's lighting updates: a few milliseconds' worth, not up to 500 big ones (ClientLighting). */
     @Redirect(method = "run", at = @At(value = "INVOKE", target = "Lnet/minecraft/world/World;doLightingUpdates()Z"))
     private boolean betapt$lighting(net.minecraft.world.World world) {
