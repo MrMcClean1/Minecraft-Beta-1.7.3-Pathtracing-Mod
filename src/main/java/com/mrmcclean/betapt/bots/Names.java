@@ -19,7 +19,11 @@ public final class Names {
         return k.replaceAll("([a-z])([A-Z])", "$1 $2").toLowerCase(Locale.ROOT);
     }
 
-    static void breakEffect(net.minecraft.world.World w, int x, int y, int z, int id, int meta) { w.worldEvent(2001, x, y, z, id + meta * 256); }
+    static void breakEffect(net.minecraft.world.World w, int x, int y, int z, int id, int meta) {
+        // StationAPI reads this number its own way (a leaf block with meta 8 came out as id 2066 and threw): just the id there
+        try { w.worldEvent(2001, x, y, z, id + (meta & 15) * 256); }
+        catch (Throwable t) { try { w.worldEvent(2001, x, y, z, id); } catch (Throwable ignored) {} }
+    }
 
     static void tell(net.minecraft.entity.player.PlayerEntity p, String msg) { p.sendMessage(msg); }
 

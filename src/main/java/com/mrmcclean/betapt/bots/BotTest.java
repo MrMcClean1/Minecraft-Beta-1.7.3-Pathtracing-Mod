@@ -21,9 +21,13 @@ public final class BotTest {
     private static boolean trigger() {
         try {
             java.io.File f = net.fabricmc.loader.api.FabricLoader.getInstance().getGameDir().resolve("classicbots-test").resolve("run").toFile();
-            return f.isFile() && f.delete();
+            if (!f.isFile()) return false;
+            try { ONLY_CRAFT = new String(java.nio.file.Files.readAllBytes(f.toPath())).contains("craft"); } catch (Throwable ignored) {}
+            return f.delete();
         } catch (Throwable t) { return false; }
     }
+    /** "craft" in the run file: spawn, then straight to the crafting steps (a quick check of those). */
+    private static boolean ONLY_CRAFT;
     private static int step, wait, passed, failed;
     private static BotEntity bot;
     private static long t0;
@@ -44,8 +48,12 @@ public final class BotTest {
         if (!ON) return;
         wait++;
         if (step == 0) {
-            if (!(mc.currentScreen instanceof net.minecraft.client.gui.screen.TitleScreen)) return;
+            // the title screen, or a mod's own one (the modpack's isn't vanilla's class), or the world list: no world yet
+            if (mc.world != null || mc.currentScreen == null) return;
+            String sc = mc.currentScreen.getClass().getName().toLowerCase(java.util.Locale.ROOT);
+            if (!(mc.currentScreen instanceof net.minecraft.client.gui.screen.TitleScreen) && !sc.contains("title") && !sc.contains("mainmenu") && !sc.contains("selectworld")) return;
             if (wait < 40) return;
+            TestQuiet.mute(mc.options);
             mc.options.difficulty = 0;
             mc.interactionManager = new net.minecraft.client.SingleplayerInteractionManager(mc);
             mc.startGame("BotTest" + (System.currentTimeMillis() / 1000 % 100000), "BotTest", 4242L);
@@ -70,7 +78,7 @@ public final class BotTest {
             case 1: if (wait > 100) { mc.world.setTime(1000); say(p, "/bot on"); say(p, "/bot spawn Tess"); next(); } return;
             case 2:
                 for (BotEntity b : Bots.bots(mc.world)) if (b.botName().equals("Tess")) bot = b;
-                if (bot != null && bot.owner.equals(p.name) && bot.getDistance(p) < 5) pass("spawn: Tess is next to " + p.name);
+                if (bot != null && bot.owner.equals(p.name) && bot.getDistance(p) < 5) { pass("spawn: Tess is next to " + p.name); if (ONLY_CRAFT) step = 28; }
                 else if (wait > 40) fail("spawn: no bot (" + Bots.bots(mc.world).size() + " bots)");
                 return;
             case 3: {
@@ -226,15 +234,63 @@ public final class BotTest {
                 else if (wait > 20 * 150) fail("mining: only " + down + " blocks down; bot: " + bot.brain.statusLine());
                 return;
             }
-            case 28: say(p, "Tess follow me"); say(p, "/bot list"); next(); return;
+            case 28: {
+                // crafting from the game's own recipes, parts first: 2 logs -> 8 planks -> a chest
+                bot.brain.mode = Brain.Mode.STAY; bot.brain.job = Brain.Job.NONE;
+                bot.setPositionAndAngles(p.x + 1, p.y - p.standingEyeHeight + 0.1, p.z, 0, 0);
+                for (int i = 0; i < bot.inv.length; i++) if (bot.inv[i] != null && (bot.inv[i].itemId == 17 || bot.inv[i].itemId == 5 || bot.inv[i].itemId == 54 || bot.inv[i].itemId == 3 || bot.inv[i].itemId == 4)) bot.inv[i] = null; // room to work, nothing to make it from
+                bot.add(new ItemStack(17, 2, 0));
+                chestsBefore = has(p, 54);
+                say(p, "Tess craft me a chest");
+                next();
+                return;
+            }
             case 29:
+                if (has(p, 54) > chestsBefore || bot.count(54) > 0) pass("craft: a chest from 2 logs (planks first), " + Recipes.count() + " recipes known");
+                else if (wait > 20 * 60) fail("craft: no chest; bot: " + bot.brain.statusLine() + " carrying " + bot.brain.inventoryLine());
+                return;
+            case 30: {
+                // a modded recipe, if this pack has one made from plain vanilla things: hand it the parts, ask by name
+                modItem = 0;
+                for (int id : Recipes.moddedOutputs()) {
+                    int[][] parts = Recipes.vanillaParts(id);
+                    if (parts == null || Recipes.find(Bots.name(id)) != id) continue;
+                    modItem = id;
+                    for (int[] pt : parts) bot.add(new ItemStack(pt[0], pt[2], Math.max(0, pt[1])));
+                    break;
+                }
+                if (modItem == 0) { pass("craft a modded item: none to try in this pack (" + Recipes.moddedCount() + " modded recipes)"); step++; say(p, "Tess follow me"); say(p, "/bot list"); return; }
+                say(p, "Tess craft me a " + Bots.name(modItem));
+                next();
+                return;
+            }
+            case 31:
+                if (has(p, modItem) > 0 || bot.count(modItem) > 0) { pass("craft a modded item: \"" + Bots.name(modItem) + "\" by name, " + Recipes.moddedCount() + " modded recipes known"); say(p, "Tess follow me"); say(p, "/bot list"); }
+                else if (wait > 20 * 60) { fail("craft a modded item: no " + Bots.name(modItem) + "; bot: " + bot.brain.statusLine() + " carrying " + bot.brain.inventoryLine()); say(p, "Tess follow me"); say(p, "/bot list"); }
+                return;
+            case 32: case 33: {
+                // a pose for a picture of the skins (taken from outside the game): Tess 3 blocks in front, facing you,
+                // then the same from behind you in third person
+                bot.brain.mode = Brain.Mode.STAY;
+                bot.brain.job = Brain.Job.NONE;
+                double bx = Math.floor(p.x) + 0.5, bz = Math.floor(p.z) + 3.5, by = mc.world.getTopY((int) Math.floor(bx), (int) Math.floor(bz));
+                bot.setPositionAndAngles(bx, by + 0.1, bz, 180, 0);
+                bot.velocityX = bot.velocityZ = 0; bot.bodyYaw = 180;
+                p.yaw = 0; p.pitch = 10;
+                mc.options.thirdPerson = step == 33;
+                if (wait == 1) Bots.log("BOTTEST POSE " + (step == 32 ? "front" : "third person") + " (20 s)");
+                if (wait > 400) { mc.options.thirdPerson = false; next(); }
+                return;
+            }
+            case 34:
                 Bots.log("BOTTEST Done: " + passed + " passed, " + failed + " failed in " + (System.currentTimeMillis() - t0) / 1000 + " s (model " + Model.status + ")");
                 next();
+                TestQuiet.restore();
                 if (!Boolean.getBoolean("classicbots.test.stay")) mc.scheduleStop();
         }
     }
 
     private static ZombieEntity zombie;
     private static Blueprint testPlan;
-    private static int tpx, tpy, tpz, tpf, mineY, oresBefore;
+    private static int tpx, tpy, tpz, tpf, mineY, oresBefore, chestsBefore, modItem;
 }

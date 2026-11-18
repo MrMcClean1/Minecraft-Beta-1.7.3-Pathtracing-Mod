@@ -46,7 +46,7 @@ public class Brain {
     int farmX, farmY, farmZ, farmCursor, farmTimer = 400, harvested, planted, farmWalk, farmLast = -1;
     private final Set<Integer> farmSkip = new HashSet<>();
     // mining: which way the staircase goes
-    private int mineDir = -1, mineTurns;
+    private int mineDir = -1, mineTurns, mineWalk;
     LivingEntity enemy;
     int enemyTicks;
     final List<Chore> chores = new ArrayList<>();
@@ -187,8 +187,10 @@ public class Brain {
                 mode = Mode.HOME; startJob(Job.GO_HOME); ack(who, text, "Heading home."); return true;
             case GATHER: {
                 Want w = Want.of(o.what);
+                if (BotEntity.DEBUG) Bots.log("debug order " + o + " -> " + (w == null ? "nothing" : w.label + " items " + w.items + " mine " + w.mine.size() + " blocks, craft " + w.craft + ", smelt " + w.smeltFrom) + "; recipe lookup " + Recipes.find(o.what) + ", recipes " + Recipes.count());
                 if (w == null) { say("I don't know how to get " + o.what + "."); return true; }
                 want = w; wantCount = Math.min(o.count, 64 * 20); deliverToHome = false;
+                stack.clear(); resumeJob = Job.NONE; // a new order: errands left over from the last one are dropped
                 startJob(w.food() ? Job.HUNT : Job.GATHER);
                 ack(who, text, "On it: " + wantCount + " " + w.label + ".");
                 return true;
@@ -320,7 +322,23 @@ public class Brain {
             craftTools(false);
             Object[] parent = stack.peek();
             boolean met = b.count(((Want) parent[0]).items) >= (Integer) parent[1];
-            if (met || want.label.equals("wood") && pickTier() >= 1 || want.label.equals("cobblestone") && pickTier() >= 3) { done(have); return; }
+            boolean forTools = ((Want) parent[0]).craft == 0; // a part for something to craft ends when the part is in hand
+            if (met || forTools && (want.label.equals("wood") && pickTier() >= 1 || want.label.equals("cobblestone") && pickTier() >= 3)) { done(have); return; }
+        }
+        // something made at the crafting grid (any recipe, modded too): make it from what it carries, else go and get
+        // the first raw thing that's short (logs for planks for a chest), then come back and try again
+        if (want.craft != 0) {
+            if (jobTicks % 20 != 1) return;
+            Recipes.make(b, want.craft, wantCount);
+            have = b.count(want.items);
+            if (have >= wantCount) { done(have); return; }
+            int[] m = Recipes.missing(b, want.craft, wantCount);
+            Want part = m == null ? null : Want.forItem(m[0]);
+            if (BotEntity.DEBUG) Bots.log("debug craft " + want.label + " (" + want.craft + ") x" + wantCount + ": have " + have + ", short " + (m == null ? "nothing" : m[1] + " " + Bots.name(m[0]) + " (" + m[0] + ")") + ", part " + (part == null ? "-" : part.label + (part.craft != 0 ? " (craft)" : "")) + ", free slots " + b.freeSlots());
+            if (part == null || part.craft != 0 || stack.size() > 6) { endJob("I don't know how to get what " + want.label + " takes" + (m == null ? "" : " (" + Bots.name(m[0]) + ")") + "."); return; }
+            subGoal(part, m[1]);
+            if (part.food()) job = Job.HUNT; // wool, leather, string: from animals
+            return;
         }
         if (want.smeltFrom != 0 && b.count(want.smeltFrom) > 0 && smelt()) return;
         // what it broke dropped out of its reach (down a hole, over an edge, 4 blocks off): go and pick it up first
@@ -345,7 +363,18 @@ public class Brain {
         }
         if (target == null && want.underground && pickTier() > 0) {
             // ores: none in sight from up here, so dig down to where they are (a staircase, then a tunnel)
+            if (mineWalk > 0) { if (--mineWalk == 0 || b.walkTo(tx + 0.5, ty, tz + 0.5, 3)) mineWalk = 0; return; }
             if (staircase()) return;
+            // no way down from here (its own field, water, a drop all round): walk off a way, then try again
+            // (one step now and then toward a far look spot took it up a hill instead)
+            int a0 = rnd.nextInt(4);
+            for (int k = 0; k < 4; k++) {
+                int d = (a0 + k) & 3, x = MathHelper.floor(b.x) + (d == 0 ? 12 : d == 2 ? -12 : 0), z = MathHelper.floor(b.z) + (d == 1 ? 12 : d == 3 ? -12 : 0);
+                int y = b.world.getTopY(x, z), top = b.world.getBlockId(x, y - 1, z);
+                if (y <= 1 || top >= 8 && top <= 11 || top == 59 || top == 60) continue;
+                tx = x; ty = y; tz = z; mineWalk = 160; mineDir = d == 0 ? 3 : d == 1 ? 0 : d == 2 ? 1 : 2;
+                return;
+            }
         }
         if (target == null && want.underground && pickTier() == 0) {
             craftTools(false);
@@ -407,11 +436,14 @@ public class Brain {
     private final Deque<Object[]> stack = new ArrayDeque<>();
 
     /** Get something needed first (cobblestone for a pickaxe), then carry on. */
-    private void subGoal(String what, int n) {
+    private void subGoal(String what, int n) { subGoal(Want.of(what), n); }
+
+    private void subGoal(Want w, int n) {
+        Want parent = want;
         stack.push(new Object[]{want, wantCount, deliverToHome});
-        want = Want.of(what); wantCount = Math.max(n, 1);
+        want = w; wantCount = Math.max(n, 1);
         target = null; jobTicks = 0;
-        say("Need " + want.label + " for tools first.");
+        say("Need " + want.label + (parent != null && parent.craft != 0 ? " for the " + parent.label : " for tools") + " first.");
     }
 
     private void done(int have) {
@@ -447,6 +479,7 @@ public class Brain {
 
     private void hunt(PlayerEntity owner) {
         int have = b.count(want.items);
+        if (have >= wantCount && !stack.isEmpty()) { done(have); job = Job.GATHER; return; } // a part for something to make
         if (have >= wantCount || jobTicks > 20 * 60 * 4) { if (have == 0) endJob("Couldn't find any animals for " + want.label + "."); else startDeliver(); return; }
         LivingEntity prey = null;
         double best = 32 * 32;
@@ -643,7 +676,13 @@ public class Brain {
             PlayerEntity o = Bots.player(b.world, b.owner);
             if ((job == Job.NONE && mode == Mode.FOLLOW || job == Job.DELIVER) && o != null && o.onGround && teleportTo(o)) return;
             if (target != null) { skip.add(key(target[0], target[1], target[2])); target = null; return; }
-            if (job == Job.RECOVER || job == Job.COME) { endJob(job == Job.RECOVER ? "I can't reach my things from here." : null); return; }
+            if (job == Job.RECOVER || job == Job.COME) {
+                boolean rec = job == Job.RECOVER;
+                endJob(rec ? "I can't reach my things from here." : null);
+                // the errand it was on still stands: carry on with it (a knock-out mid-way dropped the order)
+                if (rec && resumeJob != Job.NONE && want != null) { Job r = resumeJob; resumeJob = Job.NONE; startJob(r); craftTools(false); say("Back to the " + want.label + "."); }
+                return;
+            }
         }
         double dx = gx - b.x, dz = gz - b.z;
         int sx = Math.abs(dx) > Math.abs(dz) ? (dx > 0 ? 1 : -1) : 0, sz = sx == 0 ? (dz > 0 ? 1 : -1) : 0;

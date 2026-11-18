@@ -1,6 +1,6 @@
 package com.mrmcclean.betapt.gui;
 
-import com.mrmcclean.betapt.bots.BotConfig;
+import com.mrmcclean.betapt.bots.ActiveBots;
 import net.minecraft.client.gui.screen.Screen;
 import net.minecraft.client.gui.widget.ButtonWidget;
 
@@ -31,12 +31,12 @@ public class BotsScreen extends Screen {
 
     private static String text(int id) {
         return switch (id) {
-            case 1 -> "Bot list (Tab): " + onOff(BotConfig.tabList);
-            case 2 -> "Doors in houses: " + onOff(BotConfig.houseDoor);
-            case 3 -> "Torches: " + onOff(BotConfig.houseTorches);
-            case 4 -> "Chests: " + onOff(BotConfig.houseChest);
-            case 5 -> "Furnaces: " + onOff(BotConfig.houseFurnace);
-            case 6 -> "Beds: " + onOff(BotConfig.houseBed);
+            case 1 -> "Bot list (Tab): " + onOff(ActiveBots.flag("tabList"));
+            case 2 -> "Doors in houses: " + onOff(ActiveBots.flag("houseDoor"));
+            case 3 -> "Torches: " + onOff(ActiveBots.flag("houseTorches"));
+            case 4 -> "Chests: " + onOff(ActiveBots.flag("houseChest"));
+            case 5 -> "Furnaces: " + onOff(ActiveBots.flag("houseFurnace"));
+            case 6 -> "Beds: " + onOff(ActiveBots.flag("houseBed"));
             default -> "";
         };
     }
@@ -44,16 +44,15 @@ public class BotsScreen extends Screen {
     @Override
     protected void buttonClicked(ButtonWidget b) {
         switch (b.id) {
-            case 1 -> BotConfig.tabList = !BotConfig.tabList;
-            case 2 -> BotConfig.houseDoor = !BotConfig.houseDoor;
-            case 3 -> BotConfig.houseTorches = !BotConfig.houseTorches;
-            case 4 -> BotConfig.houseChest = !BotConfig.houseChest;
-            case 5 -> BotConfig.houseFurnace = !BotConfig.houseFurnace;
-            case 6 -> BotConfig.houseBed = !BotConfig.houseBed;
+            case 1 -> ActiveBots.toggle("tabList");
+            case 2 -> ActiveBots.toggle("houseDoor");
+            case 3 -> ActiveBots.toggle("houseTorches");
+            case 4 -> ActiveBots.toggle("houseChest");
+            case 5 -> ActiveBots.toggle("houseFurnace");
+            case 6 -> ActiveBots.toggle("houseBed");
             case 200 -> { this.minecraft.setScreen(this.parent); return; }
             default -> { return; }
         }
-        BotConfig.save();
         b.text = text(b.id);
     }
 

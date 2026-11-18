@@ -91,16 +91,16 @@ public abstract class InGameHudMixin extends DrawContext {
     @Inject(method = "render", at = @At("TAIL"))
     private void betapt$botList(float tickDelta, boolean screenOpen, int mouseX, int mouseY, CallbackInfo ci) {
         Minecraft mc = this.minecraft;
-        if (mc.world == null || mc.player == null || mc.world.isRemote || mc.currentScreen != null || !(com.mrmcclean.betapt.bots.BotConfig.tabList && org.lwjgl.input.Keyboard.isKeyDown(org.lwjgl.input.Keyboard.KEY_TAB) || SHOW_LIST)) return;
-        java.util.List<com.mrmcclean.betapt.bots.BotEntity> bots = com.mrmcclean.betapt.bots.Bots.bots(mc.world);
+        if (mc.world == null || mc.player == null || mc.world.isRemote || mc.currentScreen != null || !(com.mrmcclean.betapt.bots.ActiveBots.flag("tabList") && org.lwjgl.input.Keyboard.isKeyDown(org.lwjgl.input.Keyboard.KEY_TAB) || SHOW_LIST)) return;
+        java.util.List<com.mrmcclean.betapt.bots.ActiveBots.Line> bots = com.mrmcclean.betapt.bots.ActiveBots.list(mc.world); // this mod's bots, or the modpack's copy
         TextRenderer text = this.minecraft.textRenderer;
         int y = 16, h = 12 + Math.max(1, bots.size()) * 10; // under the version line in the corner
         this.fill(2, 14, 360, 14 + h, 0x90000000);
         this.drawTextWithShadow(text, "Bots (" + bots.size() + ")", 6, y, 0xFFFF55);
         if (bots.isEmpty()) this.drawTextWithShadow(text, "none in this world (/bot spawn)", 6, y += 10, 0xA0A0A0);
-        for (com.mrmcclean.betapt.bots.BotEntity b : bots) {
+        for (com.mrmcclean.betapt.bots.ActiveBots.Line b : bots) {
             int hp = Math.max(0, b.health);
-            String line = b.botName() + "  " + hp / 2 + (hp % 2 == 1 ? ".5" : "") + "/10 hearts  " + (int) mc.player.getDistance(b) + " m  " + b.brain.statusLine();
+            String line = b.name + "  " + hp / 2 + (hp % 2 == 1 ? ".5" : "") + "/10 hearts  " + (int) mc.player.getDistance(b.entity) + " m  " + b.status;
             if (line.length() > 70) line = line.substring(0, 69) + "...";
             this.drawTextWithShadow(text, line, 6, y += 10, hp <= 6 ? 0xFF7777 : 0xFFFFFF);
         }

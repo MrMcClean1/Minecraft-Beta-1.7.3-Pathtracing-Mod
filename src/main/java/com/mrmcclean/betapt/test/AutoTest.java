@@ -230,6 +230,7 @@ public final class AutoTest {
         if (stage == Stage.WAIT_TITLE && mc.world == null && mc.currentScreen instanceof TitleScreen) {
             BetaPT.LOGGER.info("Autotest: opening world {} (seed {})", BetaPTConfig.autotestWorld, BetaPTConfig.autotestSeed);
             stage = Stage.LOADING;
+            com.mrmcclean.betapt.bots.TestQuiet.mute(mc.options); // muted while it runs, put back at the end
             // Same steps as Beta's own Create World button: close the menu, set up a
             // singleplayer session, load or generate the world, then close the menu again.
             mc.setScreen(null);
@@ -770,6 +771,7 @@ public final class AutoTest {
         stage = Stage.DONE;
         if (BetaPTConfig.autotestOnce) BetaPTConfig.setTestMode(BetaPTConfig.TestMode.OFF); // started from the menu: once
         restore(mc);
+        com.mrmcclean.betapt.bots.TestQuiet.restore();
         waitForScreenshots();
         try {
             Files.writeString(outDir().resolve("autotest-report.txt"), report.toString());
@@ -869,6 +871,7 @@ public final class AutoTest {
         mc.setWorld(null); // saves and closes the test world, as Save and Quit does
         mc.setScreen(new net.minecraft.client.gui.screen.ConnectScreen(mc, hp[0].trim(), port));
         stage = Stage.MP_JOIN;
+        com.mrmcclean.betapt.bots.TestQuiet.mute(mc.options);
         stageEndNanos = System.nanoTime() + 25_000_000_000L;
     }
 
