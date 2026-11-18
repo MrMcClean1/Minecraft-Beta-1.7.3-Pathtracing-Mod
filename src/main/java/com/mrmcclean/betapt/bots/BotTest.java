@@ -68,7 +68,8 @@ public final class BotTest {
             try { Object pt = Class.forName("com.mrmcclean.betapt.render.PathTracer").getField("INSTANCE").get(null); pt.getClass().getField("enabled").setBoolean(pt, false); } catch (Throwable ignored) {}
         }
         // no window focus under a test display: Beta pauses single player behind the game menu, and nothing would move
-        if (mc.currentScreen instanceof net.minecraft.client.gui.screen.GameMenuScreen || mc.currentScreen instanceof net.minecraft.client.gui.screen.TitleScreen) mc.setScreen(null);
+        // any screen but chat (the modpack's own pause menu isn't vanilla's class; behind other windows it opens and pauses everything)
+        if (mc.currentScreen != null && !(mc.currentScreen instanceof net.minecraft.client.gui.screen.ChatScreen)) mc.setScreen(null);
         if (wait % 600 == 0) Bots.log("BOTTEST status: player@" + System.identityHashCode(p) + " step " + step + ", " + wait + " ticks in, player health " + p.health + ", screen " + (mc.currentScreen == null ? "none" : mc.currentScreen.getClass().getName()) + ", player has " + has(p, 17) + " logs " + has(p, 4) + " cobblestone");
         try { run(mc, p); } catch (Throwable t) { fail("step " + step + " threw " + t); }
     }
