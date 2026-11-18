@@ -48,6 +48,10 @@ public final class Orders {
         if (has(t, "explore", "look around", "scout", "wander")) return new Order(Kind.EXPLORE, null, 0);
         if (has(t, "how are you", "status", "what are you doing", "whats up", "what s up", "you ok")) return new Order(Kind.STATUS, null, 0);
         if (has(t, "make tools", "craft tools", "make a pickaxe", "craft a pickaxe", "get tools", "make yourself")) return new Order(Kind.CRAFT_TOOLS, null, 0);
+        if (has(t, "craft", "make", "make me", "make us", "craft me")) { // any recipe in the game, modded too
+            String w = thing(t, "craft me", "make me", "make us", "craft", "make");
+            if (w != null && !w.isEmpty()) return new Order(Kind.GATHER, w, n > 0 ? n : 1);
+        }
         if (has(t, "hunt", "get food", "find food", "get meat", "kill animals", "bring food", "get some food")) return new Order(Kind.HUNT, "food", n > 0 ? n : 8);
         if (has(t, "give me", "hand me", "toss me", "pass me", "drop me")) {
             String w = thing(t, "give me", "hand me", "toss me", "pass me", "drop me");

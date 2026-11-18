@@ -16,6 +16,8 @@ public final class Want {
     public String[] prey;
     /** Ores: dig a staircase down to where they are when none are in sight. */
     public boolean underground;
+    /** Made at a crafting grid (any recipe in the game, modded too): the item id; parts are gathered as needed. */
+    public int craft;
 
     private Want(String label) { this.label = label; }
 
@@ -86,6 +88,9 @@ public final class Want {
             case "gunpowder": case "sulphur": case "sulfur": return hunt("gunpowder", new String[]{"creeper"}, 289);
             case "slime": case "slimeball": case "slime ball": return hunt("slime balls", new String[]{"slime"}, 341);
         }
+        // an item made by a recipe (a bucket, copper cable, a BuildCraft gear): crafted, its parts gathered as needed
+        int made = inForItem ? 0 : Recipes.find(t);
+        if (made > 0 && (Recipes.isItem(made) || Recipes.craftable(made) && !Bots.key(made).contains("ore"))) { Want f = forItem(made); if (f != null) return f; }
         // anything else: blocks whose name has the word (modded ores included)
         String key = t.replace(" ", "");
         Want w = new Want(word);
@@ -100,11 +105,52 @@ public final class Want {
             int drop = b.getDroppedItemId(0, r);
             w.items.add(drop > 0 ? drop : id);
         }
-        if (w.mine.isEmpty()) return null;
+        if (w.mine.isEmpty()) { if (made > 0) return forItem(made); return null; }
         // prefer ores when the word names a material ("copper" -> copper ore, not copper blocks someone built)
         Set<Integer> ores = new HashSet<>();
         for (int id : w.mine) if (Bots.key(id).contains("ore")) ores.add(id);
         if (!ores.isEmpty()) { w.mine.retainAll(ores); w.underground = true; }
+        return w;
+    }
+
+    private static final String[] WORDS = {"wood", "cobblestone", "dirt", "sand", "gravel", "flint", "clay", "coal", "iron", "gold", "diamond",
+            "redstone", "lapis", "obsidian", "sugar cane", "cactus", "snowball", "glowstone", "netherrack", "soul sand", "pumpkin", "mushroom",
+            "flower", "sapling", "apple", "seed", "pork", "wool", "leather", "feather", "egg", "string", "bone", "gunpowder", "slime"};
+
+    /** How to get one item by id: a word it already knows, a block that drops it, the furnace, or a recipe. Null if no way. */
+    private static boolean inForItem;
+    static Want forItem(int id) {
+        if (id == 20) { Want g = w("glass", new int[]{12}, 20); g.smeltFrom = 12; g.smeltTo = 20; return g; }
+        inForItem = true;
+        try { for (String word : WORDS) { Want w = of(word); if (w != null && w.items.contains(id) && w.craft == 0) return w; } }
+        finally { inForItem = false; }
+        String name = Names.name(id);
+        Set<Integer> drop = Recipes.droppedBy(id);
+        if (!Bots.key(id).contains("ore")) drop.remove(Integer.valueOf(id)); // its own block put down somewhere (a torch, a chest): not a source
+        int in = Recipes.smeltInput(id);
+        Set<Integer> src = in > 0 && in != id ? Recipes.droppedBy(in) : new HashSet<>();
+        boolean dropOre = false, srcOre = false;
+        for (int m : drop) if (Bots.key(m).contains("ore")) dropOre = true;
+        for (int m : src) if (Bots.key(m).contains("ore")) srcOre = true;
+        // ores first (copper ore smelts into ingots, redstone ore drops dust), then the crafting grid, then anything else
+        if (srcOre) return smelted(name, id, in, src);
+        if (dropOre) return mined(name, id, drop);
+        if (Recipes.craftable(id)) { Want w = new Want(name); w.items.add(id); w.craft = id; return w; }
+        if (!src.isEmpty()) return smelted(name, id, in, src);
+        if (!drop.isEmpty()) return mined(name, id, drop);
+        return null;
+    }
+
+    private static Want mined(String name, int id, Set<Integer> from) {
+        Want w = new Want(name);
+        w.mine.addAll(from); w.items.add(id);
+        for (int m : from) if (Bots.key(m).contains("ore")) w.underground = true;
+        return w;
+    }
+
+    private static Want smelted(String name, int id, int in, Set<Integer> from) {
+        Want w = mined(name, id, from);
+        w.smeltFrom = in; w.smeltTo = id;
         return w;
     }
 }
