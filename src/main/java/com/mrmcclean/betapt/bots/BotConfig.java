@@ -26,6 +26,9 @@ public final class BotConfig {
     /** What a bot puts into a hut or house it has just built (Options > Video Settings > Bots...). */
     public static boolean houseDoor = true, houseTorches = true, houseBed = true, houseChest = true, houseFurnace = true;
     public static int maxBotsPerPlayer = 4;
+    /** Optional: bot towns (/bot town start), off until switched on; a new building plot every townDaysPerHouse days. */
+    public static boolean towns = false;
+    public static int townDaysPerHouse = 1;
     /** Language model: an Ollama (or OpenAI-style) server. Empty url = no model; the bots still work by rules. */
     public static String modelUrl = "http://127.0.0.1:11434";
     public static String model = "qwen3.5:9b";
@@ -49,6 +52,8 @@ public final class BotConfig {
         houseDoor = b(p, "house.door", houseDoor); houseTorches = b(p, "house.torches", houseTorches); houseBed = b(p, "house.bed", houseBed);
         houseChest = b(p, "house.chest", houseChest); houseFurnace = b(p, "house.furnace", houseFurnace);
         maxBotsPerPlayer = i(p, "maxBotsPerPlayer", maxBotsPerPlayer);
+        towns = b(p, "towns", towns);
+        townDaysPerHouse = i(p, "townDaysPerHouse", townDaysPerHouse);
         modelOn = b(p, "model.enabled", modelOn);
         modelUrl = p.getProperty("model.url", modelUrl).trim();
         model = p.getProperty("model.name", model).trim();
@@ -70,6 +75,8 @@ public final class BotConfig {
         p.setProperty("house.door", "" + houseDoor); p.setProperty("house.torches", "" + houseTorches); p.setProperty("house.bed", "" + houseBed);
         p.setProperty("house.chest", "" + houseChest); p.setProperty("house.furnace", "" + houseFurnace);
         p.setProperty("maxBotsPerPlayer", "" + maxBotsPerPlayer);
+        p.setProperty("towns", "" + towns);
+        p.setProperty("townDaysPerHouse", "" + townDaysPerHouse);
         p.setProperty("model.enabled", "" + modelOn);
         p.setProperty("model.url", modelUrl);
         p.setProperty("model.name", model);
