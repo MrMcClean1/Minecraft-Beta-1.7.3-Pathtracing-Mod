@@ -10,7 +10,16 @@ import org.spongepowered.asm.mixin.injection.callback.CallbackInfo;
 @Mixin(Minecraft.class)
 public class BotTestTickMixin {
     @Inject(method = "tick", at = @At("TAIL"))
-    private void classicbots$test(CallbackInfo ci) { if (BotTest.ON) BotTest.tick((Minecraft) (Object) this); }
+    private void classicbots$test(CallbackInfo ci) {
+        Minecraft mc = (Minecraft) (Object) this;
+        if (BotTest.ON) BotTest.tick(mc);
+        // the chat key in single player: Beta only opens chat in multiplayer (what's typed is shown, and the bots hear it)
+        boolean down = mc.world != null && !mc.world.isRemote && mc.currentScreen == null && org.lwjgl.input.Keyboard.isKeyDown(mc.options.chatKey.code);
+        if (down && !classicbots$chatDown) mc.setScreen(new net.minecraft.client.gui.screen.ChatScreen());
+        classicbots$chatDown = down;
+    }
+
+    private boolean classicbots$chatDown;
 
     /** A test runs behind other windows: Beta would pause single player (the game menu) the moment it loses focus, and the bots stand still. */
     @Inject(method = "pauseGame", at = @At("HEAD"), cancellable = true)
