@@ -38,6 +38,7 @@ public class GameRendererMixin {
     @Unique private static boolean betapt$denoiseHeld;
     @Unique private static boolean betapt$lookHeld;
     @org.spongepowered.asm.mixin.Unique private static boolean betapt$presetHeld;
+    @org.spongepowered.asm.mixin.Unique private static boolean betapt$photoHeld;
 
     /**
      * Autotest cost probe only ("old frame order"): draw the way M4/M5 did, cancelling Beta's
@@ -188,6 +189,17 @@ public class GameRendererMixin {
                     + (next == PathTracer.Preset.OFF ? " (Beta's renderer)" : ""));
         }
         betapt$presetHeld = f4;
+
+        // the photo key opens photo mode (when it is switched on in Effects > Photo, time-lapse...)
+        boolean photo = keysAllowed && Keyboard.isKeyDown(com.mrmcclean.betapt.config.BetaPTKeys.PHOTO.code);
+        if (photo && !betapt$photoHeld) {
+            if (!com.mrmcclean.betapt.render.PhotoMode.enabled) {
+                if (this.client.inGameHud != null) this.client.inGameHud.addChatMessage("Photo mode is off: Path Tracer > Effects... > Photo, time-lapse...");
+            } else if (PathTracer.INSTANCE.active() && PathTracer.INSTANCE.pathView() && this.client.world != null) {
+                this.client.setScreen(new com.mrmcclean.betapt.gui.PhotoScreen());
+            }
+        }
+        betapt$photoHeld = photo;
 
         AutoTest.afterWorld(this.client);
         com.mrmcclean.betapt.test.ModTest.afterWorld(this.client);
