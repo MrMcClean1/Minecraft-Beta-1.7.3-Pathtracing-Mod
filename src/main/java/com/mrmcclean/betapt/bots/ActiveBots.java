@@ -21,20 +21,31 @@ public final class ActiveBots {
     /** One bot for the list. */
     public static final class Line { public String name, status; public int health; public Entity entity; }
 
+    private static boolean warned;
+
     public static List<Line> list(World w) {
         List<Line> out = new ArrayList<>();
+        if (!PKG.contains("eebalance")) { // this mod's own bots: no reflection needed
+            for (BotEntity b : Bots.bots(w)) { Line l = new Line(); l.entity = b; l.name = b.botName(); l.health = b.health; l.status = b.brain.statusLine(); out.add(l); }
+            return out;
+        }
         try {
             for (Object o : (List<?>) cls("Bots").getMethod("bots", World.class).invoke(null, w)) {
                 Line l = new Line();
                 l.entity = (Entity) o;
                 l.name = (String) o.getClass().getMethod("botName").invoke(o);
-                l.health = o.getClass().getField("health").getInt(o);
+                l.health = ((net.minecraft.entity.LivingEntity) o).health; // a Minecraft field: its name is different at run time, so not by reflection
                 Object brain = o.getClass().getField("brain").get(o);
                 l.status = (String) brain.getClass().getMethod("statusLine").invoke(brain);
                 out.add(l);
             }
-        } catch (Throwable ignored) {}
+        } catch (Throwable t) { if (!warned) { warned = true; Bots.log("Bot list: couldn't read the modpack's bots: " + t); } }
         return out;
+    }
+
+    /** Is a bot test running (this mod's, or the modpack copy's)? */
+    public static boolean testRunning() {
+        try { return cls("BotTest").getField("ON").getBoolean(null); } catch (Throwable t) { return false; }
     }
 
     public static boolean flag(String field) {
