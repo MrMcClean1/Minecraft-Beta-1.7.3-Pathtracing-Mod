@@ -106,6 +106,7 @@ public final class Bots {
             if (!to.equals("all") && !b.botName().equals(to)) continue;
             if (to.equals("all") && !b.owner.equals(p.name) && !BotConfig.anyoneCommands) continue;
             boolean mayOrder = b.owner.equals(p.name) || BotConfig.anyoneCommands;
+            if (BotConfig.machineDoctor && MachineDoctor.asked(text)) { if (!to.equals("all")) b.brain.say(MachineDoctor.answer(p)); continue; }
             if (o.kind != Orders.Kind.NONE) {
                 if (mayOrder) b.brain.order(p, o, text);
                 else b.brain.say("Sorry, I only take orders from " + b.owner + ".");
@@ -141,6 +142,12 @@ public final class Bots {
                 if (w.isRemote) { tell(p, "Bots run on the server; this server doesn't have them."); return; }
                 w.spawnEntity(b);
                 b.brain.say("Hi " + p.name + "! Tell me what to do, like \"" + name + " follow me\" or \"" + name + " bring me 16 wood\".");
+                return;
+            }
+            case "doctor": { // optional machine help: /bot doctor on|off
+                String t = a.length > 1 ? a[1].toLowerCase(Locale.ROOT) : "";
+                if (t.equals("on") || t.equals("off")) { BotConfig.machineDoctor = t.equals("on"); BotConfig.save(); }
+                tell(p, "Machine help is " + (BotConfig.machineDoctor ? "on: look at a furnace and ask a bot \"why isn't this working?\"" : "off (/bot doctor on)") + ".");
                 return;
             }
             case "town": { // optional bot towns: /bot town on|off|start|stop, or the status
@@ -187,7 +194,7 @@ public final class Bots {
             case "anyone": BotConfig.anyoneCommands = flag(a, BotConfig.anyoneCommands); BotConfig.save(); tell(p, "Anyone may give bots orders: " + BotConfig.anyoneCommands); return;
             case "map": BotConfig.showOnMap = flag(a, BotConfig.showOnMap); BotConfig.save(); tell(p, "Bots on the minimap: " + BotConfig.showOnMap); return;
             default:
-                tell(p, "/bot on|off, spawn [name], list, remove <name>, tp <name>, model [name] [url] | model off|on, grief|chests|anyone|map on|off, town [on|off|start|stop]");
+                tell(p, "/bot on|off, spawn [name], list, remove <name>, tp <name>, model [name] [url] | model off|on, grief|chests|anyone|map on|off, town [on|off|start|stop], doctor [on|off]");
                 tell(p, "Talk to a bot by name: \"Ezra follow me\", \"Ezra bring me 16 iron\", \"Ezra set up a base here\",");
                 tell(p, "\"Ezra keep me stocked with 32 coal\", \"Ezra put things away\", \"bots guard\". Right-click a bot to give it what you hold.");
         }

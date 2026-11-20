@@ -29,6 +29,8 @@ public final class BotConfig {
     /** Optional: bot towns (/bot town start), off until switched on; a new building plot every townDaysPerHouse days. */
     public static boolean towns = false;
     public static int townDaysPerHouse = 1;
+    /** Optional: "why isn't my furnace working?" answered by the bot (/bot doctor on). */
+    public static boolean machineDoctor = false;
     /** Language model: an Ollama (or OpenAI-style) server. Empty url = no model; the bots still work by rules. */
     public static String modelUrl = "http://127.0.0.1:11434";
     public static String model = "qwen3.5:9b";
@@ -54,6 +56,7 @@ public final class BotConfig {
         maxBotsPerPlayer = i(p, "maxBotsPerPlayer", maxBotsPerPlayer);
         towns = b(p, "towns", towns);
         townDaysPerHouse = i(p, "townDaysPerHouse", townDaysPerHouse);
+        machineDoctor = b(p, "machineDoctor", machineDoctor);
         modelOn = b(p, "model.enabled", modelOn);
         modelUrl = p.getProperty("model.url", modelUrl).trim();
         model = p.getProperty("model.name", model).trim();
@@ -77,6 +80,7 @@ public final class BotConfig {
         p.setProperty("maxBotsPerPlayer", "" + maxBotsPerPlayer);
         p.setProperty("towns", "" + towns);
         p.setProperty("townDaysPerHouse", "" + townDaysPerHouse);
+        p.setProperty("machineDoctor", "" + machineDoctor);
         p.setProperty("model.enabled", "" + modelOn);
         p.setProperty("model.url", modelUrl);
         p.setProperty("model.name", model);
