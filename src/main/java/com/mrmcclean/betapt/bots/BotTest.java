@@ -22,14 +22,14 @@ public final class BotTest {
         try {
             java.io.File f = net.fabricmc.loader.api.FabricLoader.getInstance().getGameDir().resolve("classicbots-test").resolve("run").toFile();
             if (!f.isFile()) return false;
-            try { String w = new String(java.nio.file.Files.readAllBytes(f.toPath())); ONLY_CRAFT = w.contains("craft"); ONLY_TOWN = w.contains("town"); } catch (Throwable ignored) {}
+            try { String w = new String(java.nio.file.Files.readAllBytes(f.toPath())); ONLY_CRAFT = w.contains("craft"); ONLY_TOWN = w.contains("town"); ONLY_DOCTOR = w.contains("doctor"); } catch (Throwable ignored) {}
             return f.delete();
         } catch (Throwable t) { return false; }
     }
     /** "craft" in the run file: spawn, then straight to the crafting steps (a quick check of those). */
     private static boolean ONLY_CRAFT;
     /** "town" in the run file: spawn, then straight to the town steps. */
-    private static boolean ONLY_TOWN;
+    private static boolean ONLY_TOWN, ONLY_DOCTOR;
     private static int step, wait, passed, failed;
     private static BotEntity bot;
     private static long t0;
@@ -81,7 +81,7 @@ public final class BotTest {
             case 1: if (wait > 100) { mc.world.setTime(1000); say(p, "/bot on"); say(p, "/bot spawn Tess"); next(); } return;
             case 2:
                 for (BotEntity b : Bots.bots(mc.world)) if (b.botName().equals("Tess")) bot = b;
-                if (bot != null && bot.owner.equals(p.name) && bot.getDistance(p) < 5) { pass("spawn: Tess is next to " + p.name); if (ONLY_CRAFT) step = 28; if (ONLY_TOWN) step = 32; }
+                if (bot != null && bot.owner.equals(p.name) && bot.getDistance(p) < 5) { pass("spawn: Tess is next to " + p.name); if (ONLY_CRAFT) step = 28; if (ONLY_TOWN) step = 32; if (ONLY_DOCTOR) step = 42; }
                 else if (wait > 40) fail("spawn: no bot (" + Bots.bots(mc.world).size() + " bots)");
                 return;
             case 3: {
@@ -278,7 +278,32 @@ public final class BotTest {
             case 32: case 33: case 34: case 35: case 36: case 37: case 38: case 39: case 40: case 41:
                 town(mc, p);
                 return;
-            case 42: case 43: {
+            case 42: {
+                // machine help: a furnace two blocks in front of you with ore and no fuel
+                doctorWas = BotConfig.machineDoctor; BotConfig.machineDoctor = true;
+                int fx = (int) Math.floor(p.x), fz = (int) Math.floor(p.z) + 2, fy = (int) Math.floor(p.y - p.standingEyeHeight) + 1;
+                mc.world.setBlock(fx, fy - 1, fz, 1); mc.world.setBlock(fx, fy, fz, 61);
+                p.yaw = 0; p.pitch = 0;
+                BlockEntity be = mc.world.getBlockEntity(fx, fy, fz);
+                if (be instanceof Inventory) ((Inventory) be).setStack(0, new ItemStack(15, 4, 0));
+                furnace = new int[]{fx, fy, fz};
+                bot.brain.lastReport = "";
+                say(p, "Tess why isn't this furnace working?");
+                next();
+                return;
+            }
+            case 43:
+                if (bot.brain.lastReport.contains("no fuel")) { pass("machine help: \"" + bot.brain.lastReport + "\""); BlockEntity be = mc.world.getBlockEntity(furnace[0], furnace[1], furnace[2]); if (be instanceof Inventory) { ((Inventory) be).setStack(0, null); ((Inventory) be).setStack(1, new ItemStack(263, 4, 0)); } bot.brain.lastReport = ""; say(p, "Tess what's wrong with this furnace"); }
+                else if (wait > 200) { fail("machine help: \"" + bot.brain.lastReport + "\""); bot.brain.lastReport = ""; say(p, "Tess what's wrong with this furnace"); }
+                return;
+            case 44:
+                if (bot.brain.lastReport.contains("nothing in it to smelt")) { pass("machine help, empty furnace: \"" + bot.brain.lastReport + "\""); }
+                else if (wait > 200) fail("machine help, empty furnace: \"" + bot.brain.lastReport + "\"");
+                else return;
+                mc.world.setBlock(furnace[0], furnace[1], furnace[2], 0);
+                BotConfig.machineDoctor = doctorWas;
+                return;
+            case 45: case 46: {
                 // a pose for a picture of the skins (taken from outside the game): Tess 3 blocks in front, facing you,
                 // then the same from behind you in third person
                 bot.brain.mode = Brain.Mode.STAY;
@@ -287,12 +312,12 @@ public final class BotTest {
                 bot.setPositionAndAngles(bx, by + 0.1, bz, 180, 0);
                 bot.velocityX = bot.velocityZ = 0; bot.bodyYaw = 180;
                 p.yaw = 0; p.pitch = 10;
-                mc.options.thirdPerson = step == 43;
-                if (wait == 1) Bots.log("BOTTEST POSE " + (step == 42 ? "front" : "third person") + " (20 s)");
+                mc.options.thirdPerson = step == 46;
+                if (wait == 1) Bots.log("BOTTEST POSE " + (step == 45 ? "front" : "third person") + " (20 s)");
                 if (wait > 400) { mc.options.thirdPerson = false; next(); }
                 return;
             }
-            case 44:
+            case 47:
                 Bots.log("BOTTEST Done: " + passed + " passed, " + failed + " failed in " + (System.currentTimeMillis() - t0) / 1000 + " s (model " + Model.status + ")");
                 next();
                 TestQuiet.restore();
@@ -305,6 +330,13 @@ public final class BotTest {
     private static boolean townsWas;
     private static int maxWas, tcx, tcy, tcz;
     private static final String[] EXTRA = {"Ada", "Brock", "Cleo", "Dax"};
+
+    /** The street's ground, below and at the town's level, for the path check's report: "z:below/at". */
+    private static String streetIds(net.minecraft.world.World w) {
+        StringBuilder sb = new StringBuilder();
+        for (int z = 1; z <= 6; z++) sb.append(z == 1 ? "" : " ").append(-z).append(':').append(w.getBlockId(tcx, tcy - 1, tcz - z)).append('/').append(w.getBlockId(tcx, tcy, tcz - z)).append("^").append(w.getTopY(tcx, tcz - z));
+        return sb.toString();
+    }
 
     private static BotEntity byJob(net.minecraft.world.World w, Town.Job j) {
         for (BotEntity b : Bots.bots(w)) if (b.brain.town != null && b.brain.town.job == j) return b;
@@ -378,8 +410,10 @@ public final class BotTest {
             }
             case 37: {
                 BotEntity b = byJob(w, Town.Job.BUILDER);
-                if (b != null && Town.pathDone(w, b.brain.town, 0)) pass("town: a cobblestone path to the hut in " + wait / 20 + " s");
-                else if (wait > 20 * 180) fail("town: path not done; builder " + (b == null ? "none" : b.brain.statusLine() + " carrying " + b.brain.inventoryLine()));
+                int cob = 0;
+                for (int z = 1; z <= 6; z++) if (w.getBlockId(tcx, tcy - 1, tcz - z) == 4) cob++;
+                if (b != null && Town.pathDone(w, b.brain.town, 0) && cob >= 5) pass("town: a cobblestone path to the hut (" + cob + " of 6 street blocks) in " + wait / 20 + " s");
+                else if (wait > 20 * 180) fail("town: path not done (" + cob + " of 6 street blocks: " + streetIds(w) + "); builder " + (b == null ? "none" : b.brain.statusLine() + " carrying " + b.brain.inventoryLine()));
                 return;
             }
             case 38: {
@@ -397,7 +431,7 @@ public final class BotTest {
                     return;
                 }
                 if (g != null && b != null && g.brain.town.walk > 0 && Town.indoorsNow(b)) pass("town: at night the guard walks the street and the builder is indoors (" + wait / 20 + " s)");
-                else if (wait > 20 * 60) fail("town: night: guard " + (g == null ? "none" : g.brain.statusLine() + " walk " + g.brain.town.walk) + ", builder indoors " + (b != null && Town.indoorsNow(b)));
+                else if (wait > 20 * 60) fail("town: night: guard " + (g == null ? "none" : g.brain.statusLine() + " walk " + g.brain.town.walk) + ", builder indoors " + (b != null && Town.indoorsNow(b)) + (b == null ? "" : " (builder at " + (int) Math.floor(b.x) + " " + (int) Math.floor(b.y) + " " + (int) Math.floor(b.z) + ", hut built " + Town.built(w, b.brain.town, 0) + ", hut plot " + java.util.Arrays.toString(Town.plot(w, b.brain.town, 0)) + ")"));
                 return;
             }
             case 40: {
@@ -417,6 +451,8 @@ public final class BotTest {
         }
     }
 
+    private static boolean doctorWas;
+    private static int[] furnace;
     private static ZombieEntity zombie;
     private static Blueprint testPlan;
     private static int tpx, tpy, tpz, tpf, mineY, oresBefore, chestsBefore, modItem;

@@ -111,11 +111,12 @@ public final class Town {
         return true;
     }
 
-    /** A town's own blocks (buildings, paths, chest, field) inside its area: no bot breaks them. */
+    /** A town's own blocks (its buildings, street, chest and field) inside its area: no bot breaks them. */
     static boolean protects(int x, int y, int z, int id) {
         if (!BotConfig.towns || ALL.isEmpty()) return false;
-        if (id != 4 && id != 5 && id != 17 && id != 54 && id != 60 && id != 64 && id != 50) return false;
-        for (Data d : ALL.values()) { int dx = x - d.x, dz = z - d.z; if (Math.abs(dx) <= 12 && dz <= 14 && dz >= -130) return true; }
+        if (id != 4 && id != 5 && id != 17 && id != 54 && id != 60 && id != 64 && id != 50) return false; // the ground stays diggable (bots dig steps to get about)
+        // the strip from the field (south) to the last row of plots planned so far (north), 12 either side of the street
+        for (Data d : ALL.values()) { int dx = x - d.x, dz = z - d.z, rows = Math.max(1, (d.plots.size() + 1) / 2); if (Math.abs(dx) <= 12 && dz <= 14 && dz >= -(6 + rows * 10 + 4)) return true; }
         return false;
     }
 
@@ -166,13 +167,20 @@ public final class Town {
                 return false; // the brain's own farm timer runs the field
             case MINER:
                 if (b.count(4) >= 64) { br.startJob(Brain.Job.DEPOSIT); return true; }
-                br.want = Want.of("cobblestone"); br.wantCount = b.count(4) + 32; br.deliverToHome = true;
-                br.startJob(Brain.Job.GATHER);
-                return true;
+                return quarry(br, m, 32);
             case TRADER: return trader(br, m);
             case GUARD: return guard(br, m);
         }
         return false;
+    }
+
+    /** Stone for the town: at the quarry 32 blocks east of the centre, never under the town itself. */
+    private static boolean quarry(Brain br, Member m, int n) {
+        BotEntity b = br.b; World w = b.world;
+        if (flat(b, m.x + 32.5, m.z + 0.5) > 6) { b.walkTo(m.x + 32.5, w.getTopY(m.x + 32, m.z), m.z + 0.5, 4); return true; }
+        br.want = Want.of("cobblestone"); br.wantCount = b.count(4) + n; br.deliverToHome = true;
+        br.startJob(Brain.Job.GATHER);
+        return true;
     }
 
     static int trades;
@@ -206,8 +214,7 @@ public final class Town {
         for (int i = 0; i < n; i++) {
             if (pathDone(w, m, i)) continue;
             if (b.count(4) == 0 && takeFromMarket(br, m, new int[]{4}, 64) == 0) {
-                br.want = Want.of("cobblestone"); br.wantCount = 24; br.deliverToHome = true; br.startJob(Brain.Job.GATHER);
-                return true;
+                return quarry(br, m, 24);
             }
             for (int[] c : path(w, m, i)) {
                 int top = w.getTopY(c[0], c[1]) - 1, id = w.getBlockId(c[0], top, c[1]);
@@ -222,12 +229,8 @@ public final class Town {
                 return true;
             }
         }
-        // nothing to build: help the miner keep the market stocked (the job with the most use just now)
+        // nothing to build: put spare stone in the market, then wait for the next plot
         if (b.count(4) >= 64) { br.startJob(Brain.Job.DEPOSIT); return true; }
-        if (marketCount(w, br.findNear(new int[]{54}, m.x, m.y, m.z, 2, false), 4) < 128) {
-            br.want = Want.of("cobblestone"); br.wantCount = b.count(4) + 32; br.deliverToHome = true; br.startJob(Brain.Job.GATHER);
-            return true;
-        }
         idle(br, m);
         return true;
     }
