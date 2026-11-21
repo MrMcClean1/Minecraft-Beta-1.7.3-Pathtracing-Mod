@@ -198,6 +198,7 @@ public final class AutoTest {
 
     /** Called at the start of every game tick. */
     public static void onTick(Minecraft mc) {
+        WorldShots.tick(mc);
         if (!BetaPTConfig.autotest) return;
         long now = System.nanoTime();
         if (stage == Stage.MP_JOIN) {
@@ -242,6 +243,7 @@ public final class AutoTest {
 
     /** Called after the world has been drawn each frame (by either renderer), before the HUD. */
     public static void afterWorld(Minecraft mc) {
+        WorldShots.frame(mc);
         if (!BetaPTConfig.autotest || stage == Stage.DONE) return;
         PathTracer.INSTANCE.snapExposure = stage == Stage.SWEEP_PT || stage == Stage.LOOK_PT || stage == Stage.GALLERY_PT || stage == Stage.FLASH_PT || stage == Stage.FLASH_VK || stage == Stage.PBR_VK || stage == Stage.LAVA_NIGHT_VK || stage == Stage.HAND_TRACED_VK
                 || stage == Stage.DN_SETTLE || stage == Stage.DN_AFTER || stage == Stage.DN_SETTLED;
