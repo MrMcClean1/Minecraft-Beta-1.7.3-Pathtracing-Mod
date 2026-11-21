@@ -22,14 +22,14 @@ public final class BotTest {
         try {
             java.io.File f = net.fabricmc.loader.api.FabricLoader.getInstance().getGameDir().resolve("classicbots-test").resolve("run").toFile();
             if (!f.isFile()) return false;
-            try { String w = new String(java.nio.file.Files.readAllBytes(f.toPath())); ONLY_CRAFT = w.contains("craft"); ONLY_TOWN = w.contains("town"); ONLY_DOCTOR = w.contains("doctor"); } catch (Throwable ignored) {}
+            try { String w = new String(java.nio.file.Files.readAllBytes(f.toPath())); ONLY_CRAFT = w.contains("craft"); ONLY_TOWN = w.contains("town"); ONLY_DOCTOR = w.contains("doctor"); ONLY_NAV = w.contains("nav"); } catch (Throwable ignored) {}
             return f.delete();
         } catch (Throwable t) { return false; }
     }
     /** "craft" in the run file: spawn, then straight to the crafting steps (a quick check of those). */
     private static boolean ONLY_CRAFT;
     /** "town" in the run file: spawn, then straight to the town steps. */
-    private static boolean ONLY_TOWN, ONLY_DOCTOR;
+    private static boolean ONLY_TOWN, ONLY_DOCTOR, ONLY_NAV;
     private static int step, wait, passed, failed;
     private static BotEntity bot;
     private static long t0;
@@ -81,7 +81,7 @@ public final class BotTest {
             case 1: if (wait > 100) { mc.world.setTime(1000); say(p, "/bot on"); say(p, "/bot spawn Tess"); next(); } return;
             case 2:
                 for (BotEntity b : Bots.bots(mc.world)) if (b.botName().equals("Tess")) bot = b;
-                if (bot != null && bot.owner.equals(p.name) && bot.getDistance(p) < 5) { pass("spawn: Tess is next to " + p.name); if (ONLY_CRAFT) step = 28; if (ONLY_TOWN) step = 32; if (ONLY_DOCTOR) step = 42; }
+                if (bot != null && bot.owner.equals(p.name) && bot.getDistance(p) < 5) { pass("spawn: Tess is next to " + p.name); if (ONLY_CRAFT) step = 28; if (ONLY_TOWN) step = 32; if (ONLY_DOCTOR) step = 42; if (ONLY_NAV) step = 45; }
                 else if (wait > 40) fail("spawn: no bot (" + Bots.bots(mc.world).size() + " bots)");
                 return;
             case 3: {
@@ -303,21 +303,71 @@ public final class BotTest {
                 mc.world.setBlock(furnace[0], furnace[1], furnace[2], 0);
                 BotConfig.machineDoctor = doctorWas;
                 return;
-            case 45: case 46: {
+            case 45: {
+                // a navigation course beside you, along +x on a stone floor: a wall with a wooden door, a water channel
+                // two deep, a ledge one up then down again, and a stone wall with no way round (dig through it)
+                bot.brain.mode = Brain.Mode.STAY; bot.brain.job = Brain.Job.NONE;
+                int x0 = (int) Math.floor(p.x) + 4, z0 = (int) Math.floor(p.z), y0 = mc.world.getTopY(x0, z0);
+                for (int x = x0 - 1; x <= x0 + 22; x++) for (int z = z0 - 3; z <= z0 + 3; z++) {
+                    for (int y = y0 - 4; y < y0; y++) mc.world.setBlock(x, y, z, 1);
+                    for (int y = y0; y <= y0 + 5; y++) mc.world.setBlock(x, y, z, Math.abs(z - z0) == 3 && y <= y0 + 4 ? 1 : 0); // side walls: no way round
+                }
+                for (int z = z0 - 2; z <= z0 + 2; z++) for (int y = y0; y <= y0 + 2; y++) mc.world.setBlock(x0 + 4, y, z, 4); // wall with a door
+                mc.world.setBlock(x0 + 4, y0, z0, 64, 0); mc.world.setBlock(x0 + 4, y0 + 1, z0, 64, 8);
+                for (int x = x0 + 8; x <= x0 + 9; x++) for (int z = z0 - 2; z <= z0 + 2; z++) { mc.world.setBlock(x, y0 - 1, z, 9); mc.world.setBlock(x, y0 - 2, z, 9); } // water
+                for (int x = x0 + 13; x <= x0 + 15; x++) for (int z = z0 - 2; z <= z0 + 2; z++) mc.world.setBlock(x, y0, z, 1); // a ledge
+                for (int z = z0 - 2; z <= z0 + 2; z++) for (int y = y0; y <= y0 + 2; y++) mc.world.setBlock(x0 + 18, y, z, 1); // stone wall
+                bot.setPositionAndAngles(x0 + 0.5, y0 + 0.1, z0 + 0.5, 0, 0);
+                bot.add(new ItemStack(274, 1, 0));
+                p.setPosition(x0 + 21.5, y0 + p.standingEyeHeight + 0.1, z0 + 0.5);
+                Nav.resetStats(); courseStart = System.currentTimeMillis();
+                say(p, "Tess come here");
+                next();
+                return;
+            }
+            case 46: {
+                double d = bot.getDistance(p);
+                if (d < 4) pass("navigation course (door, water, ledge, dig through): across in " + (System.currentTimeMillis() - courseStart) / 1000 + " s, " + Nav.stats());
+                else if (wait > 20 * 90) fail("navigation course: still " + (int) d + " blocks away at " + (int) Math.floor(bot.x) + " " + (int) Math.floor(bot.y) + " " + (int) Math.floor(bot.z) + "; bot: " + bot.brain.statusLine() + ", " + Nav.stats());
+                else return;
+                // then a long walk over open country: you 60 blocks off on dry ground, "come here"
+                int[][] offs = {{60, 0}, {0, 60}, {-60, 0}, {0, -60}, {42, 42}, {-42, -42}, {42, -42}, {-42, 42}};
+                for (int[] o : offs) {
+                    int x = (int) Math.floor(p.x) + o[0], z = (int) Math.floor(p.z) + o[1], y = mc.world.getTopY(x, z);
+                    int below = mc.world.getBlockId(x, y - 1, z);
+                    if (below >= 8 && below <= 11 || below == 0) continue;
+                    p.setPosition(x + 0.5, y + p.standingEyeHeight + 0.1, z + 0.5);
+                    break;
+                }
+                Nav.resetStats(); courseStart = System.currentTimeMillis(); wait = 0;
+                return;
+            }
+            case 47:
+                if (wait == 60) say(p, "Tess come here"); // the chunks around you load first
+                if (wait <= 60) return;
+                if (bot.getDistance(p) < 4) pass("long walk (60 blocks over open country): " + (System.currentTimeMillis() - courseStart) / 1000 + " s, " + Nav.stats());
+                else if (wait > 20 * 60) fail("long walk: still " + (int) bot.getDistance(p) + " blocks away; bot: " + bot.brain.statusLine() + ", " + Nav.stats());
+                else return;
+                say(p, "Tess follow me");
+                return;
+            case 48: case 49: {
                 // a pose for a picture of the skins (taken from outside the game): Tess 3 blocks in front, facing you,
                 // then the same from behind you in third person
                 bot.brain.mode = Brain.Mode.STAY;
                 bot.brain.job = Brain.Job.NONE;
                 double bx = Math.floor(p.x) + 0.5, bz = Math.floor(p.z) + 3.5, by = mc.world.getTopY((int) Math.floor(bx), (int) Math.floor(bz));
-                bot.setPositionAndAngles(bx, by + 0.1, bz, 180, 0);
-                bot.velocityX = bot.velocityZ = 0; bot.bodyYaw = 180;
+                // put there once (and again only if it drifts), turned the short way: set every tick, it hovered 0.1 up
+                // and its yaw flipped between 180 and -180, which the game draws as a whole turn each time
+                if (Math.abs(bot.x - bx) + Math.abs(bot.z - bz) > 0.3 || bot.y < by - 0.5 || bot.y > by + 3) bot.setPositionAndAngles(bx, by + 0.1, bz, bot.yaw + BotEntity.wrap(180 - bot.yaw), 0);
+                bot.velocityX = bot.velocityZ = 0;
+                bot.face(p.x, p.y, p.z);
                 p.yaw = 0; p.pitch = 10;
-                mc.options.thirdPerson = step == 46;
-                if (wait == 1) Bots.log("BOTTEST POSE " + (step == 45 ? "front" : "third person") + " (20 s)");
+                mc.options.thirdPerson = step == 49;
+                if (wait == 1) Bots.log("BOTTEST POSE " + (step == 48 ? "front" : "third person") + " (20 s)");
                 if (wait > 400) { mc.options.thirdPerson = false; next(); }
                 return;
             }
-            case 47:
+            case 50:
                 Bots.log("BOTTEST Done: " + passed + " passed, " + failed + " failed in " + (System.currentTimeMillis() - t0) / 1000 + " s (model " + Model.status + ")");
                 next();
                 TestQuiet.restore();
@@ -454,6 +504,7 @@ public final class BotTest {
     private static boolean doctorWas;
     private static int[] furnace;
     private static ZombieEntity zombie;
+    private static long courseStart;
     private static Blueprint testPlan;
     private static int tpx, tpy, tpz, tpf, mineY, oresBefore, chestsBefore, modItem;
 }
