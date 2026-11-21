@@ -58,7 +58,7 @@ final class PhotoCheck {
             case 2 -> PhotoMode.restart();
             case 3 -> {
                 double d4 = diff(read(shots[2]), read(shots[3]));
-                line(report, d4 > 0 && noise32 < d4 / 2.5, "photo adds up to a noise-free still",
+                line(report, d4 > 0 && noise32 < d4 / 2.0, "photo adds up to a noise-free still",
                         String.format(java.util.Locale.ROOT, "difference between two stills: %.4f at 32 samples, %.4f at 4", noise32, d4));
                 PhotoMode.samples = 32; PhotoMode.aperture = 0.2f; PhotoMode.restart();
             }

@@ -31,7 +31,7 @@ import java.util.Arrays;
  * comparison, writes a report to .minecraft/betapt/, and quits.
  */
 public final class AutoTest {
-    enum Stage { WAIT_TITLE, LOADING, WARMUP, SAMPLE_PT, PROBE_PT, VK_PROBE, VK_LIVE, VK_BOUNCE2, RTX, RAW_PT, PHOTO, MARKER_PLACED, MARKER_RESTORED, PAN_PT, SWEEP_PT, LOOK_PT, SWITCH_VANILLA, SAMPLE_VANILLA, SWEEP_VANILLA, GALLERY_VANILLA, GALLERY_PT, FLASH_PT, FLASH_VK, PBR_VK, LAVA_NIGHT_VK, HAND_TRACED_VK, DN_SETTLE, DN_AFTER, DN_SETTLED, FALLBACK_GL, FLASH_VANILLA, MENU, MP_JOIN, MP_SETTLE, MP_LEAVE, DONE }
+    enum Stage { WAIT_TITLE, LOADING, WARMUP, SAMPLE_PT, PROBE_PT, VK_PROBE, VK_LIVE, VK_BOUNCE2, RTX, RAW_PT, PHOTO, TIMELAPSE, MARKER_PLACED, MARKER_RESTORED, PAN_PT, SWEEP_PT, LOOK_PT, SWITCH_VANILLA, SAMPLE_VANILLA, SWEEP_VANILLA, GALLERY_VANILLA, GALLERY_PT, FLASH_PT, FLASH_VK, PBR_VK, LAVA_NIGHT_VK, HAND_TRACED_VK, DN_SETTLE, DN_AFTER, DN_SETTLED, FALLBACK_GL, FLASH_VANILLA, MENU, MP_JOIN, MP_SETTLE, MP_LEAVE, DONE }
 
     // Times of day photographed in both renderers: Beta time 6000 is noon, 12000 sunset, 18000 midnight.
     static final long[] SWEEP_TIMES = {6000, 12000, 12800, 18000, 23300};
@@ -482,6 +482,12 @@ public final class AutoTest {
             case PHOTO -> {
                 keepLooking(mc);
                 if (PhotoCheck.frame(mc, report)) {
+                    TimeLapseCheck.start(mc, report); // then a short time-lapse from the same view
+                    next(Stage.TIMELAPSE, 0);
+                }
+            }
+            case TIMELAPSE -> {
+                if (TimeLapseCheck.frame(mc, report)) {
                     placeMarker(mc);
                     next(Stage.MARKER_PLACED, 1);
                     frameCountdown = 1; // the very next frame must already show it
