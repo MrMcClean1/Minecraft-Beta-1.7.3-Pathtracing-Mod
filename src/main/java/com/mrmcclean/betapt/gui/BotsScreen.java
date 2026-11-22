@@ -24,7 +24,11 @@ public class BotsScreen extends Screen {
         this.buttons.add(new ButtonWidget(4, right, top + 24, 150, 20, text(4)));
         this.buttons.add(new ButtonWidget(5, left, top + 48, 150, 20, text(5)));
         this.buttons.add(new ButtonWidget(6, right, top + 48, 150, 20, text(6)));
-        this.buttons.add(new ButtonWidget(200, this.width / 2 - 100, top + 96, 200, 20, "Done"));
+        // optional features, off until switched on here (or with /bot town|doctor|voice on)
+        this.buttons.add(new ButtonWidget(7, left, top + 96, 150, 20, text(7)));
+        this.buttons.add(new ButtonWidget(8, right, top + 96, 150, 20, text(8)));
+        this.buttons.add(new ButtonWidget(9, left, top + 120, 150, 20, text(9)));
+        this.buttons.add(new ButtonWidget(200, this.width / 2 - 100, top + 150, 200, 20, "Done"));
     }
 
     private static String onOff(boolean b) { return b ? "ON" : "OFF"; }
@@ -37,6 +41,9 @@ public class BotsScreen extends Screen {
             case 4 -> "Chests: " + onOff(ActiveBots.flag("houseChest"));
             case 5 -> "Furnaces: " + onOff(ActiveBots.flag("houseFurnace"));
             case 6 -> "Beds: " + onOff(ActiveBots.flag("houseBed"));
+            case 7 -> "Bot towns: " + onOff(ActiveBots.flag("towns"));
+            case 8 -> "Machine help: " + onOff(ActiveBots.flag("machineDoctor"));
+            case 9 -> "Voice chat (V): " + onOff(ActiveBots.flag("voiceChat"));
             default -> "";
         };
     }
@@ -50,6 +57,9 @@ public class BotsScreen extends Screen {
             case 4 -> ActiveBots.toggle("houseChest");
             case 5 -> ActiveBots.toggle("houseFurnace");
             case 6 -> ActiveBots.toggle("houseBed");
+            case 7 -> ActiveBots.toggle("towns");
+            case 8 -> ActiveBots.toggle("machineDoctor");
+            case 9 -> ActiveBots.toggle("voiceChat");
             case 200 -> { this.minecraft.setScreen(this.parent); return; }
             default -> { return; }
         }
@@ -62,6 +72,7 @@ public class BotsScreen extends Screen {
         int top = this.height / 6;
         if (top - 20 >= 2) this.drawCenteredTextWithShadow(this.textRenderer, "Bots", this.width / 2, top - 20, 0xFFFFFF);
         this.drawCenteredTextWithShadow(this.textRenderer, "What a bot puts into a hut or house it builds. Tab: hold it to see your bots.", this.width / 2, top + 76, 0xA0A0A0);
+        this.drawCenteredTextWithShadow(this.textRenderer, "Optional: towns (/bot town start), furnace help, voice chat (hold V).", this.width / 2, top + 84, 0xA0A0A0);
         super.render(mouseX, mouseY, delta);
     }
 }

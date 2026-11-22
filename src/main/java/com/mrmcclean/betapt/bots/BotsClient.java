@@ -15,6 +15,7 @@ final class BotsClient {
     static Minecraft mc() { return (Minecraft) net.fabricmc.loader.api.FabricLoader.getInstance().getGameInstance(); }
 
     static void show(String msg) {
+        VoiceChat.shown(msg);
         Minecraft mc = mc();
         if (mc != null && mc.inGameHud != null) mc.inGameHud.addChatMessage(msg);
     }
