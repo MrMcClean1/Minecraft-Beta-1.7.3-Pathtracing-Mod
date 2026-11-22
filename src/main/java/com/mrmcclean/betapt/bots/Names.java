@@ -9,6 +9,9 @@ import java.util.Locale;
 public final class Names {
     private Names() {}
 
+    /** Yaw counted as from Alpha on (0 faces +z); Classic 0.30's own Names has 180. */
+    static final double YAW_OFFSET = 0;
+
     /** A block's or item's translation key, lowercase, without tile./item. and .name. */
     static String key(int id) {
         String k = null;

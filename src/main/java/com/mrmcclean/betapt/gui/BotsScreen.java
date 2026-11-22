@@ -28,7 +28,11 @@ public class BotsScreen extends Screen {
         this.buttons.add(new ButtonWidget(7, left, top + 96, 150, 20, text(7)));
         this.buttons.add(new ButtonWidget(8, right, top + 96, 150, 20, text(8)));
         this.buttons.add(new ButtonWidget(9, left, top + 120, 150, 20, text(9)));
-        this.buttons.add(new ButtonWidget(200, this.width / 2 - 100, top + 150, 200, 20, "Done"));
+        this.buttons.add(new ButtonWidget(10, right, top + 120, 150, 20, text(10)));
+        this.buttons.add(new ButtonWidget(11, left, top + 144, 150, 20, text(11)));
+        this.buttons.add(new ButtonWidget(12, right, top + 144, 150, 20, text(12)));
+        this.buttons.add(new ButtonWidget(13, left, top + 168, 150, 20, text(13)));
+        this.buttons.add(new ButtonWidget(200, this.width / 2 - 100, top + 196, 200, 20, "Done"));
     }
 
     private static String onOff(boolean b) { return b ? "ON" : "OFF"; }
@@ -44,6 +48,10 @@ public class BotsScreen extends Screen {
             case 7 -> "Bot towns: " + onOff(ActiveBots.flag("towns"));
             case 8 -> "Machine help: " + onOff(ActiveBots.flag("machineDoctor"));
             case 9 -> "Voice chat (V): " + onOff(ActiveBots.flag("voiceChat"));
+            case 10 -> "Progression guide: " + onOff(ActiveBots.flag("progressionGuide"));
+            case 11 -> "Names over bots: " + onOff(ActiveBots.flag("nametags"));
+            case 12 -> "Bots (all of it): " + onOff(ActiveBots.flag("enabled"));
+            case 13 -> "Bot chat: " + ActiveBots.text("botChat");
             default -> "";
         };
     }
@@ -60,6 +68,10 @@ public class BotsScreen extends Screen {
             case 7 -> ActiveBots.toggle("towns");
             case 8 -> ActiveBots.toggle("machineDoctor");
             case 9 -> ActiveBots.toggle("voiceChat");
+            case 10 -> ActiveBots.toggle("progressionGuide");
+            case 11 -> ActiveBots.toggle("nametags");
+            case 12 -> ActiveBots.toggle("enabled");
+            case 13 -> { String c = ActiveBots.text("botChat"); ActiveBots.setText("botChat", c.equals("all") ? "replies" : c.equals("replies") ? "off" : "all"); }
             case 200 -> { this.minecraft.setScreen(this.parent); return; }
             default -> { return; }
         }
@@ -72,7 +84,7 @@ public class BotsScreen extends Screen {
         int top = this.height / 6;
         if (top - 20 >= 2) this.drawCenteredTextWithShadow(this.textRenderer, "Bots", this.width / 2, top - 20, 0xFFFFFF);
         this.drawCenteredTextWithShadow(this.textRenderer, "What a bot puts into a hut or house it builds. Tab: hold it to see your bots.", this.width / 2, top + 76, 0xA0A0A0);
-        this.drawCenteredTextWithShadow(this.textRenderer, "Optional: towns (/bot town start), furnace help, voice chat (hold V).", this.width / 2, top + 84, 0xA0A0A0);
+        this.drawCenteredTextWithShadow(this.textRenderer, "Towns (/bot town start) and the guide (\"what next?\") are on; furnace help and voice (hold V) are optional.", this.width / 2, top + 84, 0xA0A0A0);
         super.render(mouseX, mouseY, delta);
     }
 }
