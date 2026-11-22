@@ -496,6 +496,17 @@ void main() {
             float k = max(e0.r, max(e0.g, e0.b));
             if (k > 0.0) { glowAmt = clamp(k / 1.5, 0.0, 1.0); emit = h.albedo * uLavaGlow * glowAmt; }
         }
+        // a working machine's own faces glow (ModLights: a light in the light list on this block's cell)
+        if (h.ent == 0u && h.id >= 97u && uLightCount > 0) {
+            ivec3 hc = ivec3(floor(p - gn * 1e-3));
+            for (int k = 0; k < min(uLightCount, 32); k++) {
+                if (lights[k].w < 4095.5 || ivec3(floor(lights[k].xyz + 0.5)) != hc) continue;
+                vec3 e1 = emission(uint(lights[k].w));
+                glowAmt = max(glowAmt, clamp(max(e1.r, max(e1.g, e1.b)) / 8.0, 0.15, 0.5));
+                emit = max(emit, h.albedo * uLavaGlow * glowAmt);
+                break;
+            }
+        }
         vec3 direct = ((uDebugMask & 1) == 0 ? sunAndMoon(p, n, 256.0) : vec3(0.0))
                     + ((uDebugMask & 2) == 0 ? blockLights(p, n) : vec3(0.0));
 

@@ -33,11 +33,14 @@ public class EffectsScreen extends Screen {
         this.buttons.add(new ButtonWidget(10, this.width / 2 - 155, top + 120, 150, 20, text(10)));
         this.buttons.add(new ButtonWidget(11, this.width / 2 + 5, top + 120, 150, 20, text(11)));
         this.buttons.add(new ButtonWidget(13, this.width / 2 - 155, top + 144, 150, 20, "Photo, time-lapse..."));
+        this.buttons.add(new ButtonWidget(14, this.width / 2 + 5, top + 144, 150, 20, machineText()));
         this.buttons.add(new ButtonWidget(12, this.width / 2 + 5, top + 168, 150, 20, "NVIDIA RTX..."));
         this.buttons.add(new ButtonWidget(200, this.width / 2 - 155, top + 168, 150, 20, "Done"));
     }
 
     private static String onOff(boolean b) { return b ? "ON" : "OFF"; }
+    /** Machine light: the modpack's IC2 machines, BuildCraft engines and lava (nothing to light in plain Beta). */
+    private static String machineText() { return "Machine light: " + onOff(com.mrmcclean.betapt.render.ModLights.enabled); }
 
     private static String testText() {
         com.mrmcclean.betapt.config.BetaPTConfig.TestMode m = com.mrmcclean.betapt.config.BetaPTConfig.testMode();
@@ -103,6 +106,7 @@ public class EffectsScreen extends Screen {
             }
             case 12 -> { this.minecraft.setScreen(new RtxScreen(this)); return; }
             case 13 -> { this.minecraft.setScreen(new PhotoOptionsScreen(this)); return; }
+            case 14 -> { com.mrmcclean.betapt.render.ModLights.enabled = !com.mrmcclean.betapt.render.ModLights.enabled; com.mrmcclean.betapt.render.ModLights.reset(); b.text = machineText(); return; }
             case 200 -> { this.minecraft.setScreen(this.parent); return; }
             default -> { return; }
         }

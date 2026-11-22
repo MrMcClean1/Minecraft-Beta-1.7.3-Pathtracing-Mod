@@ -113,6 +113,7 @@ public final class PtSettings {
             com.mrmcclean.betapt.render.PhotoMode.samples = Math.max(1, Math.min(65536, Integer.parseInt(p.getProperty("photo.samples", Integer.toString(com.mrmcclean.betapt.render.PhotoMode.samples)).trim())));
             com.mrmcclean.betapt.render.PhotoMode.aperture = Math.max(0f, Math.min(com.mrmcclean.betapt.render.PhotoMode.MAX_APERTURE, Float.parseFloat(p.getProperty("photo.aperture", Float.toString(com.mrmcclean.betapt.render.PhotoMode.aperture)).trim())));
             com.mrmcclean.betapt.render.PhotoMode.sunTime = Math.max(-1, Math.min(23999, Integer.parseInt(p.getProperty("photo.sunTime", Integer.toString(com.mrmcclean.betapt.render.PhotoMode.sunTime)).trim())));
+            com.mrmcclean.betapt.render.ModLights.enabled = Boolean.parseBoolean(p.getProperty("fx.machineLight", Boolean.toString(com.mrmcclean.betapt.render.ModLights.enabled)).trim());
             // time-lapse (same page)
             com.mrmcclean.betapt.render.TimeLapse.enabled = Boolean.parseBoolean(p.getProperty("timelapse.enabled", Boolean.toString(com.mrmcclean.betapt.render.TimeLapse.enabled)).trim());
             com.mrmcclean.betapt.render.TimeLapse.frames = Math.max(2, Math.min(100000, Integer.parseInt(p.getProperty("timelapse.frames", Integer.toString(com.mrmcclean.betapt.render.TimeLapse.frames)).trim())));
@@ -165,6 +166,7 @@ public final class PtSettings {
         p.setProperty("photo.samples", Integer.toString(com.mrmcclean.betapt.render.PhotoMode.samples));
         p.setProperty("photo.aperture", Float.toString(com.mrmcclean.betapt.render.PhotoMode.aperture));
         p.setProperty("photo.sunTime", Integer.toString(com.mrmcclean.betapt.render.PhotoMode.sunTime));
+        p.setProperty("fx.machineLight", Boolean.toString(com.mrmcclean.betapt.render.ModLights.enabled));
         p.setProperty("timelapse.enabled", Boolean.toString(com.mrmcclean.betapt.render.TimeLapse.enabled));
         p.setProperty("timelapse.frames", Integer.toString(com.mrmcclean.betapt.render.TimeLapse.frames));
         p.setProperty("timelapse.fps", Integer.toString(com.mrmcclean.betapt.render.TimeLapse.fps));

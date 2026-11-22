@@ -875,7 +875,7 @@ public final class PathTracer {
             stages.begin();
             // 1. trace into the HDR image
             setupScene(mc, cam, tickDelta, pathProgram);
-            voxels.gatherLights((int) Math.floor(cam.x), (int) Math.floor(cam.y), (int) Math.floor(cam.z), heldLightList(mc, cam, tickDelta));
+            voxels.gatherLights((int) Math.floor(cam.x), (int) Math.floor(cam.y), (int) Math.floor(cam.z), concat(heldLightList(mc, cam, tickDelta), ModLights.lights(mc, cam)));
             readHandProbe();
             uni1f(pathProgram, "uLavaGlow", lavaGlow);
             uni1i(pathProgram, "uReflections", reflections);
@@ -1268,6 +1268,12 @@ public final class PathTracer {
         for (int i = 0; i < f.length; i++) f[i] = out.get(i);
         lastHeldLights = f.length / 4;
         return f;
+    }
+    private static float[] concat(float[] a, float[] b) {
+        if (b.length == 0) return a;
+        float[] r = java.util.Arrays.copyOf(a, a.length + b.length);
+        System.arraycopy(b, 0, r, a.length, b.length);
+        return r;
     }
     /** How many held or dropped light sources last frame's light list had (for the tests). */
     public int lastHeldLights;

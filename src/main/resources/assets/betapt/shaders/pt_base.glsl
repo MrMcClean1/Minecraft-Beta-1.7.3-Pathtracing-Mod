@@ -29,6 +29,17 @@ vec3 modColour(uint id) { return vec3(0.0); }
 #endif
 
 vec3 emission(uint id) {
+    // machine light (ModLights: 4096 + kind): what a mod machine gives off while it works
+    if (id >= 4096u) {
+        uint k = id - 4096u;
+        if (k == 0u) return vec3(1.0, 0.62, 0.30) * 2.0;  // IC2 machine running
+        if (k == 1u) return vec3(0.35, 0.55, 1.0) * 1.2;  // engine: blue (cool)
+        if (k == 2u) return vec3(0.40, 1.0, 0.45) * 1.6;  // green
+        if (k == 3u) return vec3(1.0, 0.85, 0.30) * 2.2;  // yellow
+        if (k == 4u) return vec3(1.0, 0.25, 0.08) * 3.0;  // red
+        if (k == 5u) return vec3(1.0, 0.15, 0.05) * 4.0;  // overheating
+        return vec3(1.0, 0.45, 0.12) * 4.0;               // lava in a tank or pipe
+    }
     if (id >= 97u) {
         float l = modLum(id);
         if (l <= 0.0) return vec3(0.0);
