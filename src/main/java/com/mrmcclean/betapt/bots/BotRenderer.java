@@ -8,8 +8,11 @@ import net.minecraft.entity.LivingEntity;
 public class BotRenderer extends UndeadEntityRenderer {
     public BotRenderer() { super(new BipedEntityModel(), 0.5F); }
 
+    /** Names drawn so far (the bot test checks the switch with it). */
+    public static int tagsDrawn;
+
     @Override
     protected void renderNameTag(LivingEntity e, double x, double y, double z) {
-        if (e instanceof BotEntity) this.renderNameTag(e, ((BotEntity) e).botName(), x, y, z, 64);
+        if (e instanceof BotEntity && BotConfig.nametags) { this.renderNameTag(e, ((BotEntity) e).botName(), x, y, z, 64); tagsDrawn++; } // nametags=true by default
     }
 }

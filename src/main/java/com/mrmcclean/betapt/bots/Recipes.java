@@ -64,7 +64,10 @@ public final class Recipes {
             m.computeIfAbsent(r.out, k -> new ArrayList<>()).add(r);
         }
         // plain recipes first: all-vanilla parts, then the fewest kinds of part (a chest from planks, not from a modded chest)
-        for (List<R> l : m.values()) l.sort(Comparator.comparingInt((R r) -> { int mod = 0; for (int[] n : r.needs) if (!vanilla(n[0])) mod++; return mod; }).thenComparingInt(r -> r.needs.size()));
+        // and never raw ore first (a mod's recycling recipe made a wooden pickaxe from redstone ore); then the fewest parts per item (a furnace from 8 cobblestone, not from sugar)
+        for (List<R> l : m.values()) l.sort(Comparator.comparingInt((R r) -> { int ore = 0; for (int[] n : r.needs) if (n[0] == 14 || n[0] == 15 || n[0] == 16 || n[0] == 21 || n[0] == 56 || n[0] == 73 || n[0] == 74) ore++; return ore; })
+                .thenComparingInt((R r) -> { int mod = 0; for (int[] n : r.needs) if (!vanilla(n[0])) mod++; return mod; }).thenComparingInt(r -> r.needs.size())
+                .thenComparingDouble(r -> { int n = 0; for (int[] x : r.needs) n += x[2]; return n / (double) Math.max(1, r.outCount); }));
         byOutput = m;
         return m;
     }
@@ -205,6 +208,8 @@ public final class Recipes {
     private static int[] missing(BotEntity b, int id, int dmg, int count, int depth, Set<Integer> visiting) {
         int short_ = count - have(b, id, dmg);
         if (short_ <= 0) return null;
+        // a part it can go and get as it is (mined, chopped, smelted) is got, not made: a mod's recipe made cobblestone from sugar
+        if (depth > 0) { Want direct = Want.forItem(id); if (direct != null && direct.craft == 0) return new int[]{id, short_}; }
         List<R> rs = all().get(id);
         if (rs == null || depth > 5 || !visiting.add(id)) return Want.forItem(id) != null ? new int[]{id, short_} : null;
         try {

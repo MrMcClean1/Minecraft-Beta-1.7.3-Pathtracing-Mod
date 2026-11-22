@@ -52,6 +52,16 @@ public final class ActiveBots {
         try { return cls("BotConfig").getField(field).getBoolean(null); } catch (Throwable t) { return true; }
     }
 
+    /** A text setting of whichever bots run (botChat), or "" if there's none. */
+    public static String text(String field) {
+        try { return String.valueOf(cls("BotConfig").getField(field).get(null)); } catch (Throwable t) { return ""; }
+    }
+
+    /** Sets a text setting and saves. */
+    public static void setText(String field, String value) {
+        try { Class<?> c = cls("BotConfig"); c.getField(field).set(null, value); c.getMethod("save").invoke(null); } catch (Throwable ignored) {}
+    }
+
     public static void toggle(String field) {
         try {
             Class<?> c = cls("BotConfig");
