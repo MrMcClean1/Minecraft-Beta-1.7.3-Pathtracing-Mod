@@ -110,6 +110,10 @@ public final class ModTest {
             mc.player.velocityX = mc.player.velocityZ = 0;
             return;
         }
+        // single player: the test's player can't die (a mob, a fall, lava placed near it); never in multiplayer, whose
+        // faction checks need the hits to land
+        mc.player.health = Math.max(mc.player.health, 20);
+        mc.player.fireTicks = 0;
         mc.player.setPositionAndAngles(lockX, lockY, lockZ, lockYaw, lockPitch);
         mc.player.prevX = mc.player.lastTickX = lockX;
         mc.player.prevY = mc.player.lastTickY = lockY;
@@ -183,6 +187,7 @@ public final class ModTest {
 
     private static void start(Minecraft mc) {
         state = State.RUNNING;
+        com.mrmcclean.betapt.bots.TestQuiet.mute(mc.options); // muted while it runs, put back at the end
         handOverReported = false;
         testStart = System.nanoTime();
         try {
@@ -322,6 +327,8 @@ public final class ModTest {
         if (part("skin")) steps.add(m -> inline(m, ModTest::skinStart)); // a 64 x 64 player skin, Beta's renderer and traced
         if (part("skin")) steps.add(m -> mark("skin"));
         if (part("hand")) steps.add(m -> mark("hand"));
+        if (part("machines")) steps.add(m -> inline(m, ModTest::machinesStart)); // machine light: IC2, BuildCraft engines and lava
+        if (part("machines")) steps.add(m -> mark("machine light"));
         if (part("crack")) steps.add(m -> inline(m, ModTest::crackStart)); // the crack on a block being broken (IndustrialCraft's copper ore)
         if (part("crack")) steps.add(m -> mark("crack"));
         if (part("mobs")) steps.add(m -> inline(m, ModTest::mobsStart)); // the mods' creatures, traced
@@ -1218,6 +1225,139 @@ public final class ModTest {
      * is shot with the tracer off, on (OpenGL) and on (Vulkan), unbroken and broken. Garbage shows as pixels of
      * the placeholder purple; the crack itself as more dark pixels than the unbroken block.
      */
+    /**
+     * Machine light (Effects > Machine light): at midnight, a burning IndustrialCraft iron furnace, a BuildCraft redstone
+     * engine powered by a redstone torch under it and a BuildCraft tank full of lava. Checks the scan finds each and the
+     * scene gets lighter (the tracer's own average before exposure) with the switch on. Skipped without those mods.
+     */
+    private static void machinesStart(Minecraft mc) {
+        report.append("\nMachine light (running IC2 machines, BuildCraft engines, lava in tanks)\n");
+        PathTracer pt = PathTracer.INSTANCE;
+        clearPage(mc);
+        fxUndo.clear();
+        final int y = baseY, x0 = baseX + 2, z0 = baseZ + 4;
+        // find the blocks by what they make: place each modded block and meta at a spare spot and look at its block entity
+        int[] furnace = null, engine = null, tank = null;
+        int px = baseX - 4, pz = baseZ - 4;
+        java.util.Set<String> ic2 = new java.util.TreeSet<>();
+        for (int id = VANILLA_BLOCKS; id < Block.BLOCKS.length && (furnace == null || engine == null || tank == null); id++) {
+            if (Block.BLOCKS[id] == null) continue;
+            for (int meta = 0; meta < 16; meta++) {
+                String cn;
+                try {
+                    mc.world.setBlock(px, y, pz, id, meta);
+                    Object be = mc.world.getBlockEntity(px, y, pz);
+                    cn = be == null ? "" : be.getClass().getName();
+                } catch (Throwable t) { cn = ""; }
+                if (cn.startsWith("ic2.")) ic2.add(cn.substring(4) + "=" + id + ":" + meta);
+                // placed directly (not from an item) IC2's machine blocks get its base block entity; its active flag is what lights
+                if (furnace == null && (cn.equals("ic2.TileEntityIronFurnace") || cn.equals("ic2.TileEntityBlock"))) furnace = new int[]{id, meta};
+                if (engine == null && cn.contains("buildcraft") && cn.contains("RedstoneEngine")) engine = new int[]{id, meta};
+                if (tank == null && cn.contains("buildcraft") && cn.contains("TankBlockEntity")) tank = new int[]{id, meta};
+                if (cn.isEmpty() && meta == 0) break; // no block entity: the other metas won't have one either
+            }
+        }
+        try { mc.world.setBlock(px, y, pz, 0); } catch (Throwable ignored) {}
+        if (furnace == null && engine == null && tank == null) { report.append("  (no IndustrialCraft or BuildCraft here: skipped)\n"); return; }
+        report.append("  ").append(furnace != null ? "PASS" : "FAIL").append(" IndustrialCraft machine found (IC2 block entities met: ").append(ic2.size()).append(")\n");
+        report.append("  ").append(engine != null ? "PASS" : "FAIL").append(" BuildCraft redstone engine found\n");
+        report.append("  ").append(tank != null ? "PASS" : "FAIL").append(" BuildCraft tank found\n");
+        final boolean savedOn = com.mrmcclean.betapt.render.ModLights.enabled;
+        final long savedHold = holdTime;
+        // an empty hand: the held block, drawn big in front of the camera, covered the floor being measured
+        final int slot = mc.player.inventory.selectedSlot;
+        final ItemStack held = mc.player.inventory.main[slot];
+        mc.player.inventory.main[slot] = null;
+        final int[] f = furnace, e = engine, t = tank;
+        holdTime = holdTime - holdTime % 24000 + 18000; // midnight
+        com.mrmcclean.betapt.render.ModLights.enabled = false;
+        if (f != null) fxSet(mc, x0 - 2, y, z0, f[0], f[1]);
+        if (e != null) { fxSet(mc, x0, y - 2, z0, 1, 0); fxSet(mc, x0, y - 1, z0, 76, 5); fxSet(mc, x0, y, z0, e[0], e[1]); } // stone, lit redstone torch, engine
+        if (t != null) fxSet(mc, x0 + 2, y, z0, t[0], t[1]);
+        look(mc, x0 + 0.5, y + 1.62, z0 - 4.5, 0f, 15f);
+        final double[] off = new double[1];
+        steps.add(m -> {
+            try { // the machine runs: fuel straight into a furnace, as coal would give; IC2's base machine: its active flag
+                Object be = m.world.getBlockEntity(x0 - 2, y, z0);
+                if (be != null) {
+                    try { be.getClass().getField("fuel").setInt(be, 20000); be.getClass().getField("maxFuel").setInt(be, 20000); } catch (NoSuchFieldException ignored) {}
+                    be.getClass().getField("active").setBoolean(be, true);
+                }
+            } catch (Throwable ex) { report.append("  (couldn't start the IC2 machine: ").append(ex).append(")\n"); }
+            try { // the tank: lava, as a bucket would fill it
+                Object be = m.world.getBlockEntity(x0 + 2, y, z0);
+                Class<?> fl = Class.forName("net.danygames2014.nyalib.fluid.Fluids", true, be.getClass().getClassLoader());
+                Object lava = fl.getField("LAVA").get(null);
+                Class<?> stack = Class.forName("net.danygames2014.nyalib.fluid.FluidStack", true, be.getClass().getClassLoader());
+                Class<?> fluid = Class.forName("net.danygames2014.nyalib.fluid.Fluid", true, be.getClass().getClassLoader());
+                be.getClass().getField("fluid").set(be, stack.getConstructor(fluid, int.class).newInstance(lava, 16000));
+            } catch (Throwable ex) { report.append("  (couldn't fill the tank: ").append(ex).append(")\n"); }
+            wait = 120;
+        });
+        steps.add(m -> { clearMobsNear(m, x0, y, z0); wait = 20; }); // the night's animals mustn't walk in front of the camera
+        steps.add(m -> { int[] shotOff = grab(m); off[0] = floorLight(m, shotOff, x0, y, z0); save(shotOff, m.displayWidth, m.displayHeight, "machine-light-off"); com.mrmcclean.betapt.render.ModLights.enabled = true; wait = 150; });
+        steps.add(m -> { clearMobsNear(m, x0, y, z0); wait = 20; });
+        steps.add(m -> {
+            int[] shot = grab(m);
+            double on = floorLight(m, shot, x0, y, z0);
+            save(shot, m.displayWidth, m.displayHeight, "machine-light-on");
+            int[] c = com.mrmcclean.betapt.render.ModLights.counts;
+            StringBuilder dg = new StringBuilder("  Machine light details:");
+            for (int[] q : new int[][]{{x0 - 2, y, z0}, {x0, y, z0}, {x0 + 2, y, z0}}) {
+                Object be = m.world.getBlockEntity(q[0], q[1], q[2]);
+                dg.append(" [").append(be == null ? "none" : be.getClass().getSimpleName());
+                if (be != null) {
+                    for (String mn : new String[]{"isPumping", "getEnergyStage", "isBurning"}) try { dg.append(' ').append(mn).append('=').append(be.getClass().getMethod(mn).invoke(be)); } catch (Throwable ignored) {}
+                    for (String fn : new String[]{"active", "fuel", "isRedstonePowered", "fluid"}) try {
+                        Object v = be.getClass().getField(fn).get(be);
+                        dg.append(' ').append(fn).append('=').append(v);
+                        if (v != null && fn.equals("fluid")) try { Object fl = v.getClass().getField("fluid").get(v); dg.append(" (").append(fl).append(", ").append(fl == null ? "" : fl.getClass().getName()).append(')'); } catch (Throwable ignored) {}
+                    } catch (Throwable ignored) {}
+                    dg.append(" powered=").append(m.world.isPowered(q[0], q[1], q[2]));
+                }
+                dg.append(']');
+            }
+            report.append(dg).append('\n');
+            report.append(String.format(Locale.ROOT, "  Machine lights found: %d IC2 running, %d engines, %d holding lava (%d block entities near)%n",
+                    c[0], c[1] + c[2] + c[3] + c[4] + c[5], c[6], com.mrmcclean.betapt.render.ModLights.lastSeen));
+            if (f != null) report.append("  ").append(c[0] >= 1 ? "PASS" : "FAIL").append(" a running IC2 machine gives light\n");
+            if (e != null) report.append("  ").append(c[1] + c[2] + c[3] + c[4] + c[5] >= 1 ? "PASS" : "FAIL").append(" a powered BuildCraft engine gives light\n");
+            if (t != null) report.append("  ").append(c[6] >= 1 ? "PASS" : "FAIL").append(" lava in a BuildCraft tank gives light\n");
+            report.append("  ").append(on > off[0] * 1.3 && on > 0 ? "PASS" : "FAIL").append(String.format(Locale.ROOT,
+                    " machine light lights the floor in front of the machines: brightness off %.1f, on %.1f (machine-light-off/on.png)%n", off[0], on));
+            com.mrmcclean.betapt.render.ModLights.enabled = savedOn;
+            for (int i = fxUndo.size() - 1; i >= 0; i--) { int[] u = fxUndo.get(i); m.world.setBlock(u[0], u[1], u[2], u[3], u[4]); }
+            fxUndo.clear();
+            holdTime = savedHold;
+            m.player.inventory.main[slot] = held;
+        });
+    }
+
+    /** Every living thing but the player within 16 blocks of this spot, gone (they walked in front of the camera). */
+    private static void clearMobsNear(Minecraft mc, int x, int y, int z) {
+        for (Object o : new ArrayList<Object>(mc.world.entities))
+            if (o instanceof net.minecraft.entity.LivingEntity && o != mc.player) {
+                net.minecraft.entity.Entity e = (net.minecraft.entity.Entity) o;
+                if (Math.abs(e.x - x) < 16 && Math.abs(e.y - y) < 16 && Math.abs(e.z - z) < 16) e.markDead();
+            }
+    }
+
+    /** Mean brightness (0..255) of the floor just in front of the three machine spots in this picture (open night sky around). */
+    private static double floorLight(Minecraft mc, int[] px, int x0, int y, int z0) {
+        int w = mc.displayWidth, h = mc.displayHeight;
+        double sum = 0; int n = 0;
+        for (int dx = -2; dx <= 2; dx += 2) {
+            int[] c = project(mc, x0 + dx + 0.5, y, z0 - 0.5); // the top of the floor block one step toward the camera
+            if (c == null) continue;
+            for (int yy = Math.max(0, c[1] - 10); yy <= Math.min(h - 1, c[1] + 10); yy++)
+                for (int xx = Math.max(0, c[0] - 10); xx <= Math.min(w - 1, c[0] + 10); xx++) {
+                    int v = px[yy * w + xx]; // grab() has already turned the rows top-down
+                    sum += 0.2126 * (v >> 16 & 255) + 0.7152 * (v >> 8 & 255) + 0.0722 * (v & 255); n++;
+                }
+        }
+        return n == 0 ? 0 : sum / n;
+    }
+
     private static void crackStart(Minecraft mc) {
         report.append("\nBreaking a block (the crack Beta draws over it, 70% broken)\n");
         PathTracer pt = PathTracer.INSTANCE;
@@ -2364,6 +2504,7 @@ public final class ModTest {
     private static void finish(Minecraft mc) {
         layout.clear();
         state = State.DONE;
+        com.mrmcclean.betapt.bots.TestQuiet.restore();
         if (BetaPTConfig.modtestOnce) BetaPTConfig.setTestMode(BetaPTConfig.TestMode.OFF); // a menu-started test runs once
         restoreLook();
         if (mc.currentScreen != null) mc.setScreen(null);
