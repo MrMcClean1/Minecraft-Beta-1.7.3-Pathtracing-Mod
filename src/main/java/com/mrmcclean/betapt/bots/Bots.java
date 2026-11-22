@@ -144,6 +144,12 @@ public final class Bots {
                 b.brain.say("Hi " + p.name + "! Tell me what to do, like \"" + name + " follow me\" or \"" + name + " bring me 16 wood\".");
                 return;
             }
+            case "voice": { // optional voice chat: /bot voice on|off
+                String t = a.length > 1 ? a[1].toLowerCase(Locale.ROOT) : "";
+                if (t.equals("on") || t.equals("off")) { BotConfig.voiceChat = t.equals("on"); BotConfig.save(); }
+                tell(p, BotConfig.voiceChat ? Voice.describe(VoiceChat.gameDir) : "Voice chat is off (/bot voice on).");
+                return;
+            }
             case "doctor": { // optional machine help: /bot doctor on|off
                 String t = a.length > 1 ? a[1].toLowerCase(Locale.ROOT) : "";
                 if (t.equals("on") || t.equals("off")) { BotConfig.machineDoctor = t.equals("on"); BotConfig.save(); }
@@ -194,7 +200,7 @@ public final class Bots {
             case "anyone": BotConfig.anyoneCommands = flag(a, BotConfig.anyoneCommands); BotConfig.save(); tell(p, "Anyone may give bots orders: " + BotConfig.anyoneCommands); return;
             case "map": BotConfig.showOnMap = flag(a, BotConfig.showOnMap); BotConfig.save(); tell(p, "Bots on the minimap: " + BotConfig.showOnMap); return;
             default:
-                tell(p, "/bot on|off, spawn [name], list, remove <name>, tp <name>, model [name] [url] | model off|on, grief|chests|anyone|map on|off, town [on|off|start|stop], doctor [on|off]");
+                tell(p, "/bot on|off, spawn [name], list, remove <name>, tp <name>, model [name] [url] | model off|on, grief|chests|anyone|map on|off, town [on|off|start|stop], doctor [on|off], voice [on|off]");
                 tell(p, "Talk to a bot by name: \"Ezra follow me\", \"Ezra bring me 16 iron\", \"Ezra set up a base here\",");
                 tell(p, "\"Ezra keep me stocked with 32 coal\", \"Ezra put things away\", \"bots guard\". Right-click a bot to give it what you hold.");
         }
