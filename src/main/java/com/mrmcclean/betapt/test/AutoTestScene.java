@@ -128,6 +128,17 @@ final class AutoTestScene {
      * blocks it never recorded, so every run quietly dug a hole near spawn (and changed the
      * benchmark scene). In open air everything it touches is air, so the undo is exact.
      */
+    /** Writes two lines on the sign at x, y, z (the sign's String[] of four lines). */
+    private static void signText(Minecraft mc, int x, int y, int z, String a, String b) {
+        Object be = mc.world.getBlockEntity(x, y, z);
+        if (be == null) return;
+        for (java.lang.reflect.Field f : be.getClass().getDeclaredFields())
+            if (f.getType() == String[].class) {
+                try { f.setAccessible(true); String[] t = (String[]) f.get(be); t[0] = a; t[1] = b; } catch (Exception ignored) {}
+                return;
+            }
+    }
+
     static void buildGallery(Minecraft mc) {
         double fx = -Math.sin(Math.toRadians(camYaw)), fz = Math.cos(Math.toRadians(camYaw));
         int ax, az; // forward, snapped to the nearest axis
@@ -157,6 +168,7 @@ final class AutoTestScene {
         int wallMeta = ax == -1 ? 1 : ax == 1 ? 2 : az == -1 ? 3 : 4;   // support is "forward" of the item
         int ladderMeta = ax == -1 ? 5 : ax == 1 ? 4 : az == -1 ? 3 : 2;
         int y1 = gy + 1;
+        int signRot = az == 1 ? 8 : az == -1 ? 0 : ax == 1 ? 4 : 12;   // standing sign, text toward the camera
         int[][] items = {
                 // dist, col, id, meta
                 {4, -4, 67, 0}, {4, -3, 67, 1}, {4, -2, 67, 2}, {4, -1, 67, 3},  // cobblestone stairs, 4 directions
@@ -168,6 +180,7 @@ final class AutoTestScene {
                 {8, -4, 33, 1 | 8},                                                 // piston, extended upward
                 {6, 1, 69, 5 | 8},                                                  // floor lever, switched on
                 {8, 5, 1, 0}, {7, 5, 69, wallMeta},                                 // lever on a wall
+                {6, -1, 63, signRot}, {8, 0, 1, 0}, {7, 0, 68, ladderMeta},         // signs: standing, and on a stone post
         };
         for (int[] it : items) put.accept(new int[]{X.applyAsInt(it[0], it[1]), y1, Z.applyAsInt(it[0], it[1])}, new int[]{it[2], it[3]});
         put.accept(new int[]{X.applyAsInt(8, -4), y1 + 1, Z.applyAsInt(8, -4)}, new int[]{34, 1});   // its head
@@ -202,6 +215,8 @@ final class AutoTestScene {
         for (int pass = 0; pass < 2; pass++)
             for (int[] p : place.values())
                 if ((p[3] == 0 || p[3] == 1) == (pass == 0)) mc.world.setBlockWithoutNotifyingNeighbors(p[0], p[1], p[2], p[3], p[4]);
+        signText(mc, X.applyAsInt(6, -1), y1, Z.applyAsInt(6, -1), "Standing", "sign");
+        signText(mc, X.applyAsInt(7, 0), y1, Z.applyAsInt(7, 0), "Wall", "sign");
         dirtyAround(mc);
 
         // M6: a few animals in front of the blocks (peaceful mode removes monsters straight away).

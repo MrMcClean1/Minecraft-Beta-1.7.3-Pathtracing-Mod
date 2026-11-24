@@ -49,7 +49,7 @@ public final class AutoTest {
     static boolean captureHudNext;
     static final java.util.ArrayList<int[]> markerUndo = new java.util.ArrayList<>(); // x, y, z, id, meta
     static int frameCountdown;
-    static long lastNanos;
+    static long lastNanos, loadingLogged;
     static final StringBuilder report = new StringBuilder();
 
     static double lockX, lockY, lockZ;
@@ -262,6 +262,11 @@ public final class AutoTest {
 
         switch (stage) {
             case LOADING -> {
+                if (now - loadingLogged > 10_000_000_000L) {
+                    loadingLogged = now;
+                    BetaPT.LOGGER.info("Autotest: loading (world {}, player {}, screen {})", mc.world != null, mc.player != null,
+                            mc.currentScreen == null ? "none" : mc.currentScreen.getClass().getName());
+                }
                 if (mc.world != null && mc.player != null && mc.currentScreen == null && !testSpotReady(mc, now)) {
                     // still waiting for the terrain at the test spot to load (see testSpotReady)
                 } else if (mc.world != null && mc.player != null && mc.currentScreen == null) {
@@ -565,6 +570,8 @@ public final class AutoTest {
                         next(Stage.GALLERY_PT, 1.0); // let the denoiser settle
                     } else {
                         screenshot(mc, "shapes-pt");
+                        int signs = com.mrmcclean.betapt.render.EntityCapture.lastSignsTraced;
+                        report.append(signs >= 2 ? "PASS" : "FAIL").append(" signs traced (board and post): ").append(signs).append(" of 2 in the gallery\n");
                         // Same gallery with the mobs' colour effects on: red hurt flash (pig, zombie,
                         // spider), creeper part-way through its fuse (white flash), and a dyed sheep.
                         flashMobs = true;

@@ -39,6 +39,12 @@ public class MinecraftMixin {
         com.mrmcclean.betapt.test.ModTest.onTick((Minecraft) (Object) this);
     }
 
+    /** A test runs behind other windows: Beta would open the game menu (pause) once it loses focus, and the test stops there. */
+    @Inject(method = "pauseGame", at = @At("HEAD"), cancellable = true)
+    private void betapt$noPauseInTests(CallbackInfo ci) {
+        if (AutoTest.running() || com.mrmcclean.betapt.test.ModTest.running()) ci.cancel();
+    }
+
     @Inject(method = "tick", at = @At("RETURN"))
     private void betapt$afterTick(CallbackInfo ci) {
         AutoTest.afterTick((Minecraft) (Object) this);
