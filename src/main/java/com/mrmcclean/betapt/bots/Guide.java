@@ -169,7 +169,31 @@ public final class Guide {
         PlayerEntity o = Bots.player(b.world, b.owner);
         boolean free = br.mode == Brain.Mode.HOME || br.mode == Brain.Mode.AUTO || o == null || b.getDistance(o) > 48;
         if (!free) return false;
+        boolean solo = br.mode == Brain.Mode.AUTO && (br.town == null || !BotConfig.towns);
+        // Independent player waits to spread out and claim a base spot first
+        if (solo && !b.hasHome) return false;
         List<Step> st = steps();
+        // Early survival foundation for independent bots: home chest, starter hut, and personal farm
+        if (solo && b.hasHome) {
+            if (br.guideDone.contains(0) && Bots.block(54) != null && br.homeChest() == null) {
+                br.guideRest = 200;
+                if (br.ensureHomeChest()) return true;
+            }
+            if (br.routineHouses == 0 && br.guideDone.size() >= Math.min(3, st.size())) {
+                br.guideRest = 300;
+                if (br.startBaseBuild(Blueprint.of("hut", 0), true)) {
+                    if (b.age % 3 == 0) br.say("Building my starter shelter.");
+                    return true;
+                }
+            }
+            if (br.routineHouses >= 1 && !br.hasFarm && Bots.block(59) != null && Bots.block(60) != null) {
+                br.guideRest = 300;
+                if (br.startPersonalFarm()) {
+                    if (b.age % 3 == 0) br.say("Starting a farm by my base.");
+                    return true;
+                }
+            }
+        }
         for (int i = 0; i < st.size(); i++) {
             Step s = st.get(i);
             if (br.guideDone.contains(i) || s.fetch == null || s.dim != 0) continue;
@@ -179,7 +203,8 @@ public final class Guide {
             if (w == null) { br.guideDone.add(i); continue; } // nothing it can fetch here: on to the next
             if (br.guideTries > 2) { br.guideDone.add(i); br.guideTries = 0; continue; } // tried and failed: leave it
             br.guideTries++;
-            br.want = w; br.wantCount = s.amount; br.deliverToHome = false; br.after = Brain.Job.GO_HOME; // kept, not handed over
+            br.want = w; br.wantCount = s.amount; br.deliverToHome = false; br.after = Brain.Job.GO_HOME; // kept, placed at base if machine/utility
+            if (s.ids.length == 1 && s.ids[0] > 4 && s.ids[0] < 256) br.pendingPlaceId = s.ids[0];
             br.startJob(w.food() ? Brain.Job.HUNT : Brain.Job.GATHER);
             br.guideRest = 200;
             if (br.b.age % 3 == 0) br.say("Nothing to do, so I'm working on the guide: " + s.text + ".");
@@ -189,41 +214,73 @@ public final class Guide {
     }
 
     /**
-     * Infinite progression: every step done, still nothing from you, so routines in turn: mine for ores, chop wood
-     * (both kept, or put in its home chest), add a house or hut beside its home (four at most), explore.
+     * Infinite independent-player progression: rotates through all survival jobs (mining ores, chopping wood,
+     * farming/hunting food, expanding the base with varied structures up to a castle, crafting & placing modded
+     * machines/items, storing surplus at home, and exploring).
      */
     static boolean routine(Brain br) {
         BotEntity b = br.b;
-        br.guideRest = 600; // half a minute between rounds
-        int r = br.routineStep++ % 5;
-        if (r == 2 && (!b.hasHome || br.routineHouses >= 4)) r = 4;
-        int mod = r == 3 ? modItem(br) : 0;
-        if (r == 3 && mod == 0) r = 4; // no mods here (or every modded thing it can make, made)
+        br.guideRest = 400; // 20 seconds between rounds
+        // At night when near a sheltered home, stay close and do local chores/storage instead of wandering far out
+        boolean night = Town.night(b.world);
+        int r = br.routineStep++ % 7;
+        if (r == 2 && !br.hasFarm && !Guide.exists(319)) r = 1;
+        if (r == 3 && (!b.hasHome || br.routineHouses >= 8)) r = 0;
+        int mod = r == 4 ? modItem(br) : 0;
+        if (r == 4 && mod == 0) r = 0;
+        if (r == 5 && (!b.hasHome || br.homeChest() == null)) r = 1;
+        if (r == 6 && night && b.hasHome && br.routineHouses >= 1) r = 5;
         String what;
         switch (r) {
             case 0: case 1: {
                 Want w = Want.of(r == 0 ? "ores" : "wood");
                 if (w == null) return false;
-                br.want = w; br.wantCount = b.count(w.items) + (r == 0 ? 8 : 16); br.deliverToHome = b.hasHome; br.after = b.hasHome ? Brain.Job.NONE : Brain.Job.GO_HOME;
+                br.want = w; br.wantCount = b.count(w.items) + (r == 0 ? 8 : 16); br.deliverToHome = b.hasHome && br.homeChest() != null; br.after = Brain.Job.GO_HOME;
                 br.startJob(Brain.Job.GATHER);
                 what = r == 0 ? "mining for ores" : "chopping wood";
                 break;
             }
             case 2: {
-                Blueprint p = Blueprint.of(br.routineHouses % 2 == 0 ? "house" : "hut", 0);
-                br.plan = p; br.planX = b.homeX + 10 + br.routineHouses * 10; br.planZ = b.homeZ + 4; br.planY = b.world.getTopY(br.planX, br.planZ); br.planF = 0; br.planIndex = 0; br.planShort = 0;
-                br.routineHouses++;
-                br.startJob(Brain.Job.BUILD);
-                what = "building another " + p.name + " by home";
+                if (br.hasFarm) {
+                    br.harvested = br.planted = 0;
+                    br.startJob(Brain.Job.FARM);
+                    what = "tending my farm";
+                    break;
+                }
+                Want fw = Want.of("food");
+                if (fw == null) return false;
+                br.want = fw; br.wantCount = b.count(fw.items) + 4; br.deliverToHome = false; br.after = Brain.Job.GO_HOME;
+                br.startJob(Brain.Job.HUNT);
+                what = "hunting for food";
                 break;
             }
             case 3: {
-                // the pack's mods: the next modded thing it can make from what it can gather, simplest first, remembered
-                br.routineMade.add(mod);
-                br.want = Want.forItem(mod); br.wantCount = b.count(mod) + 1; br.deliverToHome = b.hasHome; br.after = b.hasHome ? Brain.Job.NONE : Brain.Job.GO_HOME;
-                br.startJob(Brain.Job.GATHER);
-                what = "making a " + Bots.name(mod) + " (working through the mods)";
+                String[] kinds = {"hut", "house", "tower", "house", "wall", "house", "tower", "castle"};
+                String kind = kinds[Math.min(br.routineHouses, kinds.length - 1)];
+                Blueprint p = Blueprint.of(kind, kind.equals("wall") ? 11 : 0);
+                if (!br.startBaseBuild(p, br.routineHouses == 0)) return false;
+                what = "expanding my base with a " + p.name;
                 break;
+            }
+            case 4: {
+                // the pack's mods: craft the next modded item/machine and place it at base if placeable
+                br.routineMade.add(mod);
+                br.want = Want.forItem(mod); br.wantCount = b.count(mod) + 1;
+                boolean placeable = mod > 96 && mod < 256 && Bots.block(mod) != null;
+                br.deliverToHome = b.hasHome && !placeable && br.homeChest() != null;
+                br.after = Brain.Job.GO_HOME;
+                if (placeable) br.pendingPlaceId = mod;
+                br.startJob(Brain.Job.GATHER);
+                what = "making a " + Bots.name(mod) + " for my base";
+                break;
+            }
+            case 5: {
+                if (b.hasHome && br.homeChest() != null) {
+                    br.startJob(Brain.Job.DEPOSIT);
+                    what = "putting supplies away at home";
+                    break;
+                }
+                // fall through to explore if no chest
             }
             default: {
                 double a = Math.random() * Math.PI * 2;

@@ -38,7 +38,8 @@ public final class BotConfig {
     public static boolean invulnerable = false;
     /** What bots say in chat: all (answers and updates), replies (only when you speak to them), off (nothing). /bot chat. */
     public static String botChat = "replies"; // quiet unless spoken to (or working on your order); all: updates and small talk too
-    public static boolean towns = true;
+    /** Bot towns: off by default so each bot acts as an independent player (/bot town on or /bot town start to form a town). */
+    public static boolean towns = false;
     public static int townDaysPerHouse = 1;
     /** Bots fell whole verified trees when Timber is enabled (off via /bot timber off, Bots menu, or classicbots.properties). */
     public static boolean timber = true;
