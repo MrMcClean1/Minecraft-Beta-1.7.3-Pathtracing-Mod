@@ -42,7 +42,7 @@ public class BotEntity extends LivingEntity {
         this.movementSpeed = 0.7F;
         this.health = 20;
         this.setBoundingBoxSpacing(0.6F, 1.8F);
-        this.standingEyeHeight = 1.62F;
+        // no standingEyeHeight here: in Beta that field lifts y above the feet (players only), and a mob drawn at y floated 1.62 up
         this.stepHeight = 0.5F;
     }
 
@@ -438,7 +438,7 @@ public class BotEntity extends LivingEntity {
         fireTicks = 0;
         PlayerEntity o = Bots.player(world, owner);
         if (hasHome) setPositionAndAngles(homeX + 0.5, homeY + 0.1, homeZ + 0.5, yaw, 0);
-        else if (o != null) setPositionAndAngles(o.x, o.y, o.z, yaw, 0);
+        else if (o != null) setPositionAndAngles(o.x, o.y - o.standingEyeHeight + 0.1, o.z, yaw, 0);
         brain.fainted(fx, fy, fz, had);
     }
 
