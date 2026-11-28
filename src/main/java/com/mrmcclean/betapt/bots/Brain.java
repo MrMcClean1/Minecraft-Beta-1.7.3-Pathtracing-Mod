@@ -58,6 +58,7 @@ public class Brain {
     int guideTries, guideRest;
     /** Infinite progression (Guide.routine): the next routine, and houses it has added by home. */
     int routineStep, routineHouses;
+    int homeSpreadTries, pendingPlaceId;
     final Set<Integer> routineMade = new HashSet<>();
     /** Until when what it says counts as a reply (you spoke to it): botChat=replies lets only those through. Lines said in chat. */
     int replyUntil, spoken;
@@ -92,6 +93,16 @@ public class Brain {
             farmTimer = 600;
             if (b.getDistance(farmX + 0.5, farmY, farmZ + 0.5) < 64 && nextFarmWork(false) != null) { harvested = planted = 0; startJob(Job.FARM); return; }
         }
+        if (mode == Mode.AUTO && (town == null || !BotConfig.towns)) {
+            bakeBread();
+            if (b.hasHome && b.age % 80 == 0) {
+                if (freeSlots() <= 4 && homeChest() != null) { startJob(Job.DEPOSIT); return; }
+                if (b.health < 16 && !hasFood() && Guide.exists(319)) {
+                    Want fw = Want.of("food");
+                    if (fw != null) { want = fw; wantCount = b.count(fw.items) + 4; deliverToHome = false; after = Job.GO_HOME; startJob(Job.HUNT); return; }
+                }
+            }
+        }
         if (Guide.work(this)) return; // nothing to do for you: its own next guide step (progression guide, on by default)
         switch (mode) {
             case FOLLOW:
@@ -111,8 +122,10 @@ public class Brain {
             case HOME:
                 goHomeQuietly();
                 break;
-            case AUTO: // on its own: a home where it first stands (on dry land), then the guide and routines (above) from there
-                if (!b.hasHome && b.onGround && !b.inWaterNow() && b.age > 100) setHome(null); else goHomeQuietly();
+            case AUTO: // independent player: spread out to claim its own dry base, then build, farm, mine, craft & expand
+                if (!b.hasHome) {
+                    if (b.onGround && !b.inWaterNow() && b.age > 100) claimIndependentHome(owner);
+                } else goHomeQuietly();
                 break;
         }
     }
@@ -422,7 +435,10 @@ public class Brain {
                 if (b.walkTo(tx + 0.5, ty, tz + 0.5, 2.5) || jobTicks > 2400) endJob(null); // 2 minutes: 45 s ran out on 60 blocks over hills
                 break;
             case GO_HOME:
-                if (b.walkTo(b.homeX + 0.5, b.homeY, b.homeZ + 0.5, 2.5) || jobTicks > 3000) endJob(null);
+                if (b.walkTo(b.homeX + 0.5, b.homeY, b.homeZ + 0.5, 2.5) || jobTicks > 3000) {
+                    onArriveHome();
+                    endJob(null);
+                }
                 break;
             case EXPLORE:
                 if (b.walkTo(tx + 0.5, ty, tz + 0.5, 3) || jobTicks > 2400) { endJob(seen()); }
@@ -650,14 +666,20 @@ public class Brain {
     }
 
     private void deposit() {
-        int[] chest = homeChest();
-        if (chest == null) { endJob("There's no chest at home."); return; }
+        int[] chest = homeChestWithRoom();
+        if (chest == null) chest = homeChest();
+        if (chest == null) {
+            if (!placeHomeChestNow()) { endJob("There's no chest at home."); return; }
+            chest = homeChest();
+            if (chest == null) { endJob("There's no chest at home."); return; }
+        }
         if (!b.walkTo(chest[0] + 0.5, chest[1], chest[2] + 0.5, 2.5)) { if (jobTicks > 3000) endJob("I can't reach the chest at home."); return; }
         BlockEntity be = b.world.getBlockEntity(chest[0], chest[1], chest[2]);
         if (!(be instanceof Inventory)) { endJob("The chest at home is gone."); return; }
         Inventory c = (Inventory) be;
         Set<ItemStack> keep = keepers();
         int moved = 0;
+        boolean leftover = false;
         for (int i = 0; i < b.inv.length; i++) {
             ItemStack s = b.inv[i];
             if (s == null || keep.contains(s)) continue;
@@ -669,24 +691,31 @@ public class Brain {
             }
             moved += before - s.count;
             if (s.count <= 0) b.inv[i] = null;
+            else leftover = true;
         }
         c.markDirty();
+        if (leftover && Bots.block(54) != null) placeHomeChestNow();
         endJob(moved > 0 ? "Put " + moved + " things in the chest." : null);
     }
 
-    /** Tools, a weapon, some food and torches stay in the pockets. */
+    /** Tools, a weapon, hoe, armour, some food, seeds and torches stay in the pockets. */
     private Set<ItemStack> keepers() {
         Set<ItemStack> k = Collections.newSetFromMap(new IdentityHashMap<>());
         ItemStack[] best = new ItemStack[4];
-        int food = 0, torches = 0;
+        ItemStack bestHoe = null;
+        int food = 0, torches = 0, seeds = 0;
         for (ItemStack s : b.inv) {
             if (s == null) continue;
             int kind = toolKind(s);
             if (kind >= 0 && (best[kind] == null || toolTier(s) > toolTier(best[kind]))) best[kind] = s;
+            if (s.itemId >= 290 && s.itemId <= 294 && (bestHoe == null || s.itemId > bestHoe.itemId)) bestHoe = s;
+            if (s.itemId >= 298 && s.itemId <= 317) k.add(s); // armour
             if (BotEntity.isFood(s) && food < 8) { k.add(s); food += s.count; }
             if (s.itemId == 50 && torches < 16) { k.add(s); torches += s.count; }
+            if (s.itemId == 295 && seeds < 16) { k.add(s); seeds += s.count; }
         }
         for (ItemStack s : best) if (s != null) k.add(s);
+        if (bestHoe != null) k.add(bestHoe);
         return k;
     }
 
@@ -941,9 +970,20 @@ public class Brain {
     boolean mayBreak(int x, int y, int z, int id) {
         if (b.world.getBlockEntity(x, y, z) != null) return false;
         if (Town.protects(x, y, z, id)) return false; // a bot town's own blocks (optional feature)
+        if (protectsBotBase(x, y, z, id)) return false; // another independent bot's base buildings/chest/farm
         if (BotConfig.allowGrief) return true;
         if (id == 4 && (y < b.world.getTopY(x, z) - 3 || want != null && want.mine.contains(4) && !nearBuilt(x, y, z))) return true;
         return id > 0 && !BUILT.contains(id) && (id <= 96 || Bots.block(id) == null || natural(id));
+    }
+
+    /** Keeps independent bots from breaking structures, chests, torches or farms around any bot's base. */
+    private boolean protectsBotBase(int x, int y, int z, int id) {
+        if (id != 4 && id != 5 && id != 17 && id != 50 && id != 54 && id != 58 && id != 60 && id != 61 && id != 64 && id != 26) return false;
+        for (BotEntity o : Bots.bots(b.world)) {
+            if (!o.hasHome) continue;
+            if (Math.abs(x - o.homeX) <= 22 && Math.abs(z - o.homeZ) <= 22 && Math.abs(y - o.homeY) <= 12) return true;
+        }
+        return false;
     }
 
     /** Modded blocks: ores and stone-like blocks are natural, anything else counts as built. */
@@ -1065,7 +1105,193 @@ public class Brain {
         return best;
     }
 
-    private int[] homeChest() { return b.hasHome ? findNear(new int[]{54}, b.homeX, b.homeY, b.homeZ, 6, false) : null; }
+    int[] homeChest() { return b.hasHome ? findNear(new int[]{54}, b.homeX, b.homeY, b.homeZ, 8, false) : null; }
+
+    /** Finds a chest near home that still has free space, or null. */
+    private int[] homeChestWithRoom() {
+        if (!b.hasHome) return null;
+        for (int r = 1; r <= 8; r++)
+            for (int dy = -3; dy <= 3; dy++)
+                for (int dx = -r; dx <= r; dx++) for (int dz = -r; dz <= r; dz++) {
+                    if (Math.max(Math.abs(dx), Math.abs(dz)) != r) continue;
+                    int px = b.homeX + dx, py = b.homeY + dy, pz = b.homeZ + dz;
+                    if (py < 1 || py > 125 || b.world.getBlockId(px, py, pz) != 54) continue;
+                    BlockEntity be = b.world.getBlockEntity(px, py, pz);
+                    if (!(be instanceof Inventory)) continue;
+                    Inventory c = (Inventory) be;
+                    for (int k = 0; k < c.size(); k++) if (c.getStack(k) == null) return new int[]{px, py, pz};
+                }
+        return null;
+    }
+
+    int freeSlots() { int n = 0; for (ItemStack s : b.inv) if (s == null) n++; return n; }
+
+    void bakeBread() {
+        if (!Guide.exists(297)) return;
+        while (b.count(296) >= 3) if (!craft(297, 1, new int[]{296, 3})) break;
+    }
+
+    /** True if (x, z) is too close to another bot's claimed base or (early on) the player's spawn area. */
+    private boolean tooCrowdedHome(int x, int z, PlayerEntity owner) {
+        for (BotEntity o : Bots.bots(b.world)) {
+            if (o == b || !o.hasHome) continue;
+            if (Math.hypot(x - o.homeX, z - o.homeZ) < 28) return true;
+        }
+        return owner != null && homeSpreadTries < 2 && Math.hypot(x - owner.x, z - owner.z) < 22;
+    }
+
+    /** Independent bots spread out in different directions to claim their own dry base instead of stacking at spawn. */
+    private void claimIndependentHome(PlayerEntity owner) {
+        int hx = MathHelper.floor(b.x), hz = MathHelper.floor(b.z);
+        if (homeSpreadTries < 3 && tooCrowdedHome(hx, hz, owner)) {
+            double baseAngle = (Math.abs(b.botName().hashCode()) % 360) * Math.PI / 180.0 + homeSpreadTries * 1.9;
+            homeSpreadTries++;
+            for (int k = 0; k < 8; k++) {
+                double a = baseAngle + k * (Math.PI / 4.0);
+                int dist = 36 + (Math.abs(b.botName().hashCode()) % 18);
+                int gx = hx + (int) Math.round(Math.cos(a) * dist);
+                int gz = hz + (int) Math.round(Math.sin(a) * dist);
+                int gy = Town.groundY(b.world, gx, gz);
+                if (gy <= 2 || !Town.solidGround(b.world, gx, gy - 1, gz)) continue;
+                if (tooCrowdedHome(gx, gz, owner)) continue;
+                tx = gx; ty = gy; tz = gz;
+                startJob(Job.EXPLORE);
+                say("Heading out to find a spot for my own base.");
+                return;
+            }
+        }
+        setHome(null);
+    }
+
+    /** Places a chest near home right now if the bot already carries a chest, planks or logs. */
+    boolean placeHomeChestNow() {
+        if (!b.hasHome || Bots.block(54) == null) return false;
+        if (b.count(54) == 0 && b.count(5) < 8 && b.count(17) >= 2) craft(5, 4, new int[]{17, 1});
+        if (b.count(54) == 0 && b.count(5) < 8 && b.count(17) >= 1) craft(5, 4, new int[]{17, 1});
+        if (b.count(54) == 0 && b.count(5) >= 8) craft(54, 1, new int[]{5, 8});
+        if (b.count(54) <= 0) return false;
+        int[] spot = freeSpotNear(b.homeX, b.homeY, b.homeZ);
+        if (spot == null) return false;
+        b.world.setBlock(spot[0], spot[1], spot[2], 54);
+        if (b.world.getBlockId(spot[0], spot[1], spot[2]) == 54) { b.take(54, 1); return true; }
+        return false;
+    }
+
+    /** Ensures an independent bot has a storage chest at home (gathers wood first if needed). */
+    boolean ensureHomeChest() {
+        if (!b.hasHome || Bots.block(54) == null || homeChest() != null) return false;
+        if (b.getDistance(b.homeX + 0.5, b.homeY, b.homeZ + 0.5) <= 6 && placeHomeChestNow()) return true;
+        if (b.count(54) > 0 || b.count(5) >= 8 || b.count(17) >= 2) {
+            startJob(Job.GO_HOME);
+            return true;
+        }
+        Want w = Want.of("wood");
+        if (w == null) return false;
+        want = w; wantCount = b.count(w.items) + 4; deliverToHome = false; after = Job.GO_HOME;
+        startJob(Job.GATHER);
+        return true;
+    }
+
+    /** Places a crafted utility or modded machine block onto dry ground at the bot's base. */
+    boolean placeAtBase(int id) {
+        if (!b.hasHome || id <= 0 || id >= 256 || b.count(id) <= 0 || Bots.block(id) == null) return false;
+        if (id <= 4 || id == 12 || id == 13 || id == 17 || id == 18 || natural(id)) return false;
+        int[] spot = freeSpotNear(b.homeX, b.homeY, b.homeZ);
+        if (spot == null) return false;
+        b.world.setBlock(spot[0], spot[1], spot[2], id);
+        if (b.world.getBlockId(spot[0], spot[1], spot[2]) == id) { b.take(id, 1); return true; }
+        return false;
+    }
+
+    /** Runs when an independent bot arrives home: puts down a starter chest, places crafted base blocks, bakes bread. */
+    private void onArriveHome() {
+        bakeBread();
+        if (homeChest() == null) placeHomeChestNow();
+        if (pendingPlaceId > 0) {
+            placeAtBase(pendingPlaceId);
+            pendingPlaceId = 0;
+        }
+        // Also place any functional vanilla/modded block sitting in inventory (table, furnace, machines, iron chests)
+        if (mode == Mode.AUTO && (town == null || !BotConfig.towns)) {
+            if (b.count(58) > 0 && findNear(new int[]{58}, b.homeX, b.homeY, b.homeZ, 8, false) == null) placeAtBase(58);
+            if (b.count(61) > 0 && findNear(new int[]{61}, b.homeX, b.homeY, b.homeZ, 8, false) == null) placeAtBase(61);
+            for (ItemStack s : b.inv) {
+                if (s == null || s.itemId <= 96 || s.itemId >= 256) continue;
+                if (Bots.block(s.itemId) != null && !natural(s.itemId) && findNear(new int[]{s.itemId}, b.homeX, b.homeY, b.homeZ, 10, false) == null) {
+                    if (placeAtBase(s.itemId)) break;
+                }
+            }
+        }
+    }
+
+    /** Checks if a blueprint footprint at (ox, oy, oz, facing) sits on dry land within maxDiff elevation. */
+    private boolean flatFootprint(Blueprint p, int ox, int oy, int oz, int f, int maxDiff) {
+        for (int[] pb : p.blocks) {
+            if (pb[1] != 0) continue;
+            int[] q = Blueprint.place(pb, ox, oy, oz, f);
+            int top = Town.groundY(b.world, q[0], q[2]);
+            int below = b.world.getBlockId(q[0], top - 1, q[2]);
+            if (Math.abs(top - oy) > maxDiff || (below >= 8 && below <= 11)) return false;
+            int at = b.world.getBlockId(q[0], oy, q[2]);
+            if (!replaceable(at) && !mayBreak(q[0], oy, q[2], at)) return false;
+        }
+        return true;
+    }
+
+    /** Picks a flat, dry, non-overlapping plot around home and starts building a structure for the bot's base. */
+    boolean startBaseBuild(Blueprint p, boolean isStarter) {
+        if (p == null || !b.hasHome) return false;
+        int[][] offsets = isStarter
+                ? new int[][]{{2, 2}, {-6, 2}, {2, -6}, {-6, -6}, {6, 0}, {-8, 0}, {0, 6}, {0, -8}}
+                : new int[][]{{10, 0}, {-14, 0}, {0, 10}, {0, -14}, {12, 12}, {-14, 12}, {12, -14}, {-14, -14}, {20, 4}, {-22, 4}, {4, 20}, {4, -22}};
+        int startIdx = isStarter ? 0 : (routineHouses * 3) % offsets.length;
+        for (int pass = 0; pass < 2; pass++) {
+            int maxDiff = pass == 0 ? 1 : 3;
+            for (int k = 0; k < offsets.length; k++) {
+                int[] off = offsets[(startIdx + k) % offsets.length];
+                int ox = b.homeX + off[0], oz = b.homeZ + off[1];
+                int oy = Town.groundY(b.world, ox, oz);
+                if (oy <= 2 || Math.abs(oy - b.homeY) > 6) continue;
+                int f = k & 3;
+                if (hasFarm && Math.hypot(ox - farmX, oz - farmZ) < 9) continue;
+                boolean otherBase = false;
+                for (BotEntity o : Bots.bots(b.world))
+                    if (o != b && o.hasHome && Math.hypot(ox - o.homeX, oz - o.homeZ) < 16) { otherBase = true; break; }
+                if (otherBase) continue;
+                if (!flatFootprint(p, ox, oy, oz, f, maxDiff)) continue;
+                plan = p; planX = ox; planY = oy; planZ = oz; planF = f; planIndex = 0; planShort = 0;
+                routineHouses++;
+                startJob(Job.BUILD);
+                return true;
+            }
+        }
+        return false;
+    }
+
+    /** Finds a grassy dry patch near the bot's home and starts its own 9x9 wheat farm. */
+    boolean startPersonalFarm() {
+        if (!b.hasHome || hasFarm || Bots.block(59) == null || Bots.block(60) == null) return false;
+        int[][] dirs = {{0, 10}, {10, 0}, {0, -10}, {-10, 0}, {8, 8}, {-8, 8}, {8, -8}, {-8, -8}, {0, 14}, {14, 0}};
+        int bestSoil = 0;
+        int[] best = null;
+        for (int[] d : dirs) {
+            int fx = b.homeX + d[0], fz = b.homeZ + d[1];
+            int fy = Town.groundY(b.world, fx, fz);
+            if (fy <= 2 || Math.abs(fy - b.homeY) > 5) continue;
+            int soil = 0;
+            for (int dx = -4; dx <= 4; dx++) for (int dz = -4; dz <= 4; dz++) {
+                int sy = Town.groundY(b.world, fx + dx, fz + dz) - 1;
+                int id = b.world.getBlockId(fx + dx, sy, fz + dz);
+                if (Math.abs(sy + 1 - fy) <= 2 && (id == 2 || id == 3 || id == 60)) soil++;
+            }
+            if (soil > bestSoil) { bestSoil = soil; best = new int[]{fx, fy, fz}; }
+        }
+        if (best == null || bestSoil < 16) return false;
+        hasFarm = true; farmX = best[0]; farmY = best[1]; farmZ = best[2];
+        farmCursor = 0; farmSkip.clear(); harvested = planted = 0;
+        startJob(Job.FARM);
+        return true;
+    }
 
     private int[] freeSpotNear(int x, int y, int z) {
         // next to it first, then a step up or down, then two blocks out (it may be standing in a pit it dug)
@@ -1532,11 +1758,12 @@ public class Brain {
         }
         int[] w = nextFarmWork(true);
         if (w == null || jobTicks > 20 * 60 * 4) {
+            bakeBread();
             String r = harvested > 0 ? "Harvested " + harvested + " wheat" + (planted > 0 ? " and replanted." : ".") : planted > 0 ? "Planted " + planted + " seeds." : null;
             if (b.count(295) == 0 && w == null && harvested == 0 && planted == 0 && countFarmland() > 0 && countCrops() == 0) r = "The field is tilled, but I have no seeds. Tilling grass turns some up; give me some if you have them.";
             if (w == null && harvested == 0 && planted == 0 && countFarmland() == 0 && countCrops() == 0) r = "There's no grass or dirt here I can till (sand, water or stone). Try a grassy spot."; // said, not silent
             endJob(r);
-            if (b.hasHome && b.count(296) >= 16) startJob(Job.DEPOSIT);
+            if (b.hasHome && (b.count(296) >= 12 || b.count(297) >= 8)) startJob(Job.DEPOSIT);
             return;
         }
         double cx = w[0] + 0.5, cz = w[2] + 0.5;
