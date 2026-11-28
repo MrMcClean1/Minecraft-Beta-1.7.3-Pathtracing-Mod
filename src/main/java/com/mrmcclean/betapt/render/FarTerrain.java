@@ -41,7 +41,7 @@ public final class FarTerrain {
         N = n; CH = n / 16; HALF = CH / 2; RANGE = n / 2 - 24;
     }
 
-    public static boolean enabled, generate = true, shadows = true, water = true, blocky = false, texture = true;
+    public static boolean enabled = true, generate = true, shadows = true, water = true, blocky = false, texture = true;
     /** 0 off, 1 light, 2 normal: how much the far land fades into the fog. */
     public static int haze = 1;
     /** Blocks out from the player: 500, 1000 or 2000. */
@@ -87,7 +87,7 @@ public final class FarTerrain {
 
     private static void load() {
         Properties p = props();
-        enabled = Boolean.parseBoolean(p.getProperty("enabled", "false"));
+        enabled = Boolean.parseBoolean(p.getProperty("enabled", "true"));
         generate = Boolean.parseBoolean(p.getProperty("generate", "true"));
         shadows = Boolean.parseBoolean(p.getProperty("shadows", "true"));
         water = Boolean.parseBoolean(p.getProperty("water", "true"));

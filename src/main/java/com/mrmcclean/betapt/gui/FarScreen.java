@@ -45,7 +45,7 @@ public class FarScreen extends Screen {
             "Each block speckled a little, like its texture.",
             "Hills shade the land behind them from the sun.",
             "Reflective: far water shows the sky and the sun's glint.",
-            "Generated: land not visited, from the seed (no trees). Not in packs.",
+            "Generated: land not visited, from the seed (no trees).",
     };
 
     @Override

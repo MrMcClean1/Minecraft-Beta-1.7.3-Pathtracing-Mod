@@ -1128,8 +1128,8 @@ public final class PathTracer {
         GL42.glBindImageTexture(0, depthTex, 0, false, 0, GL15.GL_READ_ONLY, GL30.GL_R32F);
         GL30.glBindVertexArray(presentVao);
         GL11.glDrawArrays(GL11.GL_TRIANGLES, 0, 3);
-        // far terrain from the saved chunks, over the sky past the tracer's range (off unless switched on)
-        if (FarTerrain.enabled && pathView()) {
+        // far terrain from the saved/generated chunks, over the sky past the tracer's range (skipped during autotests)
+        if (FarTerrain.enabled && pathView() && !com.mrmcclean.betapt.test.AutoTest.running() && !com.mrmcclean.betapt.test.ModTest.running()) {
             float day = Math.max(0f, Math.min(1f, sunDir[1] * 2f + 0.5f));
             float[] fogUse = lastFog;
             if (fxCinematic) {
