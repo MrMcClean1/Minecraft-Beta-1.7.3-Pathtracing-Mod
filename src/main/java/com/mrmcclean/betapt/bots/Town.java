@@ -484,6 +484,7 @@ public final class Town {
         n.putBoolean("InTown", m != null);
         if (m == null) return;
         n.putInt("TownX", m.x); n.putInt("TownY", m.y); n.putInt("TownZ", m.z); n.putLong("TownDay", m.d.day0); n.putString("TownJob", m.job.name());
+        n.putInt("TownQuarryX", m.d.quarryX); n.putInt("TownQuarryZ", m.d.quarryZ);
         // the plots as planned, 7 numbers each
         StringBuilder sb = new StringBuilder();
         for (int[] p : m.d.plots) for (int v : p) sb.append(v).append(',');
@@ -493,6 +494,10 @@ public final class Town {
     static void read(Brain br, NbtCompound n) {
         if (!n.getBoolean("InTown")) { br.town = null; return; }
         Data d = data(n.getInt("TownX"), n.getInt("TownY"), n.getInt("TownZ"), n.getLong("TownDay"));
+        if (d.quarryX == Integer.MIN_VALUE && n.contains("TownQuarryX")) {
+            d.quarryX = n.getInt("TownQuarryX");
+            d.quarryZ = n.getInt("TownQuarryZ");
+        }
         if (d.plots.isEmpty()) {
             String[] v = n.getString("TownPlots").split(",");
             for (int i = 0; i + 7 <= v.length; i += 7) { int[] p = new int[7]; for (int k = 0; k < 7; k++) p[k] = Integer.parseInt(v[i + k].trim()); d.plots.add(p); }

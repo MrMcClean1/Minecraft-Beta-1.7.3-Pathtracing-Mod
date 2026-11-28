@@ -1636,6 +1636,22 @@ public class Brain {
 
     void write(NbtCompound n) {
         n.putString("Mode", mode.name());
+        n.putString("Job", job.name());
+        n.putString("After", after.name());
+        if (want != null) {
+            n.putString("WantLabel", want.label);
+            n.putInt("WantCraft", want.craft);
+            n.putInt("WantCount", wantCount);
+        }
+        n.putBoolean("DeliverHome", deliverToHome);
+        n.putBoolean("Ordered", ordered);
+        n.putInt("JobTX", tx); n.putInt("JobTY", ty); n.putInt("JobTZ", tz);
+        if (plan != null) {
+            n.putString("PlanName", plan.name);
+            n.putInt("PlanW", plan.width);
+            n.putInt("PlanX", planX); n.putInt("PlanY", planY); n.putInt("PlanZ", planZ);
+            n.putInt("PlanF", planF); n.putInt("PlanIdx", planIndex);
+        }
         NbtList l = new NbtList();
         for (Chore c : chores) { NbtCompound t = new NbtCompound(); t.putString("What", c.what); t.putInt("Count", c.count); l.add(t); }
         n.put("Chores", l);
@@ -1644,16 +1660,35 @@ public class Brain {
         Town.write(this, n);
         StringBuilder gd = new StringBuilder(); for (int i : guideDone) gd.append(gd.length() == 0 ? "" : ",").append(i);
         n.putString("GuideDone", gd.toString());
+        n.putInt("RoutineStep", routineStep);
         n.putInt("RoutineHouses", routineHouses);
         n.putBoolean("AutoV1", true); n.putBoolean("TownLeft", townLeft);
         StringBuilder rm = new StringBuilder(); for (int i : routineMade) rm.append(rm.length() == 0 ? "" : ",").append(i);
         n.putString("RoutineMade", rm.toString());
+        if (lastReport != null && !lastReport.isEmpty()) n.putString("LastReport", lastReport);
     }
 
     void read(NbtCompound n) {
         try { mode = Mode.valueOf(n.getString("Mode")); } catch (Exception e) { mode = Mode.AUTO; }
         if (!n.getBoolean("AutoV1") && mode == Mode.FOLLOW) mode = Mode.AUTO; // saved before bots worked on their own: they do now
         townLeft = n.getBoolean("TownLeft");
+        try { String j = n.getString("Job"); job = j.isEmpty() ? Job.NONE : Job.valueOf(j); } catch (Exception e) { job = Job.NONE; }
+        try { String a = n.getString("After"); after = a.isEmpty() ? Job.NONE : Job.valueOf(a); } catch (Exception e) { after = Job.NONE; }
+        String wl = n.getString("WantLabel");
+        int wc = n.getInt("WantCraft");
+        want = wc > 0 ? Want.forItem(wc) : (wl.isEmpty() ? null : Want.of(wl));
+        wantCount = n.getInt("WantCount");
+        deliverToHome = n.getBoolean("DeliverHome");
+        ordered = n.getBoolean("Ordered");
+        tx = n.getInt("JobTX"); ty = n.getInt("JobTY"); tz = n.getInt("JobTZ");
+        String pn = n.getString("PlanName");
+        if (!pn.isEmpty()) {
+            plan = Blueprint.of(pn, n.getInt("PlanW"));
+            planX = n.getInt("PlanX"); planY = n.getInt("PlanY"); planZ = n.getInt("PlanZ");
+            planF = n.getInt("PlanF"); planIndex = n.getInt("PlanIdx");
+        } else { plan = null; }
+        if ((job == Job.GATHER || job == Job.HUNT) && want == null) job = Job.NONE;
+        if (job == Job.BUILD && plan == null) job = Job.NONE;
         chores.clear();
         NbtList l = n.getList("Chores");
         for (int i = 0; l != null && i < l.size(); i++) { NbtCompound t = (NbtCompound) l.get(i); chores.add(new Chore(t.getString("What"), t.getInt("Count"))); }
@@ -1662,9 +1697,11 @@ public class Brain {
         Town.read(this, n);
         guideDone.clear();
         for (String v : n.getString("GuideDone").split(",")) try { if (!v.trim().isEmpty()) guideDone.add(Integer.parseInt(v.trim())); } catch (Exception ignored) {}
+        routineStep = n.getInt("RoutineStep");
         routineHouses = n.getInt("RoutineHouses");
         routineMade.clear();
         for (String v : n.getString("RoutineMade").split(",")) try { if (!v.trim().isEmpty()) routineMade.add(Integer.parseInt(v.trim())); } catch (Exception ignored) {}
+        lastReport = n.getString("LastReport");
     }
 
     private static long key(int x, int y, int z) { return ((long) x & 0x3FFFFFF) << 38 | ((long) y & 0xFFF) << 26 | ((long) z & 0x3FFFFFF); }
