@@ -50,6 +50,7 @@ public final class Bots {
         if (t == lastTick) return;
         lastTick = t;
         Model.poll();
+        BotState.tick(w);
         if (BotConfig.showOnMap && client() && t % 40 == 0) try { BotsClient.markers(w); } catch (Throwable ignored) {}
     }
 
@@ -129,11 +130,15 @@ public final class Bots {
      */
     public static void autoSpawn(PlayerEntity p, Object world) {
         if (p == null || world == null || !BotConfig.enabled || BotTest.ON || otherTest()) return;
+        World w = p.world;
+        if (w != null && !w.isRemote) BotState.tick(w);
         if (BotConfig.autoSpawn > 0 && autoSpawnedIn != world) {
             if (++autoSpawnWait < 100) return; // let the world settle first
             autoSpawnWait = 0;
             autoSpawnedIn = world;
+            if (w != null && !w.isRemote && BotState.reconcile(w, p)) return;
             spawnUpTo(p);
+            if (w != null && !w.isRemote) BotState.save(w);
             return;
         }
         if (++autoTownWait >= 600) { autoTownWait = 0; autoTown(p); } // every half a minute
@@ -219,7 +224,13 @@ public final class Bots {
                 b.setPositionAndAngles(p.x - Math.sin(ang) * 2, p.y - p.standingEyeHeight + 0.1, p.z + Math.cos(ang) * 2, p.yaw + 180, 0);
                 if (w.isRemote) { tell(p, "Bots run on the server; this server doesn't have them."); return; }
                 w.spawnEntity(b);
+                BotState.save(w);
                 b.brain.say("Hi " + p.name + "! I'll get on with things myself. Tell me what to do any time, like \"" + name + " follow me\" or \"" + name + " bring me 16 wood\", and \"" + name + " do your own thing\" sends me back to it.");
+                return;
+            }
+            case "save": {
+                int saved = BotState.save(w);
+                tell(p, "Saved bot state (" + saved + " bots).");
                 return;
             }
             case "next": { // the progression guide's next step for you
@@ -268,27 +279,31 @@ public final class Bots {
                 if (!BotConfig.towns) { tell(p, "Bot towns are off. /bot town on first."); return; }
                 List<BotEntity> mine = new ArrayList<>();
                 for (BotEntity b : bots(w)) if (p != null && (b.owner.equals(p.name) || BotConfig.anyoneCommands)) mine.add(b);
-                if (t.equals("start") && p != null) { if (mine.isEmpty()) tell(p, "No bots of yours here."); else tell(p, Town.found(p, mine)); return; }
-                if (t.equals("stop")) { for (BotEntity b : mine) { Town.leave(b); b.brain.townLeft = true; } tell(p, "The bots stop working on the town (its buildings stay)."); return; }
+                if (t.equals("start") && p != null) { if (mine.isEmpty()) tell(p, "No bots of yours here."); else { tell(p, Town.found(p, mine)); BotState.save(w); } return; }
+                if (t.equals("stop")) { for (BotEntity b : mine) { Town.leave(b); b.brain.townLeft = true; } BotState.save(w); tell(p, "The bots stop working on the town (its buildings stay)."); return; }
                 tell(p, Town.status(w, bots(w)));
                 return;
             }
             case "list": {
                 List<BotEntity> l = bots(w);
-                if (l.isEmpty()) { tell(p, "No bots nearby."); return; }
+                List<String> pend = BotState.pendingSummary();
+                if (l.isEmpty() && pend.isEmpty()) { tell(p, "No bots nearby."); return; }
                 for (BotEntity b : l) tell(p, b.botName() + " (" + b.owner + ") at " + (int) b.x + ", " + (int) b.y + ", " + (int) b.z + ": " + b.brain.statusLine());
+                for (String s : pend) tell(p, s);
                 return;
             }
             case "remove": case "dismiss": case "kill": {
                 for (BotEntity b : bots(w)) if (a.length > 1 && b.botName().equalsIgnoreCase(a[1])) {
                     if (p != null && !b.owner.equals(p.name) && !BotConfig.anyoneCommands) { tell(p, "That's " + b.owner + "'s bot."); return; }
-                    b.dropAll(); b.markDead(); tell(p, b.botName() + " left (dropped what it carried)."); return;
+                    b.dropAll(); b.markDead(); BotState.removePending(w, b.botName()); tell(p, b.botName() + " left (dropped what it carried)."); return;
                 }
+                if (a.length > 1 && BotState.removePending(w, a[1])) { tell(p, a[1] + " dismissed from saved state."); return; }
                 tell(p, "No bot called that nearby.");
                 return;
             }
             case "tp": case "bring": {
-                for (BotEntity b : bots(w)) if (p != null && a.length > 1 && b.botName().equalsIgnoreCase(a[1])) { b.setPositionAndAngles(p.x, p.y - p.standingEyeHeight + 0.1, p.z, p.yaw, 0); return; }
+                for (BotEntity b : bots(w)) if (p != null && a.length > 1 && b.botName().equalsIgnoreCase(a[1])) { b.setPositionAndAngles(p.x, p.y - p.standingEyeHeight + 0.1, p.z, p.yaw, 0); BotState.save(w); return; }
+                if (p != null && a.length > 1 && BotState.tpPending(w, p, a[1])) { tell(p, "Brought " + a[1] + " from saved state."); return; }
                 tell(p, "No bot called that in this world.");
                 return;
             }
