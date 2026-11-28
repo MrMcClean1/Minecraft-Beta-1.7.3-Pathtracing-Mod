@@ -29,6 +29,8 @@ import org.spongepowered.asm.mixin.injection.callback.CallbackInfo;
 @Mixin(GameRenderer.class)
 public class GameRendererMixin {
     @Shadow private Minecraft client;
+    @Shadow private void applyDamageTiltEffect(float tickDelta) {}
+    @Shadow private void applyViewBobbing(float tickDelta) {}
     @Unique private static boolean betapt$toggleHeld;
     @Unique private static int betapt$compileFrame;
     @Unique private static long betapt$compileLast;
@@ -80,11 +82,13 @@ public class GameRendererMixin {
             if (mobs) this.client.worldRenderer.renderEntities(this.client.camera.getPosition(tickDelta), betapt$ALL, tickDelta);
             com.mrmcclean.betapt.render.EntityCapture.renderBlockEntities(this.client, tickDelta);
             if (mobs && PathTracer.INSTANCE.tracesHand(this.client)) {
-                // your hand and held item, recorded the same way (eye space: modelview from identity, as Beta draws them)
+                // your hand and held item, recorded the same way (eye space + view bobbing + hurt tilt, as Beta draws them)
                 com.mrmcclean.betapt.render.EntityCapture.beginHand();
                 GL11.glMatrixMode(GL11.GL_MODELVIEW);
                 GL11.glPushMatrix();
                 GL11.glLoadIdentity();
+                this.applyDamageTiltEffect(tickDelta);
+                if (this.client.options.bobView) this.applyViewBobbing(tickDelta);
                 try {
                     ((net.minecraft.client.render.GameRenderer) (Object) this).heldItemRenderer.render(tickDelta);
                 } finally {
