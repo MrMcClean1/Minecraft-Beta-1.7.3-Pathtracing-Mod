@@ -194,6 +194,14 @@ public final class Guide {
                 }
             }
         }
+        // Check LLM cognitive planner (non-blocking; falls back smoothly when Ollama is off or busy)
+        if (solo && b.hasHome && br.routineHouses >= 1) {
+            ModelPlanner.Plan llmPlan = ModelPlanner.pollOrAsk(b.botName(), br.personality(), br.stateForPlanner(), br.routineHouses < 10);
+            if (llmPlan != null && br.executeLlmPlan(llmPlan)) {
+                br.guideRest = 300;
+                return true;
+            }
+        }
         for (int i = 0; i < st.size(); i++) {
             Step s = st.get(i);
             if (br.guideDone.contains(i) || s.fetch == null || s.dim != 0) continue;
@@ -201,7 +209,15 @@ public final class Guide {
             if (n >= s.amount) { br.guideDone.add(i); br.guideTries = 0; continue; }
             Want w = Want.of(s.fetch);
             if (w == null) { br.guideDone.add(i); continue; } // nothing it can fetch here: on to the next
-            if (br.guideTries > 2) { br.guideDone.add(i); br.guideTries = 0; continue; } // tried and failed: leave it
+            if (br.guideTries > 2) { br.noteFailure("guide:" + s.fetch, "couldn't finish " + s.text); br.guideDone.add(i); br.guideTries = 0; continue; }
+            // GOAP prerequisite check: make sure required pickaxe tier / raw material is gathered first
+            Want pre = MachineRunner.prerequisiteFor(br, w);
+            if (pre != null) {
+                br.want = pre; br.wantCount = b.count(pre.items) + 4; br.deliverToHome = false; br.after = Brain.Job.GO_HOME;
+                br.startJob(Brain.Job.GATHER);
+                br.guideRest = 160;
+                return true;
+            }
             br.guideTries++;
             br.want = w; br.wantCount = s.amount; br.deliverToHome = false; br.after = Brain.Job.GO_HOME; // kept, placed at base if machine/utility
             if (s.ids.length == 1 && s.ids[0] > 4 && s.ids[0] < 256) br.pendingPlaceId = s.ids[0];
@@ -214,22 +230,24 @@ public final class Guide {
     }
 
     /**
-     * Infinite independent-player progression: rotates through all survival jobs (mining ores, chopping wood,
-     * farming/hunting food, expanding the base with varied structures up to a castle, crafting & placing modded
-     * machines/items, storing surplus at home, and exploring).
+     * Infinite independent-player progression: personality-weighted rotation across all survival jobs
+     * (deep branch mining, woodcutting, farming/hunting, expanding the base with varied blueprints,
+     * servicing real furnaces/modded machines, crafting modded gear, trading with other bots,
+     * organizing storage, and exploring).
      */
     static boolean routine(Brain br) {
         BotEntity b = br.b;
-        br.guideRest = 400; // 20 seconds between rounds
-        // At night when near a sheltered home, stay close and do local chores/storage instead of wandering far out
+        br.guideRest = 360;
         boolean night = Town.night(b.world);
-        int r = br.routineStep++ % 7;
+        int r = br.personality().pickRoutineSlot(br.routineStep++);
         if (r == 2 && !br.hasFarm && !Guide.exists(319)) r = 1;
-        if (r == 3 && (!b.hasHome || br.routineHouses >= 8)) r = 0;
+        if (r == 3 && (!b.hasHome || br.routineHouses >= 10)) r = 0;
         int mod = r == 4 ? modItem(br) : 0;
-        if (r == 4 && mod == 0) r = 0;
+        if (r == 4 && mod == 0 && !MachineRunner.hasWork(br)) r = 0;
         if (r == 5 && (!b.hasHome || br.homeChest() == null)) r = 1;
         if (r == 6 && night && b.hasHome && br.routineHouses >= 1) r = 5;
+        // Periodically try a friendly social trade/visit with another independent bot (when PvP is off)
+        if ("off".equals(BotConfig.pvpMode) && !night && br.tradeCooldown <= 0 && r == 6 && br.trySocialTrade()) return true;
         String what;
         switch (r) {
             case 0: case 1: {
@@ -255,15 +273,18 @@ public final class Guide {
                 break;
             }
             case 3: {
-                String[] kinds = {"hut", "house", "tower", "house", "wall", "house", "tower", "castle"};
-                String kind = kinds[Math.min(br.routineHouses, kinds.length - 1)];
+                String kind = br.personality().nextBuildKind(br.routineHouses);
                 Blueprint p = Blueprint.of(kind, kind.equals("wall") ? 11 : 0);
                 if (!br.startBaseBuild(p, br.routineHouses == 0)) return false;
                 what = "expanding my base with a " + p.name;
                 break;
             }
             case 4: {
-                // the pack's mods: craft the next modded item/machine and place it at base if placeable
+                if (MachineRunner.hasWork(br)) {
+                    br.startJob(Brain.Job.GO_HOME);
+                    what = "running my base furnaces and machines";
+                    break;
+                }
                 br.routineMade.add(mod);
                 br.want = Want.forItem(mod); br.wantCount = b.count(mod) + 1;
                 boolean placeable = mod > 96 && mod < 256 && Bots.block(mod) != null;
