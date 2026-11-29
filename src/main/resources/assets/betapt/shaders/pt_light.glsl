@@ -806,6 +806,8 @@ void main() {
     imageStore(outAlbedo, px, vec4(albedo, gRough));
     imageStore(outExtra, px, vec4(max(extra, vec3(0.0)), gF0));
     storeGeom(px, geom);
-    imageStore(outDepth, px, vec4(h.water ? h.waterT : (h.hit ? h.t : -1.0)));
+    // Write the solid underwater surface (h.t) rather than the water surface (h.waterT) so OpenGL-rendered
+    // players, mobs, held items and particles submerged in water pass the depth test while walls/seafloor still occlude them.
+    imageStore(outDepth, px, vec4(h.hit ? h.t : (h.water ? h.waterT : -1.0)));
     imageStore(outSkyFog, px, max(skyFog, vec4(0.0)));
 }
