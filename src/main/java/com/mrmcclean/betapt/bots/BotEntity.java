@@ -79,16 +79,33 @@ public class BotEntity extends LivingEntity {
 
     // ------------------------------------------------------------------ ticking
 
+    private int nearCheck = -1;
+    private boolean near;
+
+    /** Any player within 96 blocks (looked at once a second). */
+    private boolean nearPlayer() {
+        if (nearCheck >= 0 && age - nearCheck < 20) return near;
+        nearCheck = age;
+        near = false;
+        for (Object o : world.players)
+            if (o instanceof net.minecraft.entity.player.PlayerEntity p && p != (Object) this && p.getSquaredDistance(this) < 96 * 96) { near = true; break; }
+        return near;
+    }
+
     @Override
     protected void tickLiving() {
         Bots.tickShared(this.world);
         if (this.world.isRemote) return;
         // stuck inside a block (sand fell, a door closed): climb out like a player would dig out
         if (isInsideWall()) { if (++wallTicks > 4) { climbOut(); wallTicks = 0; } } else wallTicks = 0;
+        // far from every player: think every other tick and keep the last move in between (half the work, same
+        // walking; slowFarBots in classicbots.properties)
+        if (!BotConfig.slowFarBots || (age & 1) == 0 || nearPlayer()) {
         this.sidewaysSpeed = 0;
         this.forwardSpeed = 0;
         this.jumping = false;
         try { brain.tick(); } catch (Throwable t) { if (errors++ < 3) { StringBuilder sb = new StringBuilder(); for (StackTraceElement e : t.getStackTrace()) { if (sb.length() > 400) break; sb.append(" at ").append(e); } Bots.log("brain error for " + botName() + ": " + t + sb); } }
+        }
         walkedLast = forwardSpeed > 0;
         if (this.isTouchingLava()) this.jumping = true;
         if (inWaterNow()) {
