@@ -4,6 +4,6 @@
   "package": "com.mrmcclean.betapt.bots.mixin",
   "plugin": "com.mrmcclean.betapt.bots.mixin.BotsMixinPlugin",
   "compatibilityLevel": "JAVA_17",
-  "client": ["BotChatClientMixin", "BotRenderersMixin", "EntityRegistryInvoker", "BotTestTickMixin", "BotTestPlayerMixin", "ChatScreenMixin", "ChatHudMixin"],
+  "client": ["BotKeepMixin", "BotChatClientMixin", "BotRenderersMixin", "EntityRegistryInvoker", "BotTestTickMixin", "BotTestPlayerMixin", "ChatScreenMixin", "ChatHudMixin"],
   "injectors": { "defaultRequire": 1 }
 }
