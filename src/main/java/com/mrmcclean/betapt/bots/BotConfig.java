@@ -14,6 +14,8 @@ public final class BotConfig {
     private BotConfig() {}
 
     public static boolean enabled = true;
+    /** The chunks around bots stay loaded, so they go on wherever they are (BotKeep). */
+    public static boolean keepLoaded = true;
     /** Anyone may give orders to any bot (false: only the player who made it). */
     public static boolean anyoneCommands = false;
     /** Bots may take from and put into chests away from their home (their owner's base). */
@@ -67,6 +69,7 @@ public final class BotConfig {
         Properties p = new Properties();
         if (file.isFile()) try (FileInputStream in = new FileInputStream(file)) { p.load(in); } catch (Exception ignored) {}
         enabled = b(p, "enabled", enabled);
+        keepLoaded = b(p, "keepLoaded", keepLoaded);
         anyoneCommands = b(p, "anyoneCommands", anyoneCommands);
         othersChests = b(p, "othersChests", othersChests);
         allowGrief = b(p, "allowGrief", allowGrief);
@@ -104,6 +107,7 @@ public final class BotConfig {
         if (file == null) return;
         Properties p = new Properties();
         p.setProperty("enabled", "" + enabled);
+        p.setProperty("keepLoaded", "" + keepLoaded);
         p.setProperty("anyoneCommands", "" + anyoneCommands);
         p.setProperty("othersChests", "" + othersChests);
         p.setProperty("allowGrief", "" + allowGrief);

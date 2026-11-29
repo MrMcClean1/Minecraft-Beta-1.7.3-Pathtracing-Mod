@@ -417,7 +417,7 @@ final class BotState {
         } catch (Throwable ignored) {}
     }
 
-    private static List<Snapshot> readFile(File f) {
+    static List<Snapshot> readFile(File f) {
         List<Snapshot> out = new ArrayList<>();
         Properties p = new Properties();
         try (InputStream in = new FileInputStream(f)) { p.load(in); } catch (Throwable e) { return out; }
