@@ -321,8 +321,17 @@ public final class Bots {
             case "anyone": BotConfig.anyoneCommands = flag(a, BotConfig.anyoneCommands); BotConfig.save(); tell(p, "Anyone may give bots orders: " + BotConfig.anyoneCommands); return;
             case "map": BotConfig.showOnMap = flag(a, BotConfig.showOnMap); BotConfig.save(); tell(p, "Bots on the minimap: " + BotConfig.showOnMap); return;
             case "timber": BotConfig.timber = flag(a, BotConfig.timber); BotConfig.save(); tell(p, "Bot timber (verified trees): " + (BotConfig.timber ? "on" : "off") + "."); return;
+            case "pvp": { // optional PvP: /bot pvp off|bots|all (off by default)
+                String t = a.length > 1 ? a[1].toLowerCase(Locale.ROOT) : "";
+                if (t.equals("bvb") || t.equals("bot")) t = "bots";
+                else if (t.equals("ffa") || t.equals("on") || t.equals("players") || t.equals("player")) t = "all";
+                if (t.equals("off") || t.equals("bots") || t.equals("all")) { BotConfig.pvpMode = t; BotConfig.save(); }
+                String desc = BotConfig.pvpMode.equals("bots") ? "bots (bot vs bot)" : BotConfig.pvpMode.equals("all") ? "all (bot vs bot vs player)" : "off";
+                tell(p, "Bot PvP: " + desc + ". /bot pvp off|bots|all");
+                return;
+            }
             default:
-                tell(p, "/bot on|off, spawn [name], list, remove <name>, tp <name>, model [name] [url] | model off|on, grief|chests|anyone|map|timber on|off, town [on|off|start|stop], doctor [on|off], voice [on|off], next, guide [on|off], nametags [on|off], chat [all|replies|off], invulnerable [on|off]");
+                tell(p, "/bot on|off, spawn [name], list, remove <name>, tp <name>, model [name] [url] | model off|on, grief|chests|anyone|map|timber on|off, pvp [off|bots|all], town [on|off|start|stop], doctor [on|off], voice [on|off], next, guide [on|off], nametags [on|off], chat [all|replies|off], invulnerable [on|off]");
                 tell(p, "Talk to a bot by name: \"Ezra follow me\", \"Ezra bring me 16 iron\", \"Ezra set up a base here\",");
                 tell(p, "\"Ezra keep me stocked with 32 coal\", \"Ezra put things away\", \"bots guard\". Right-click a bot to give it what you hold.");
         }

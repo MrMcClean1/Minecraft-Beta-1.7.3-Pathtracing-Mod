@@ -13,7 +13,7 @@ public class BotsScreen extends Screen {
 
     public BotsScreen(Screen parent) { this.parent = parent; }
 
-    private static final int COUNT = 15, ROW = 22;
+    private static final int COUNT = 16, ROW = 22;
 
     /** The first row: the block (toggles, a gap, Done) centred, with room for the title above when there is. */
     private static int top(int h) { int block = (COUNT + 1) / 2 * ROW + 4 + 20; return Math.max(14, Math.min(h / 6, (h - block) / 2)); }
@@ -34,6 +34,11 @@ public class BotsScreen extends Screen {
 
     private static String onOff(boolean b) { return b ? "ON" : "OFF"; }
 
+    private static String pvpLabel() {
+        String m = ActiveBots.text("pvpMode");
+        return "bots".equals(m) ? "Bot vs Bot" : "all".equals(m) ? "All (FFA)" : "OFF";
+    }
+
     private static String text(int id) {
         return switch (id) {
             case 1 -> "Bot list (Tab): " + onOff(ActiveBots.flag("tabList"));
@@ -51,6 +56,7 @@ public class BotsScreen extends Screen {
             case 13 -> "Bot chat: " + ActiveBots.text("botChat");
             case 14 -> "Player invulnerable: " + onOff(ActiveBots.flag("invulnerable"));
             case 15 -> "Bot timber: " + onOff(ActiveBots.flag("timber"));
+            case 16 -> "PvP: " + pvpLabel();
             default -> "";
         };
     }
@@ -73,6 +79,7 @@ public class BotsScreen extends Screen {
             case 14 -> ActiveBots.toggle("invulnerable");
             case 15 -> ActiveBots.toggle("timber");
             case 13 -> { String c = ActiveBots.text("botChat"); ActiveBots.setText("botChat", c.equals("all") ? "replies" : c.equals("replies") ? "off" : "all"); }
+            case 16 -> { String m = ActiveBots.text("pvpMode"); ActiveBots.setText("pvpMode", "off".equals(m) ? "bots" : "bots".equals(m) ? "all" : "off"); }
             case 200 -> { this.minecraft.setScreen(this.parent); return; }
             default -> { return; }
         }

@@ -23,7 +23,11 @@ public final class Model {
 
     private static final class Job {
         final String system, user; final Consumer<String> onAnswer; final Runnable onFail; final long deadline;
-        Job(String system, String user, Consumer<String> a, Runnable f) { this.system = system; this.user = user; onAnswer = a; onFail = f; deadline = System.currentTimeMillis() + 30000; }
+        final boolean raw; final int maxTokens;
+        Job(String system, String user, Consumer<String> a, Runnable f, boolean raw, int maxTokens) {
+            this.system = system; this.user = user; onAnswer = a; onFail = f; this.raw = raw; this.maxTokens = maxTokens;
+            deadline = System.currentTimeMillis() + 30000;
+        }
     }
     private static final LinkedBlockingQueue<Job> jobs = new LinkedBlockingQueue<>();
     private static final ConcurrentLinkedQueue<Runnable> done = new ConcurrentLinkedQueue<>();
@@ -36,6 +40,15 @@ public final class Model {
 
     /** Ask; onAnswer or onFail runs later on the game thread (from poll()). */
     public static void ask(String system, String user, Consumer<String> onAnswer, Runnable onFail) {
+        askInternal(system, user, false, 120, onAnswer, onFail);
+    }
+
+    /** Structured planner / blueprint query without 95-char chat truncation (keeps newlines). */
+    public static void askRaw(String system, String user, int maxTokens, Consumer<String> onAnswer, Runnable onFail) {
+        askInternal(system, user, true, maxTokens, onAnswer, onFail);
+    }
+
+    private static void askInternal(String system, String user, boolean raw, int maxTokens, Consumer<String> onAnswer, Runnable onFail) {
         start();
         long now = System.currentTimeMillis();
         synchronized (recent) {
@@ -43,7 +56,7 @@ public final class Model {
             if (!ready() || recent.size() >= BotConfig.modelPerMinute || jobs.size() > 3) { done.add(onFail); return; }
             recent.addLast(now);
         }
-        jobs.add(new Job(system, user, onAnswer, onFail));
+        jobs.add(new Job(system, user, onAnswer, onFail, raw, maxTokens));
     }
 
     /** Run finished answers; call once a tick from the game thread. */
@@ -70,8 +83,8 @@ public final class Model {
                 if (j == null) continue;
                 if (System.currentTimeMillis() > j.deadline) { done.add(j.onFail); continue; }
                 String a;
-                try { a = chat(j.system, j.user); } catch (Exception e) { a = null; available = false; status = "error: " + e.getMessage(); }
-                a = clean(a);
+                try { a = chat(j.system, j.user, j.maxTokens); } catch (Exception e) { a = null; available = false; status = "error: " + e.getMessage(); }
+                a = j.raw ? cleanRaw(a) : clean(a);
                 if (a == null || a.isEmpty()) done.add(j.onFail);
                 else { final String ans = a; done.add(() -> j.onAnswer.accept(ans)); }
             } catch (InterruptedException ie) { return; } catch (Throwable ignored) {}
@@ -88,16 +101,24 @@ public final class Model {
         } catch (Exception e) { available = false; status = "no model server at " + BotConfig.modelUrl; }
     }
 
-    private static String chat(String system, String user) throws Exception {
+    private static String chat(String system, String user, int maxTokens) throws Exception {
         boolean openai = "openai".equalsIgnoreCase(BotConfig.modelApi);
         String msgs = "[{\"role\":\"system\",\"content\":" + q(system) + "},{\"role\":\"user\",\"content\":" + q(user) + "}]";
         String body = openai
-                ? "{\"model\":" + q(BotConfig.model) + ",\"messages\":" + msgs + ",\"max_tokens\":120,\"temperature\":0.7}"
-                : "{\"model\":" + q(BotConfig.model) + ",\"messages\":" + msgs + ",\"stream\":false,\"think\":false,\"options\":{\"num_predict\":120,\"temperature\":0.7}}";
+                ? "{\"model\":" + q(BotConfig.model) + ",\"messages\":" + msgs + ",\"max_tokens\":" + maxTokens + ",\"temperature\":0.6}"
+                : "{\"model\":" + q(BotConfig.model) + ",\"messages\":" + msgs + ",\"stream\":false,\"think\":false,\"options\":{\"num_predict\":" + maxTokens + ",\"temperature\":0.6}}";
         String r = http(BotConfig.modelUrl + (openai ? "/v1/chat/completions" : "/api/chat"), body, BotConfig.modelTimeoutMs);
         if (r == null) return null;
         Matcher m = Pattern.compile("\"content\"\\s*:\\s*\"((?:[^\"\\\\]|\\\\.)*)\"").matcher(r);
         return m.find() ? unq(m.group(1)) : null;
+    }
+
+    /** Multi-line clean for planner/blueprint output (strips think blocks and unsafe text). */
+    public static String cleanRaw(String s) {
+        if (s == null) return null;
+        s = s.replaceAll("(?s)<think>.*?</think>", "").trim();
+        if (NEVER.matcher(s).find()) return null;
+        return s.length() > 1600 ? s.substring(0, 1600) : s;
     }
 
     // ------------------------------------------------------------------ text safety
