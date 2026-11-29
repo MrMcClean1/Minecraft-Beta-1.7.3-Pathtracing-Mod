@@ -520,7 +520,7 @@ public class Brain {
             if (b.count(54) > 0) {
                 int[] spot = freeSpotNear(b.homeX, b.homeY, b.homeZ);
                 if (spot != null) {
-                    b.world.setBlock(spot[0], spot[1], spot[2], 54);
+                    b.world.setBlock(spot[0], spot[1], spot[2], 54); Names.placed(b.world, spot[0], spot[1], spot[2], 54);
                     if (b.world.getBlockId(spot[0], spot[1], spot[2]) == 54) { b.take(54, 1); say("Base set. I put a chest here for our things."); return; } // only said once it is really there
                 }
             }
@@ -903,6 +903,7 @@ public class Brain {
         float hard = blk.getHardness();
         digProgress += hard == 0 ? 1 : ok ? speed / hard / 30F : 1F / hard / 100F;
         if (b.age % 5 == 0) b.swing();
+        if (b.age % 4 == 0) Names.digging(b.world, x, y, z, id); // the tap a player's digging makes
         if (digProgress < 1) return false;
         digProgress = 0;
         int meta = b.world.getBlockMeta(x, y, z);
@@ -1161,7 +1162,7 @@ public class Brain {
         if (block == 0 || b.world.getBlockId(x, y + 2, z) != 0) return false;
         if (at != 0 && (Nav.water(at) || Bots.block(at) == null || Bots.block(at).material.blocksMovement())) return false; // nothing to put a block in: no hop (it bounced up and down)
         b.setPosition(b.x, b.y + 1.1, b.z);
-        b.world.setBlock(x, y, z, block); b.take(block, 1);
+        b.world.setBlock(x, y, z, block); Names.placed(b.world, x, y, z, block); b.take(block, 1);
         return true;
     }
 
@@ -1275,7 +1276,7 @@ public class Brain {
         if (b.count(54) <= 0) return false;
         int[] spot = freeSpotNear(b.homeX, b.homeY, b.homeZ);
         if (spot == null) return false;
-        b.world.setBlock(spot[0], spot[1], spot[2], 54);
+        b.world.setBlock(spot[0], spot[1], spot[2], 54); Names.placed(b.world, spot[0], spot[1], spot[2], 54);
         if (b.world.getBlockId(spot[0], spot[1], spot[2]) == 54) { b.take(54, 1); return true; }
         return false;
     }
@@ -1301,7 +1302,7 @@ public class Brain {
         if (id <= 4 || id == 12 || id == 13 || id == 17 || id == 18 || natural(id)) return false;
         int[] spot = freeSpotNear(b.homeX, b.homeY, b.homeZ);
         if (spot == null) return false;
-        b.world.setBlock(spot[0], spot[1], spot[2], id);
+        b.world.setBlock(spot[0], spot[1], spot[2], id); Names.placed(b.world, spot[0], spot[1], spot[2], id);
         if (b.world.getBlockId(spot[0], spot[1], spot[2]) == id) { b.take(id, 1); return true; }
         return false;
     }
@@ -1427,7 +1428,7 @@ public class Brain {
         if (b.count(50) == 0 && b.count(263) >= 1 && b.count(280) >= 1) craft(50, 4, new int[]{263, 1, 280, 1});
         if (b.count(50) <= 0) return;
         if (b.world.getBlockId(x, y, z) == 0 && solid(x, y - 1, z)) {
-            b.world.setBlock(x, y, z, 50, 5);
+            b.world.setBlock(x, y, z, 50, 5); Names.placed(b.world, x, y, z, 50);
             b.take(50, 1);
         }
     }
@@ -1453,7 +1454,7 @@ public class Brain {
         if (mat == 0) return;
         int x = MathHelper.floor(b.x), y = MathHelper.floor(b.boundingBox.minY), z = MathHelper.floor(b.z);
         if (Nav.water(b.world.getBlockId(x, y, z)) && b.world.getBlockId(x, y + 1, z) == 0) {
-            b.world.setBlock(x, y, z, mat);
+            b.world.setBlock(x, y, z, mat); Names.placed(b.world, x, y, z, mat);
             b.take(mat, 1);
             b.setPosition(x + 0.5, y + 1.1, z + 0.5);
         }
@@ -1489,7 +1490,7 @@ public class Brain {
             if (y < 2 || y > 124) continue;
             int id = b.world.getBlockId(x, y, z);
             if (id == 2 || id == 3 || id == 12) {
-                b.world.setBlock(x, y, z, 4);
+                b.world.setBlock(x, y, z, 4); Names.placed(b.world, x, y, z, 4);
                 b.take(4, 1);
             }
         }
@@ -1509,7 +1510,7 @@ public class Brain {
             if (y <= 2 || Math.abs(y - b.homeY) > 6) continue;
             if (findNear(new int[]{50}, x, y, z, 5, false) != null) continue;
             if (b.world.getBlockId(x, y, z) == 0 && Town.solidGround(b.world, x, y - 1, z) && !liquidNext(x, y, z)) {
-                b.world.setBlock(x, y, z, 50, 5);
+                b.world.setBlock(x, y, z, 50, 5); Names.placed(b.world, x, y, z, 50);
                 b.take(50, 1);
                 placed++;
             }
@@ -1521,7 +1522,7 @@ public class Brain {
         if (Bots.block(63) == null) return;
         int gy = Town.groundYNear(b.world, x, y, z);
         if (b.world.getBlockId(x, gy, z) != 0 || !Town.solidGround(b.world, x, gy - 1, z)) return;
-        b.world.setBlock(x, gy, z, 63, 0);
+        b.world.setBlock(x, gy, z, 63, 0); Names.placed(b.world, x, gy, z, 63);
         BlockEntity be = b.world.getBlockEntity(x, gy, z);
         if (be instanceof net.minecraft.block.entity.SignBlockEntity) {
             net.minecraft.block.entity.SignBlockEntity sb = (net.minecraft.block.entity.SignBlockEntity) be;
@@ -1734,7 +1735,7 @@ public class Brain {
         int[] f = findNear(new int[]{61, 62}, MathHelper.floor(b.x), MathHelper.floor(b.y), MathHelper.floor(b.z), 16, false);
         if (f == null && b.count(4) >= 8) {
             int[] spot = freeSpotNear(MathHelper.floor(b.x), MathHelper.floor(b.boundingBox.minY), MathHelper.floor(b.z));
-            if (spot != null) { b.take(4, 8); b.world.setBlock(spot[0], spot[1], spot[2], 61); f = spot; say("Built a furnace."); }
+            if (spot != null) { b.take(4, 8); b.world.setBlock(spot[0], spot[1], spot[2], 61); Names.placed(b.world, spot[0], spot[1], spot[2], 61); f = spot; say("Built a furnace."); }
         }
         if (f == null) return false;
         int fuel = b.count(263) * 8 + b.count(5) * 3 / 2 + b.count(17) * 3 / 2;
@@ -1952,7 +1953,7 @@ public class Brain {
             if (broke && !replaceable(b.world.getBlockId(w[0], w[1], w[2]))) planIndex++; // it won't come out: build around it
             return;
         }
-        b.world.setBlock(w[0], w[1], w[2], id);
+        b.world.setBlock(w[0], w[1], w[2], id); Names.placed(b.world, w[0], w[1], w[2], id);
         b.take(id, 1);
         b.swing();
         planIndex++; planShort = 0;
@@ -1973,7 +1974,7 @@ public class Brain {
             if (b.count(324) == 0 && b.count(5) >= 6) craft(324, 1, new int[]{5, 6});
             if (b.count(324) > 0 && b.world.getBlockId(dp[0], dp[1], dp[2]) == 0 && b.world.getBlockId(dp[0], dp[1] + 1, dp[2]) == 0) {
                 int m = new int[]{1, 0, 3, 2}[f & 3]; // the panel along the wall
-                b.world.setBlock(dp[0], dp[1], dp[2], 64, m); b.world.setBlock(dp[0], dp[1] + 1, dp[2], 64, m | 8);
+                b.world.setBlock(dp[0], dp[1], dp[2], 64, m); Names.placed(b.world, dp[0], dp[1], dp[2], 64); b.world.setBlock(dp[0], dp[1] + 1, dp[2], 64, m | 8);
                 b.take(324, 1); did.add("a door");
             }
         }
@@ -1981,21 +1982,21 @@ public class Brain {
             craftTools(false); // torches, if it has coal
             int[] torch = Blueprint.place(new int[]{1, 0, 1, 0}, ox, oy, oz, f), chest = Blueprint.place(new int[]{1, 0, d - 2, 0}, ox, oy, oz, f),
                     furnace = Blueprint.place(new int[]{w - 2, 0, d - 2, 0}, ox, oy, oz, f);
-            if (BotConfig.houseTorches && b.count(50) > 0 && free(torch)) { b.world.setBlock(torch[0], torch[1], torch[2], 50, 5); b.take(50, 1); did.add("a torch"); }
+            if (BotConfig.houseTorches && b.count(50) > 0 && free(torch)) { b.world.setBlock(torch[0], torch[1], torch[2], 50, 5); Names.placed(b.world, torch[0], torch[1], torch[2], 50); b.take(50, 1); did.add("a torch"); }
             if (BotConfig.houseChest && homeChest() == null) {
                 if (b.count(54) == 0 && b.count(5) >= 8) craft(54, 1, new int[]{5, 8});
-                if (b.count(54) > 0 && free(chest)) { b.world.setBlock(chest[0], chest[1], chest[2], 54, 0); b.take(54, 1); did.add("a chest"); }
+                if (b.count(54) > 0 && free(chest)) { b.world.setBlock(chest[0], chest[1], chest[2], 54, 0); Names.placed(b.world, chest[0], chest[1], chest[2], 54); b.take(54, 1); did.add("a chest"); }
             }
             if (BotConfig.houseFurnace) {
                 if (b.count(61) == 0 && b.count(4) >= 8) craft(61, 1, new int[]{4, 8});
-                if (b.count(61) > 0 && free(furnace)) { b.world.setBlock(furnace[0], furnace[1], furnace[2], 61, 0); b.take(61, 1); did.add("a furnace"); }
+                if (b.count(61) > 0 && free(furnace)) { b.world.setBlock(furnace[0], furnace[1], furnace[2], 61, 0); Names.placed(b.world, furnace[0], furnace[1], furnace[2], 61); b.take(61, 1); did.add("a furnace"); }
             }
         // a bed along the right-hand wall, its head to the back (Beta: 3 wool and 3 planks make one)
         if (BotConfig.houseBed && w >= 5 && d >= 5) {
             int[] foot = Blueprint.place(new int[]{w - 2, 0, 1, 0}, ox, oy, oz, f), head = Blueprint.place(new int[]{w - 2, 0, 2, 0}, ox, oy, oz, f);
             if (b.count(355) == 0 && b.count(35) >= 3 && b.count(5) >= 3) craft(355, 1, new int[]{35, 3, 5, 3});
             if (b.count(355) > 0 && free(foot) && free(head)) {
-                b.world.setBlock(foot[0], foot[1], foot[2], 26, f & 3); b.world.setBlock(head[0], head[1], head[2], 26, (f & 3) | 8);
+                b.world.setBlock(foot[0], foot[1], foot[2], 26, f & 3); Names.placed(b.world, foot[0], foot[1], foot[2], 26); b.world.setBlock(head[0], head[1], head[2], 26, (f & 3) | 8);
                 b.take(355, 1); did.add("a bed");
             }
         }        }
@@ -2129,8 +2130,8 @@ public class Brain {
         b.swing();
         switch (w[3]) {
             case 1: b.world.setBlock(w[0], w[1] + 1, w[2], 0); if (rnd.nextInt(8) == 0) b.add(new ItemStack(295, 1, 0)); break;
-            case 2: b.world.setBlock(w[0], w[1], w[2], 60); if (rnd.nextInt(6) == 0) b.add(new ItemStack(295, 1, 0)); break; // tilled grass turns up seeds now and then
-            case 3: b.world.setBlock(w[0], w[1] + 1, w[2], 59); b.take(295, 1); planted++; break;
+            case 2: b.world.setBlock(w[0], w[1], w[2], 60); Names.placed(b.world, w[0], w[1], w[2], 60); if (rnd.nextInt(6) == 0) b.add(new ItemStack(295, 1, 0)); break; // tilled grass turns up seeds now and then
+            case 3: b.world.setBlock(w[0], w[1] + 1, w[2], 59); Names.placed(b.world, w[0], w[1] + 1, w[2], 59); b.take(295, 1); planted++; break;
             case 4:
                 b.world.setBlock(w[0], w[1] + 1, w[2], 0);
                 b.add(new ItemStack(296, 1, 0)); b.add(new ItemStack(295, 1 + rnd.nextInt(3), 0)); harvested++;

@@ -22,6 +22,20 @@ public final class Names {
         return k.replaceAll("([a-z])([A-Z])", "$1 $2").toLowerCase(Locale.ROOT);
     }
 
+    /** A bot put a block down: its sound, as a player's (sounds in classicbots.properties). */
+    public static void placed(net.minecraft.world.World w, int x, int y, int z, int id) {
+        net.minecraft.block.Block b = id > 0 && id < net.minecraft.block.Block.BLOCKS.length ? net.minecraft.block.Block.BLOCKS[id] : null;
+        if (!BotConfig.sounds || w == null || b == null || b.soundGroup == null) return;
+        w.playSound(x + 0.5, y + 0.5, z + 0.5, b.soundGroup.getSound(), (b.soundGroup.getVolume() + 1.0F) / 2.0F, b.soundGroup.getPitch() * 0.8F);
+    }
+
+    /** A bot hitting a block it's breaking: the tap a player's digging makes. */
+    public static void digging(net.minecraft.world.World w, int x, int y, int z, int id) {
+        net.minecraft.block.Block b = id > 0 && id < net.minecraft.block.Block.BLOCKS.length ? net.minecraft.block.Block.BLOCKS[id] : null;
+        if (!BotConfig.sounds || w == null || b == null || b.soundGroup == null) return;
+        w.playSound(x + 0.5, y + 0.5, z + 0.5, b.soundGroup.getSound(), (b.soundGroup.getVolume() + 1.0F) / 8.0F, b.soundGroup.getPitch() * 0.5F);
+    }
+
     static void breakEffect(net.minecraft.world.World w, int x, int y, int z, int id, int meta) {
         // StationAPI reads this number its own way (a leaf block with meta 8 came out as id 2066 and threw): just the id there
         try { w.worldEvent(2001, x, y, z, id + (meta & 15) * 256); }

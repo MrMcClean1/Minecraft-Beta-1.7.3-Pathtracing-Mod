@@ -292,7 +292,7 @@ public final class Town {
             if (spot != null) {
                 int cx = spot[0], cy = spot[1], cz = spot[2];
                 if (clearSpot(w, cx, cy, cz) && solidGround(w, cx, cy - 1, cz) && w.getBlockId(cx, cy - 1, cz) != 54) {
-                    w.setBlock(cx, cy, cz, 54);
+                    w.setBlock(cx, cy, cz, 54); Names.placed(w, cx, cy, cz, 54);
                     if (w.getBlockId(cx, cy, cz) == 54) { b.take(54, 1); m.y = cy; m.d.y = cy; br.say("The market chest is down."); return true; }
                 }
             }
@@ -317,12 +317,12 @@ public final class Town {
             for (int[] c : path(w, m, i)) {
                 int top = groundY(w, c[0], c[1]) - 1, id = w.getBlockId(c[0], top, c[1]);
                 if (id != 2 && id != 3) continue;
-                if (flat(b, c[0] + 0.5, c[1] + 0.5) > 3.5) { if (++m.walk > 400) { w.setBlock(c[0], top, c[1], 4); m.walk = 0; } else b.walkTo(c[0] + 0.5, top + 1, c[1] + 0.5, 2.5); return true; }
+                if (flat(b, c[0] + 0.5, c[1] + 0.5) > 3.5) { if (++m.walk > 400) { w.setBlock(c[0], top, c[1], 4); Names.placed(w, c[0], top, c[1], 4); m.walk = 0; } else b.walkTo(c[0] + 0.5, top + 1, c[1] + 0.5, 2.5); return true; }
                 m.walk = 0;
                 b.stopMoving();
                 if (b.age % 4 != 0) return true;
                 b.swing();
-                w.setBlock(c[0], top, c[1], 4);
+                w.setBlock(c[0], top, c[1], 4); Names.placed(w, c[0], top, c[1], 4);
                 b.take(4, 1);
                 return true;
             }

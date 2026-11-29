@@ -16,6 +16,8 @@ public final class BotConfig {
     public static boolean enabled = true;
     /** The chunks around bots stay loaded, so they go on wherever they are (BotKeep). */
     public static boolean keepLoaded = true;
+    /** Bots make a player's sounds: footsteps, placing and digging blocks, getting hurt (sounds=false: silent). */
+    public static boolean sounds = true;
     /** Bots more than 96 blocks from every player think every other tick (half the work, same walking). */
     public static boolean slowFarBots = true;
     /** Anyone may give orders to any bot (false: only the player who made it). */
@@ -72,6 +74,7 @@ public final class BotConfig {
         if (file.isFile()) try (FileInputStream in = new FileInputStream(file)) { p.load(in); } catch (Exception ignored) {}
         enabled = b(p, "enabled", enabled);
         keepLoaded = b(p, "keepLoaded", keepLoaded);
+        sounds = b(p, "sounds", sounds);
         slowFarBots = b(p, "slowFarBots", slowFarBots);
         anyoneCommands = b(p, "anyoneCommands", anyoneCommands);
         othersChests = b(p, "othersChests", othersChests);
@@ -111,6 +114,7 @@ public final class BotConfig {
         Properties p = new Properties();
         p.setProperty("enabled", "" + enabled);
         p.setProperty("keepLoaded", "" + keepLoaded);
+        p.setProperty("sounds", "" + sounds);
         p.setProperty("slowFarBots", "" + slowFarBots);
         p.setProperty("anyoneCommands", "" + anyoneCommands);
         p.setProperty("othersChests", "" + othersChests);

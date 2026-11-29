@@ -131,7 +131,8 @@ public final class Bots {
     public static void autoSpawn(PlayerEntity p, Object world) {
         if (p == null || world == null || !BotConfig.enabled || BotTest.ON || otherTest()) return;
         World w = p.world;
-        if (w != null && !w.isRemote) BotState.tick(w);
+        if (w != null && w.isRemote) return; // joined a server: bots there are the server's (asking here only said "this server doesn't have them")
+        if (w != null) BotState.tick(w);
         if (BotConfig.autoSpawn > 0 && autoSpawnedIn != world) {
             if (++autoSpawnWait < 100) return; // let the world settle first
             autoSpawnWait = 0;

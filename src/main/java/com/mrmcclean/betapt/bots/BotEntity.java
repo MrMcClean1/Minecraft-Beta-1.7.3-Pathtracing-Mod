@@ -76,6 +76,10 @@ public class BotEntity extends LivingEntity {
     @Override protected String getHurtSound() { return "random.hurt"; }
     @Override protected String getDeathSound() { return "random.hurt"; }
     @Override protected String getRandomSound() { return null; }
+    // sounds=false in classicbots.properties: a silent bot (no hurt sounds, no footsteps)
+    @Override protected float getSoundVolume() { return BotConfig.sounds ? 1.0F : 0.0F; }
+    // a server's bot on a client walks by position updates, not by moving: its footsteps come from remoteSteps
+    @Override protected boolean bypassesSteppingEffects() { return BotConfig.sounds && !world.isRemote && super.bypassesSteppingEffects(); }
 
     // ------------------------------------------------------------------ ticking
 
@@ -187,7 +191,26 @@ public class BotEntity extends LivingEntity {
     public void tick() {
         if (DEBUG && age % 40 == 0) Bots.log("tick " + botName() + " interp " + interpolateOnly + " health " + health + " dead " + dead + " remote " + world.isRemote);
         super.tick();
+        if (world.isRemote) remoteSteps();
         if (swingTicks > 0) { swingTicks--; this.swingAnimationProgress = (8 - swingTicks) / 8.0F; } else this.swingAnimationProgress = 0;
+    }
+
+    private double stepX = Double.NaN, stepZ, stepWalked;
+
+    /** A server's bot, seen on a client: a footstep for each block and a bit it walks, as a player's. */
+    private void remoteSteps() {
+        double dx = x - stepX, dz = z - stepZ;
+        stepX = x; stepZ = z;
+        if (!BotConfig.sounds || Double.isNaN(dx)) return;
+        double d = Math.sqrt(dx * dx + dz * dz);
+        if (d > 2) return; // moved far at once: not a walk
+        stepWalked += d * 0.6;
+        if (stepWalked < 1) return;
+        stepWalked -= Math.floor(stepWalked);
+        int id = world.getBlockId(MathHelper.floor(x), MathHelper.floor(y - 0.2), MathHelper.floor(z));
+        net.minecraft.block.Block b = id > 0 && id < net.minecraft.block.Block.BLOCKS.length ? net.minecraft.block.Block.BLOCKS[id] : null;
+        if (b == null || b.soundGroup == null) return; // in the air or in water
+        world.playSound(this, b.soundGroup.getSound(), b.soundGroup.getVolume() * 0.15F, b.soundGroup.getPitch());
     }
 
     public boolean see(Entity e) { return canSee(e); }
@@ -394,7 +417,7 @@ public class BotEntity extends LivingEntity {
                 if (block != 0) {
                     forwardSpeed = 0;
                     face(q[0] + 0.5, q[1] - 0.5, q[2] + 0.5);
-                    world.setBlock(q[0], q[1] - 1, q[2], block);
+                    world.setBlock(q[0], q[1] - 1, q[2], block); Names.placed(world, q[0], q[1] - 1, q[2], block);
                     take(block, 1);
                     swing();
                     stuckTicks = 0; noMoveTicks = 0;
