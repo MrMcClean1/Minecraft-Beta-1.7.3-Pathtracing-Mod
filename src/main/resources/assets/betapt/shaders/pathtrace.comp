@@ -195,6 +195,27 @@ bool hitBox(vec3 o, vec3 invD, vec3 bmin, vec3 bmax, float tMin, float tMaxV, ou
     return true;
 }
 
+// The next surface of a box along the ray: its near side, or its far side seen from inside (after a see-through
+// pixel of a pipe's frame, or a ray that starts inside the box, like light leaving a pipe's inner face). n faces the ray (for lighting), nOut is the side's own outward normal (its texture).
+bool hitBoxAny(vec3 o, vec3 invD, vec3 bmin, vec3 bmax, float tMin, float tMaxV, float back, out float tHit, out vec3 n, out vec3 nOut) {
+    vec3 t0 = (bmin - o) * invD, t1 = (bmax - o) * invD;
+    vec3 tn = min(t0, t1), tf = max(t0, t1), s = sign(invD);
+    float tNear = max(max(tn.x, tn.y), tn.z), tFar = min(min(tf.x, tf.y), tf.z);
+    if (tNear > tFar) return false;
+    if (tNear > tMin - back) { // its near side (back: how far behind tMin a side still counts, a ray entering the cell on it)
+        if (tNear > tMaxV || tFar < tMin + 1e-4) return false;
+        tHit = max(tNear, tMin);
+        nOut = tNear == tn.x ? vec3(-s.x, 0.0, 0.0) : tNear == tn.y ? vec3(0.0, -s.y, 0.0) : vec3(0.0, 0.0, -s.z);
+        n = nOut;
+        return true;
+    }
+    if (tFar <= tMin + 1e-4 || tFar > tMaxV) return false;
+    tHit = tFar;
+    nOut = tFar == tf.x ? vec3(s.x, 0.0, 0.0) : tFar == tf.y ? vec3(0.0, s.y, 0.0) : vec3(0.0, 0.0, s.z);
+    n = -nOut;
+    return true;
+}
+
 // M6: mobs. Each is a group of rotated boxes with Beta's skin layout. The nearest box along the
 // ray (before maxT) wins; each mob's bounding box is tested first, so rays only look at the parts
 // of mobs they pass near. A part is a rotated box: the ray is moved into the box's own axes
@@ -389,8 +410,13 @@ Hit trace(vec3 o, vec3 d, float maxT, bool primary) {
                 // coordinates (local = M * (p - pivot)), tested against a plain box there, and the
                 // normal is turned back with M's transpose.
                 uint boxWord = blockInfo[entry * 9u + 7u], nBoxes = boxWord & 15u, firstBox = boxWord >> 4;
+                // a see-through pixel (a pipe's frame): look further into the block, its far sides too, as Beta draws them
+                float tCur = t;
+                bool behind = false;
+                for (int pass = 0; pass < 4; pass++) {
                 float best = 1e30;
                 uint bestK = 0u;
+                found = false;
                 for (uint k = 0u; k < nBoxes; k++) {
                     uint base = (firstBox + k) * 5u;
                     vec4 a = blockBox[base];
@@ -413,8 +439,8 @@ Hit trace(vec3 o, vec3 d, float maxT, bool primary) {
                         vec3 rd = d * Mt;
                         rinv = 1.0 / mix(rd, vec3(1e-8), lessThan(abs(rd), vec3(1e-8)));
                     }
-                    float th; vec3 nn;
-                    if (hitBox(ro, rinv, lo3, hi3, t, tExit, th, nn) && th < best) { best = th; bestK = k; found = true; }
+                    float th; vec3 nn, no;
+                    if (hitBoxAny(ro, rinv, lo3, hi3, tCur, tExit, behind ? -1e-4 : 1e-3, th, nn, no) && th < best) { best = th; bestK = k; found = true; }
                 }
                 if (found) {
                     tHit = best;
@@ -431,9 +457,9 @@ Hit trace(vec3 o, vec3 d, float maxT, bool primary) {
                         rd = d * Mt;
                         rinv = 1.0 / mix(rd, vec3(1e-8), lessThan(abs(rd), vec3(1e-8)));
                     }
-                    float th; vec3 nn;
-                    hitBox(ro, rinv, lo3, hi3, t, tExit, th, nn);
-                    face = faceOf(nn);                        // which side of the box: picks the texture
+                    float th; vec3 nn, nf;
+                    hitBoxAny(ro, rinv, lo3, hi3, tCur, tExit, behind ? -1e-4 : 1e-3, th, nn, nf);
+                    face = faceOf(nf);                        // which side of the box: picks the texture
                     n = tilted ? normalize(Mt * nn) : nn;      // the real direction it faces: for lighting
                     vec3 hp = ro + rd * tHit;
                     if ((uint(a.w + 0.5) & 16u) != 0u || (flags & FLAG_BOX_UV) != 0u) { // texture centred on the stick
@@ -443,6 +469,12 @@ Hit trace(vec3 o, vec3 d, float maxT, bool primary) {
                     }
                     uv = faceUV(face, hp);
                     tileOverride = c.w > 0.5 ? int(c.w + 0.5) - 1 : -1;
+                    uint tw0 = tileOverride >= 0 ? uint(tileOverride) : blockInfo[entry * 9u + 1u + uint(face)];
+                    if ((flags & FLAG_TRANSLUCENT) == 0u && atlas(tw0 & 0xFFFFu, orientUV(uv, tw0 >> 16u)).a <= ALPHA_CUT) {
+                        tCur = best; behind = true; found = false; continue; // see-through here
+                    }
+                }
+                break;
                 }
             } else if (shape == CROSS) {
                 float best = 1e30;
