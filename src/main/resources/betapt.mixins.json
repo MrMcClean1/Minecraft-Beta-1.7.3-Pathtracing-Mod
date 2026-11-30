@@ -32,7 +32,7 @@
     "WorldRendererMixin",
     "EntityMoveMixin",
     "TessellatorCaptureMixin",
-    "TessellatorAccessor"
+    "TessellatorAccessor", "InventoryControlsMixin", "FurnaceFuelInvoker", "SlotInvAccessor", "ScreenClickInvoker"
   ],
   "injectors": {
     "defaultRequire": 1
