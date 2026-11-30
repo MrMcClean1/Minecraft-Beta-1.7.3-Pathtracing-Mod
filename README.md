@@ -156,6 +156,14 @@ the time of day and the tracer timings, and says the rest needs EE Balance.
 
 ## Other mods
 
+- **Modern inventory controls** are built in (single player, on by default): shift-click a crafting result crafts
+  all you can, ctrl-click one stack; shift-click moves a stack to the other side (chest and you, hotbar and the rest,
+  armour onto you, ore and fuel into the right furnace slot); left- or right-click + drag spreads a stack; double-click
+  gathers; a number key over a slot swaps it with that hotbar slot. Each can be switched off in
+  `.minecraft/config/inventorycontrols.properties` (`enabled=false`: all of them). On a server they're off (Beta's own
+  clicks then), and with InventoryTweaks StationAPI installed (the modpack) they stand aside for it. Don't add
+  InventoryTweaks StationAPI to plain Beta without StationAPI: with GlassConfigAPI and Beta PT it froze on a white
+  screen when a world opened. Test: an empty file `.minecraft/inventorycontrols-test/run` arms one launch.
 - OptiFine / OptiBabric: don't run it alongside this mod; both replace Beta's world rendering.
 - Other mods that change how the world, sky or entities are drawn will likely clash the same way.
 - StationAPI (the modpack's loader): supported. Modded blocks (IDs up to 4095) are traced with the shapes and
