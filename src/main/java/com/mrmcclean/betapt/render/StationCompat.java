@@ -406,6 +406,80 @@ public final class StationCompat {
         }
     }
 
+    /**
+     * A StationAPI block drawn from a model file: {kind, tile of faces 0..5, tinted faces}, kind 1 a cube's faces, 2 a
+     * cross (two diagonal planes, every face the same picture); -1 for a face the model doesn't say; tinted faces: a bit
+     * per face whose picture the game colours (grass, leaves: the model's tintindex). Null for a block without a
+     * model (Beta's own and classic mods' blocks: their texture numbers say) or when StationAPI isn't there.
+     */
+    public static int[] modelTiles(Object block) {
+        if (!PRESENT || atlasCells == null || block == null) return null;
+        try {
+            ClassLoader cl = StationCompat.class.getClassLoader();
+            Object state = block.getClass().getMethod("getDefaultState").invoke(block);
+            Object manager = Class.forName("net.modificationstation.stationapi.api.client.StationRenderAPI", true, cl).getMethod("getBakedModelManager").invoke(null);
+            Object models = manager.getClass().getMethod("getBlockModels").invoke(manager);
+            Object model = null;
+            for (Method m : models.getClass().getMethods()) if (m.getName().equals("getModel") && m.getParameterCount() == 1) model = m.invoke(models, state);
+            if (model == null || model == manager.getClass().getMethod("getMissingModel").invoke(manager)) return null;
+            if ((Boolean) model.getClass().getMethod("isBuiltin").invoke(model)) return null;
+            Method quads = null;
+            for (Method m : model.getClass().getMethods()) if (m.getName().equals("getQuads") && m.getParameterCount() == 3) quads = m;
+            if (quads == null) return null;
+            Object[] dirs = Class.forName("net.modificationstation.stationapi.api.util.math.Direction", true, cl).getEnumConstants();
+            int[] out = {1, -1, -1, -1, -1, -1, -1, 0};
+            boolean any = false;
+            for (int f = 0; f < 6; f++) {
+                java.util.List<?> q = (java.util.List<?>) quads.invoke(model, state, dirs[f], new java.util.Random(42));
+                if (!q.isEmpty()) { out[1 + f] = quadTile(q.get(0)); any |= out[1 + f] >= 0; if (tinted(q.get(0))) out[7] |= 1 << f; }
+            }
+            java.util.List<?> free = (java.util.List<?>) quads.invoke(model, state, null, new java.util.Random(42));
+            for (Object q : free) {
+                int t = quadTile(q);
+                if (t < 0) continue;
+                if (diagonal(q)) { // a cross: the same picture all round
+                    out[0] = 2;
+                    for (int f = 0; f < 6; f++) out[1 + f] = t;
+                    if (tinted(q)) out[7] = 63;
+                    return out;
+                }
+                Object face = q.getClass().getMethod("getFace").invoke(q);
+                int f = face instanceof Enum<?> e ? e.ordinal() : -1;
+                if (f >= 0 && f < 6 && out[1 + f] < 0) { out[1 + f] = t; any = true; if (tinted(q)) out[7] |= 1 << f; }
+            }
+            return any ? out : null;
+        } catch (Throwable t) {
+            return null;
+        }
+    }
+
+    private static boolean tinted(Object quad) {
+        try { return (Boolean) quad.getClass().getMethod("hasColor").invoke(quad); } catch (Throwable t) { return false; }
+    }
+
+    /** The grid tile of a model quad's picture (the middle of its sprite on the game atlas). */
+    private static int quadTile(Object quad) throws Exception {
+        Object sp = quad.getClass().getMethod("getSprite").invoke(quad);
+        if (sp == null) return -1;
+        float u0 = (Float) sp.getClass().getMethod("getMinU").invoke(sp), v0 = (Float) sp.getClass().getMethod("getMinV").invoke(sp);
+        float u1 = (Float) sp.getClass().getMethod("getMaxU").invoke(sp), v1 = (Float) sp.getClass().getMethod("getMaxV").invoke(sp);
+        return tileAtUV((u0 + u1) / 2, (v0 + v1) / 2);
+    }
+
+    /** Whether a model quad lies across the block (a cross's plane) rather than flat on one of its sides. */
+    private static boolean diagonal(Object quad) throws Exception {
+        int[] d = (int[]) quad.getClass().getMethod("getVertexData").invoke(quad);
+        int stride = d.length / 4;
+        if (stride < 3) return false;
+        boolean sameX = true, sameY = true, sameZ = true;
+        for (int i = 1; i < 4; i++) {
+            sameX &= Math.abs(Float.intBitsToFloat(d[i * stride]) - Float.intBitsToFloat(d[0])) < 1e-4f;
+            sameY &= Math.abs(Float.intBitsToFloat(d[i * stride + 1]) - Float.intBitsToFloat(d[1])) < 1e-4f;
+            sameZ &= Math.abs(Float.intBitsToFloat(d[i * stride + 2]) - Float.intBitsToFloat(d[2])) < 1e-4f;
+        }
+        return !(sameX || sameY || sameZ);
+    }
+
     private static int[] atlasCells;
     private static int atlasCellsW, atlasCellsH;
     private static boolean[] missingTiles = new boolean[0];

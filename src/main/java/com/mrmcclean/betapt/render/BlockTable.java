@@ -109,7 +109,7 @@ public final class BlockTable {
             final int src = Orientations.original(id); // an extra ID (a turned IC2 machine) draws its block
             Block b = src < nBlocks ? Block.BLOCKS[src] : null;
             for (int meta = 0; meta < 16; meta++) {
-                int shape = AIR, tint = TINT_NONE, tintMask = 0, flags = 0, constTint = 0xFFFFFF;
+                int shape = AIR, tint = TINT_NONE, tintMask = 0, flags = 0, constTint = 0xFFFFFF, modelTint = 0;
                 int[] tex = new int[6], raw = new int[6];
                 java.util.List<Part> parts = java.util.List.of(new Part(0, 0, 0, 1, 1, 1));
                 if (b != null && id != 0) {
@@ -162,6 +162,21 @@ public final class BlockTable {
                             if (cap.faceTile()[side] > 0 && cap.faceOrient()[side] != 0) { TURNED.add(id + ":" + side + "=" + cap.faceOrient()[side]); }
                     }
                     captured = cap;
+                    // a StationAPI block drawn from a model file (Tropicraft's flowers, Foodies' crops, It's Not Copper
+                    // Tools' saplings and leaves): the capture above draws it in a world without block states, which gives
+                    // Beta's cube with texture 0 (the grass top), or a cross it can't put on a side. Its model says.
+                    if (id >= 97 && CAPTURE && StationCompat.PRESENT) {
+                        boolean told = false;
+                        if (cap != null) for (int side = 0; side < 6; side++) if ((cap.faceTile()[side] & 0xFFFF) > 0 && cap.faceTile()[side] > 0) told = true;
+                        if (!told) {
+                            int[] mt = StationCompat.modelTiles(b);
+                            if (mt != null) {
+                                if (mt[0] == 2) shape = CROSS;
+                                for (int side = 0; side < 6; side++) if (mt[1 + side] >= 0) tex[side] = mt[1 + side];
+                                modelTint = mt[7];
+                            }
+                        }
+                    }
                     // drawn only by a block entity renderer (BuildCraft's engines and chutes: model boxes with their own
                     // texture files): no shape here; EntityCapture records those boxes each frame, like a mob's
                     if (id >= 97 && CAPTURE && cap == null && "no vertices".equals(BlockCapture.lastFailure) && rendererDrawn(view)) {
@@ -207,6 +222,11 @@ public final class BlockTable {
                         java.util.Arrays.fill(tex, (meta & 3) == 1 ? 132 : 52);
                     }
                     if (id == 31 && meta != 0) { tint = TINT_GRASS; tintMask = 63; }          // tall grass and fern
+                    // a model's faces the game colours (tintindex): leaves like leaves, plants and the rest like grass
+                    if (id >= 97 && tint == TINT_NONE && modelTint != 0) {
+                        tint = b.material == net.minecraft.block.material.Material.LEAVES ? TINT_FOLIAGE : TINT_GRASS;
+                        tintMask = modelTint;
+                    }
                     if (id >= 97 && tint == TINT_NONE) { // a modded block Beta draws in a colour (Aether clouds, coloured lamps)
                         int c = 0xFFFFFF;
                         try { c = b.getColor(meta); } catch (Throwable ignored) {}
