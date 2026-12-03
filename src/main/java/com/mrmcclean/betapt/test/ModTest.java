@@ -2178,6 +2178,17 @@ public final class ModTest {
      * shoots them in both tracers, then puts back what was there.
      */
     private static final List<int[]> mpRow = new ArrayList<>(); // x, y, z, id, old id, old meta
+    /** Entity-list id to the class the client should get: the Aether's bosses and mini cloud (never tracked before
+     *  the pack's fix) and both fireballs (they crashed servers). */
+    private static final java.util.Map<String, String> MP_ENTITIES = new java.util.LinkedHashMap<>();
+    static {
+        MP_ENTITIES.put("aether:FireMonster", "EntityFireMonster");
+        MP_ENTITIES.put("aether:Slider", "EntitySlider");
+        MP_ENTITIES.put("aether:Minicloud", "EntityMiniCloud");
+        MP_ENTITIES.put("aether:FiroBall", "EntityFiroBall");
+        MP_ENTITIES.put("aetherex:FiroBallEx", "EntityFiroBallEx");
+    }
+    private static final java.util.Set<String> mpSeen = new java.util.TreeSet<>();
     private static void mpModdedRow(Minecraft mc, boolean cmdOnly) {
         mpRow.clear();
         java.util.Map<String, Integer> perMod = new java.util.HashMap<>();
@@ -2432,6 +2443,26 @@ public final class ModTest {
         steps.add(m -> report.append("\nModded blocks over multiplayer\n"));
         steps.add(m -> mpModdedRow(m, cmdOnly));
         steps.add(m -> mark("modded blocks"));
+
+        // entities the pack's server fixes had to make visible, or that crashed servers: the server summons one of
+        // each 10 blocks ahead (/pt summon), the client must get each at least once (a fireball may not last)
+        steps.add(m -> report.append("\nModded entities over multiplayer\n"));
+        steps.add(m -> { mpSeen.clear(); command(m, "/pt summon " + String.join(" ", MP_ENTITIES.keySet())); expect("pt summon", "", 15); });
+        steps.add(poll(15, "modded entities: NOT all on the client after 15 s", (m, secs) -> {
+            for (Object o : m.world.entities) {
+                String n = o.getClass().getSimpleName();
+                if (MP_ENTITIES.containsValue(n)) mpSeen.add(n);
+            }
+            return mpSeen.size() < MP_ENTITIES.size() ? null
+                    : String.format(Locale.ROOT, "modded entities: all %d on the client after %.1f s", MP_ENTITIES.size(), secs);
+        }));
+        steps.add(m -> {
+            List<String> missing = new ArrayList<>();
+            for (String n : MP_ENTITIES.values()) if (!mpSeen.contains(n)) missing.add(n);
+            report.append("  seen: ").append(mpSeen).append(missing.isEmpty() ? "" : "; NOT seen: " + missing).append('\n');
+        });
+        steps.add(m -> { command(m, "/pt summon clear"); expect("pt summon", "", 10); });
+        steps.add(m -> mark("modded entities"));
 
         steps.add(m -> report.append("\nLight and weather sync\n"));
         steps.add(ModTest::mpTorchPlace);   // on top of the modded row when there is one
