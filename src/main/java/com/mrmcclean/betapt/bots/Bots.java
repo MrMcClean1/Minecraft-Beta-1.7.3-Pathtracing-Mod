@@ -308,6 +308,14 @@ public final class Bots {
                 tell(p, "No bot called that in this world.");
                 return;
             }
+            case "export": {
+                tell(p, BotRoster.exportBots(w, p, a.length > 1 ? a[1] : null));
+                return;
+            }
+            case "import": {
+                tell(p, BotRoster.importBots(w, p, a.length > 1 ? a[1] : null));
+                return;
+            }
             case "model": {
                 // "model off" frees the model's graphics memory for the path tracer; "model on" brings it back (the name stays)
                 if (a.length > 1 && (a[1].equalsIgnoreCase("off") || a[1].equalsIgnoreCase("on"))) {
@@ -332,7 +340,7 @@ public final class Bots {
                 return;
             }
             default:
-                tell(p, "/bot on|off, spawn [name], list, remove <name>, tp <name>, model [name] [url] | model off|on, grief|chests|anyone|map|timber on|off, pvp [off|bots|all], town [on|off|start|stop], doctor [on|off], voice [on|off], next, guide [on|off], nametags [on|off], chat [all|replies|off], invulnerable [on|off]");
+                tell(p, "/bot on|off, spawn [name], list, remove <name>, tp <name>, export [name], import [name], model [name] [url] | model off|on, grief|chests|anyone|map|timber on|off, pvp [off|bots|all], town [on|off|start|stop], doctor [on|off], voice [on|off], next, guide [on|off], nametags [on|off], chat [all|replies|off], invulnerable [on|off]");
                 tell(p, "Talk to a bot by name: \"Ezra follow me\", \"Ezra bring me 16 iron\", \"Ezra set up a base here\",");
                 tell(p, "\"Ezra keep me stocked with 32 coal\", \"Ezra put things away\", \"bots guard\". Right-click a bot to give it what you hold.");
         }

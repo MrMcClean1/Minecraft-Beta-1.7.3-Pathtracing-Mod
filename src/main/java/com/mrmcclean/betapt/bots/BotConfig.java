@@ -65,6 +65,8 @@ public final class BotConfig {
     public static int modelTimeoutMs = 20000;
     public static int modelPerMinute = 12;
     public static boolean modelOn = true;
+    /** Optional path override for the cross-version bot roster (/bot export, /bot import); empty = ~/.minecraft-through-the-ages/bot-roster.properties. */
+    public static String rosterFile = "";
 
     private static File file;
 
@@ -106,6 +108,7 @@ public final class BotConfig {
         modelApi = p.getProperty("model.api", modelApi).trim();
         modelTimeoutMs = i(p, "model.timeoutMs", modelTimeoutMs);
         modelPerMinute = i(p, "model.perMinute", modelPerMinute);
+        rosterFile = p.getProperty("rosterFile", rosterFile).trim();
         save();
     }
 
@@ -144,6 +147,7 @@ public final class BotConfig {
         p.setProperty("model.api", modelApi);
         p.setProperty("model.timeoutMs", "" + modelTimeoutMs);
         p.setProperty("model.perMinute", "" + modelPerMinute);
+        if (!rosterFile.isEmpty()) p.setProperty("rosterFile", rosterFile);
         file.getParentFile().mkdirs();
         try (FileOutputStream out = new FileOutputStream(file)) {
             p.store(out, "Classic Bots: AI helpers. enabled=true (or say /bot on) to use them; /bot help in chat");
