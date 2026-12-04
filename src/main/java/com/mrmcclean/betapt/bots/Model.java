@@ -132,7 +132,7 @@ public final class Model {
         if (s.startsWith("\"") && s.endsWith("\"") && s.length() > 1) s = s.substring(1, s.length() - 1);
         StringBuilder b = new StringBuilder();
         for (char c : s.toCharArray()) if (c >= 32 && c < 127) b.append(c);
-        s = b.toString().replace("—", ", ").replace(" - ", ", ").trim();
+        s = b.toString().replace("\u2014", ", ").replace(" - ", ", ").trim();
         if (NEVER.matcher(s).find()) return null;
         if (s.length() > 95) { int cut = s.lastIndexOf(' ', 95); s = s.substring(0, cut > 40 ? cut : 95); }
         return s;
