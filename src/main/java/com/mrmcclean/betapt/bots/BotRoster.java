@@ -81,6 +81,8 @@ public final class BotRoster {
             String diary = recentDiary(b);
             if (!diary.isEmpty()) row.put("diary", diary);
             row.put("chapters", mergeChapter(row.getOrDefault("chapters", ""), ERA_NAME));
+            long worldDays = Math.max(1L, (w.getTime() / 24000L) + 1L);
+            row.put("stats", "days=" + worldDays + ",entries=" + b.brain.diary.size());
         }
         if (!writeEntries(f, entries)) return "Could not write roster file: " + f.getAbsolutePath();
         return "Exported " + picked.size() + " bot" + (picked.size() == 1 ? "" : "s") + " to " + f.getName() + " (Through the Ages roster).";
@@ -133,7 +135,9 @@ public final class BotRoster {
             if (names.length() > 0) names.append(", ");
             names.append(name);
             String ksText = ks == null ? "" : " Still got my " + keepsake.replace('_', ' ') + ".";
-            b.brain.say("Made it here from " + origin + ", " + p.name + "!" + ksText);
+            String chaptersVisited = row.getOrDefault("chapters", "");
+            String chText = chaptersVisited.contains(",") ? " Been through: " + chaptersVisited + "." : "";
+            b.brain.say("Made it here from " + origin + ", " + p.name + "!" + ksText + chText);
         }
         if (imported == 0) {
             return filterName != null ? "Could not import " + filterName + " (already here, not in roster, or maxBotsPerPlayer reached)."
@@ -195,7 +199,7 @@ public final class BotRoster {
             String name = pr.getProperty(pre + "name", "").trim();
             if (name.isEmpty()) continue;
             Map<String, String> row = new LinkedHashMap<>();
-            for (String k : new String[]{"name", "owner", "archetype", "origin", "keepsake", "diary", "chapters"}) {
+            for (String k : new String[]{"name", "owner", "archetype", "origin", "keepsake", "diary", "chapters", "stats"}) {
                 String v = pr.getProperty(pre + k);
                 if (v != null) row.put(k, v);
             }

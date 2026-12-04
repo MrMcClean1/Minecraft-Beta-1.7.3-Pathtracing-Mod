@@ -304,12 +304,14 @@ public final class BlockTable {
                 }
                 return p;
             }
-            case 10 -> { // stairs: a half-height slab plus a full-height back half (StairsBlock, Beta has no upside-down stairs)
+            case 10 -> { // stairs: half-height slab plus full-height back half; bit 4 = upside-down (Release Tweaks / modern parity)
+                boolean top = (meta & 4) != 0;
+                float y0 = top ? H : 0f, y1 = top ? 1f : H;
                 switch (meta & 3) {
-                    case 0 -> { p.add(new Part(0, 0, 0, H, H, 1)); p.add(new Part(H, 0, 0, 1, 1, 1)); }
-                    case 1 -> { p.add(new Part(0, 0, 0, H, 1, 1)); p.add(new Part(H, 0, 0, 1, H, 1)); }
-                    case 2 -> { p.add(new Part(0, 0, 0, 1, H, H)); p.add(new Part(0, 0, H, 1, 1, 1)); }
-                    default -> { p.add(new Part(0, 0, 0, 1, 1, H)); p.add(new Part(0, 0, H, 1, H, 1)); }
+                    case 0 -> { p.add(new Part(0, y0, 0, H, y1, 1)); p.add(new Part(H, 0, 0, 1, 1, 1)); }
+                    case 1 -> { p.add(new Part(0, 0, 0, H, 1, 1)); p.add(new Part(H, y0, 0, 1, y1, 1)); }
+                    case 2 -> { p.add(new Part(0, y0, 0, 1, y1, H)); p.add(new Part(0, 0, H, 1, 1, 1)); }
+                    default -> { p.add(new Part(0, 0, 0, 1, 1, H)); p.add(new Part(0, y0, H, 1, y1, 1)); }
                 }
                 return p;
             }
@@ -529,7 +531,7 @@ public final class BlockTable {
     private static float[] boundsFor(Block b, int id, int meta, int render, SingleBlockView view) {
         switch (id) {
             case 78: { float h = 2 * (1 + (meta & 7)) / 16f; return new float[]{0, 0, 0, 1, h, 1}; } // snow layer
-            case 44: return new float[]{0, 0, 0, 1, 0.5f, 1};                                       // slab
+            case 44: return (meta & 8) != 0 ? new float[]{0, 0.5f, 0, 1, 1, 1} : new float[]{0, 0, 0, 1, 0.5f, 1}; // slab (bit 8 = top slab, Release Tweaks)
             case 60: return new float[]{0, 0, 0, 1, 15 / 16f, 1};                                   // farmland
             default: break;
         }
