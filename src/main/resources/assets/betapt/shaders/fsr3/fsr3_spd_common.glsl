@@ -1,0 +1,248 @@
+    }
+}
+           vec4 SpdLoadIntermediate(uint x, uint y)
+{
+    return vec4(
+        spdIntermediateR[x][y],
+        spdIntermediateG[x][y],
+        spdIntermediateB[x][y],
+        spdIntermediateA[x][y]);
+}
+void SpdStoreIntermediate(uint x, uint y, vec4 value)
+{
+    spdIntermediateR[x][y]= value . x;
+    spdIntermediateG[x][y]= value . y;
+    spdIntermediateB[x][y]= value . z;
+    spdIntermediateA[x][y]= value . w;
+}
+void ffxSpdWorkgroupShuffleBarrier()
+{
+                           groupMemoryBarrier();barrier();
+}
+bool SpdExitWorkgroup(uint numWorkGroups, uint localInvocationIndex, uint slice)
+{
+    if(localInvocationIndex == 0)
+    {
+        SpdIncreaseAtomicCounter(slice);
+    }
+    ffxSpdWorkgroupShuffleBarrier();
+    return(SpdGetAtomicCounter()!=(numWorkGroups - 1));
+}
+           vec4 SpdReduceQuad(vec4 v)
+{
+    return v;
+}
+           vec4 SpdReduceIntermediate(uvec2 i0, uvec2 i1, uvec2 i2, uvec2 i3)
+{
+               vec4 v0 = SpdLoadIntermediate(i0 . x, i0 . y);
+               vec4 v1 = SpdLoadIntermediate(i1 . x, i1 . y);
+               vec4 v2 = SpdLoadIntermediate(i2 . x, i2 . y);
+               vec4 v3 = SpdLoadIntermediate(i3 . x, i3 . y);
+    return SpdReduce4(v0, v1, v2, v3);
+}
+           vec4 SpdReduceLoad4(uvec2 i0, uvec2 i1, uvec2 i2, uvec2 i3, uint slice)
+{
+               vec4 v0 = SpdLoad(ivec2(i0), slice);
+               vec4 v1 = SpdLoad(ivec2(i1), slice);
+               vec4 v2 = SpdLoad(ivec2(i2), slice);
+               vec4 v3 = SpdLoad(ivec2(i3), slice);
+    return SpdReduce4(v0, v1, v2, v3);
+}
+           vec4 SpdReduceLoad4(uvec2 base, uint slice)
+{
+    return SpdReduceLoad4(uvec2(base + uvec2(0, 0)), uvec2(base + uvec2(0, 1)), uvec2(base + uvec2(1, 0)), uvec2(base + uvec2(1, 1)), slice);
+}
+           vec4 SpdReduceLoadSourceImage4(uvec2 i0, uvec2 i1, uvec2 i2, uvec2 i3, uint slice)
+{
+               vec4 v0 = SpdLoadSourceImage(ivec2(i0), slice);
+               vec4 v1 = SpdLoadSourceImage(ivec2(i1), slice);
+               vec4 v2 = SpdLoadSourceImage(ivec2(i2), slice);
+               vec4 v3 = SpdLoadSourceImage(ivec2(i3), slice);
+    return SpdReduce4(v0, v1, v2, v3);
+}
+           vec4 SpdReduceLoadSourceImage(uvec2 base, uint slice)
+{
+    return SpdReduceLoadSourceImage4(uvec2(base + uvec2(0, 0)), uvec2(base + uvec2(0, 1)), uvec2(base + uvec2(1, 0)), uvec2(base + uvec2(1, 1)), slice);
+}
+void SpdDownsampleMips_0_1_Intrinsics(uint x, uint y, uvec2 workGroupID, uint localInvocationIndex, uint mip, uint slice)
+{
+               vec4 v[4];
+             ivec2 tex = ivec2(workGroupID . xy * 64)+ ivec2(x * 2, y * 2);
+             ivec2 pix = ivec2(workGroupID . xy * 32)+ ivec2(x, y);
+    v[0]= SpdReduceLoadSourceImage(tex, slice);
+    SpdStore(pix, v[0], 0, slice);
+    tex = ivec2(workGroupID . xy * 64)+ ivec2(x * 2 + 32, y * 2);
+    pix = ivec2(workGroupID . xy * 32)+ ivec2(x + 16, y);
+    v[1]= SpdReduceLoadSourceImage(tex, slice);
+    SpdStore(pix, v[1], 0, slice);
+    tex = ivec2(workGroupID . xy * 64)+ ivec2(x * 2, y * 2 + 32);
+    pix = ivec2(workGroupID . xy * 32)+ ivec2(x, y + 16);
+    v[2]= SpdReduceLoadSourceImage(tex, slice);
+    SpdStore(pix, v[2], 0, slice);
+    tex = ivec2(workGroupID . xy * 64)+ ivec2(x * 2 + 32, y * 2 + 32);
+    pix = ivec2(workGroupID . xy * 32)+ ivec2(x + 16, y + 16);
+    v[3]= SpdReduceLoadSourceImage(tex, slice);
+    SpdStore(pix, v[3], 0, slice);
+    if(mip <= 1)
+        return;
+    v[0]= SpdReduceQuad(v[0]);
+    v[1]= SpdReduceQuad(v[1]);
+    v[2]= SpdReduceQuad(v[2]);
+    v[3]= SpdReduceQuad(v[3]);
+    if((localInvocationIndex % 4)== 0)
+    {
+        SpdStore(ivec2(workGroupID . xy * 16)+ ivec2(x / 2, y / 2), v[0], 1, slice);
+        SpdStoreIntermediate(x / 2, y / 2, v[0]);
+        SpdStore(ivec2(workGroupID . xy * 16)+ ivec2(x / 2 + 8, y / 2), v[1], 1, slice);
+        SpdStoreIntermediate(x / 2 + 8, y / 2, v[1]);
+        SpdStore(ivec2(workGroupID . xy * 16)+ ivec2(x / 2, y / 2 + 8), v[2], 1, slice);
+        SpdStoreIntermediate(x / 2, y / 2 + 8, v[2]);
+        SpdStore(ivec2(workGroupID . xy * 16)+ ivec2(x / 2 + 8, y / 2 + 8), v[3], 1, slice);
+        SpdStoreIntermediate(x / 2 + 8, y / 2 + 8, v[3]);
+    }
+}
+void SpdDownsampleMips_0_1_LDS(uint x, uint y, uvec2 workGroupID, uint localInvocationIndex, uint mip, uint slice)
+{
+               vec4 v[4];
+             ivec2 tex = ivec2(workGroupID . xy * 64)+ ivec2(x * 2, y * 2);
+             ivec2 pix = ivec2(workGroupID . xy * 32)+ ivec2(x, y);
+    v[0]= SpdReduceLoadSourceImage(tex, slice);
+    SpdStore(pix, v[0], 0, slice);
+    tex = ivec2(workGroupID . xy * 64)+ ivec2(x * 2 + 32, y * 2);
+    pix = ivec2(workGroupID . xy * 32)+ ivec2(x + 16, y);
+    v[1]= SpdReduceLoadSourceImage(tex, slice);
+    SpdStore(pix, v[1], 0, slice);
+    tex = ivec2(workGroupID . xy * 64)+ ivec2(x * 2, y * 2 + 32);
+    pix = ivec2(workGroupID . xy * 32)+ ivec2(x, y + 16);
+    v[2]= SpdReduceLoadSourceImage(tex, slice);
+    SpdStore(pix, v[2], 0, slice);
+    tex = ivec2(workGroupID . xy * 64)+ ivec2(x * 2 + 32, y * 2 + 32);
+    pix = ivec2(workGroupID . xy * 32)+ ivec2(x + 16, y + 16);
+    v[3]= SpdReduceLoadSourceImage(tex, slice);
+    SpdStore(pix, v[3], 0, slice);
+    if(mip <= 1)
+        return;
+    for(uint i = 0;i < 4;i ++)
+    {
+        SpdStoreIntermediate(x, y, v[i]);
+        ffxSpdWorkgroupShuffleBarrier();
+        if(localInvocationIndex < 64)
+        {
+            v[i]= SpdReduceIntermediate(uvec2(x * 2 + 0, y * 2 + 0), uvec2(x * 2 + 1, y * 2 + 0), uvec2(x * 2 + 0, y * 2 + 1), uvec2(x * 2 + 1, y * 2 + 1));
+            SpdStore(ivec2(workGroupID . xy * 16)+ ivec2(x +(i % 2)* 8, y +(i / 2)* 8), v[i], 1, slice);
+        }
+        ffxSpdWorkgroupShuffleBarrier();
+    }
+    if(localInvocationIndex < 64)
+    {
+        SpdStoreIntermediate(x + 0, y + 0, v[0]);
+        SpdStoreIntermediate(x + 8, y + 0, v[1]);
+        SpdStoreIntermediate(x + 0, y + 8, v[2]);
+        SpdStoreIntermediate(x + 8, y + 8, v[3]);
+    }
+}
+void SpdDownsampleMips_0_1(uint x, uint y, uvec2 workGroupID, uint localInvocationIndex, uint mip, uint slice)
+{
+    SpdDownsampleMips_0_1_LDS(x, y, workGroupID, localInvocationIndex, mip, slice);
+}
+void SpdDownsampleMip_2(uint x, uint y, uvec2 workGroupID, uint localInvocationIndex, uint mip, uint slice)
+{
+    if(localInvocationIndex < 64)
+    {
+                   vec4 v = SpdReduceIntermediate(uvec2(x * 2 + 0, y * 2 + 0), uvec2(x * 2 + 1, y * 2 + 0), uvec2(x * 2 + 0, y * 2 + 1), uvec2(x * 2 + 1, y * 2 + 1));
+        SpdStore(ivec2(workGroupID . xy * 8)+ ivec2(x, y), v, mip, slice);
+        SpdStoreIntermediate(x * 2 + y % 2, y * 2, v);
+    }
+}
+void SpdDownsampleMip_3(uint x, uint y, uvec2 workGroupID, uint localInvocationIndex, uint mip, uint slice)
+{
+    if(localInvocationIndex < 16)
+    {
+                   vec4 v =
+            SpdReduceIntermediate(uvec2(x * 4 + 0 + 0, y * 4 + 0), uvec2(x * 4 + 2 + 0, y * 4 + 0), uvec2(x * 4 + 0 + 1, y * 4 + 2), uvec2(x * 4 + 2 + 1, y * 4 + 2));
+        SpdStore(ivec2(workGroupID . xy * 4)+ ivec2(x, y), v, mip, slice);
+        SpdStoreIntermediate(x * 4 + y, y * 4, v);
+    }
+}
+void SpdDownsampleMip_4(uint x, uint y, uvec2 workGroupID, uint localInvocationIndex, uint mip, uint slice)
+{
+    if(localInvocationIndex < 4)
+    {
+                   vec4 v = SpdReduceIntermediate(uvec2(x * 8 + 0 + 0 + y * 2, y * 8 + 0),
+                                                   uvec2(x * 8 + 4 + 0 + y * 2, y * 8 + 0),
+                                                   uvec2(x * 8 + 0 + 1 + y * 2, y * 8 + 4),
+                                                   uvec2(x * 8 + 4 + 1 + y * 2, y * 8 + 4));
+        SpdStore(ivec2(workGroupID . xy * 2)+ ivec2(x, y), v, mip, slice);
+        SpdStoreIntermediate(x + y * 2, 0, v);
+    }
+}
+void SpdDownsampleMip_5(uvec2 workGroupID, uint localInvocationIndex, uint mip, uint slice)
+{
+    if(localInvocationIndex < 1)
+    {
+                   vec4 v = SpdReduceIntermediate(uvec2(0, 0), uvec2(1, 0), uvec2(2, 0), uvec2(3, 0));
+        SpdStore(ivec2(workGroupID . xy), v, mip, slice);
+    }
+}
+void SpdDownsampleMips_6_7(uint x, uint y, uint mips, uint slice)
+{
+             ivec2 tex = ivec2(x * 4 + 0, y * 4 + 0);
+             ivec2 pix = ivec2(x * 2 + 0, y * 2 + 0);
+               vec4 v0 = SpdReduceLoad4(tex, slice);
+    SpdStore(pix, v0, 6, slice);
+    tex = ivec2(x * 4 + 2, y * 4 + 0);
+    pix = ivec2(x * 2 + 1, y * 2 + 0);
+               vec4 v1 = SpdReduceLoad4(tex, slice);
+    SpdStore(pix, v1, 6, slice);
+    tex = ivec2(x * 4 + 0, y * 4 + 2);
+    pix = ivec2(x * 2 + 0, y * 2 + 1);
+               vec4 v2 = SpdReduceLoad4(tex, slice);
+    SpdStore(pix, v2, 6, slice);
+    tex = ivec2(x * 4 + 2, y * 4 + 2);
+    pix = ivec2(x * 2 + 1, y * 2 + 1);
+               vec4 v3 = SpdReduceLoad4(tex, slice);
+    SpdStore(pix, v3, 6, slice);
+    if(mips <= 7)
+        return;
+               vec4 v = SpdReduce4(v0, v1, v2, v3);
+    SpdStore(ivec2(x, y), v, 7, slice);
+    SpdStoreIntermediate(x, y, v);
+}
+void SpdDownsampleNextFour(uint x, uint y, uvec2 workGroupID, uint localInvocationIndex, uint baseMip, uint mips, uint slice)
+{
+    if(mips <= baseMip)
+        return;
+    ffxSpdWorkgroupShuffleBarrier();
+    SpdDownsampleMip_2(x, y, workGroupID, localInvocationIndex, baseMip, slice);
+    if(mips <= baseMip + 1)
+        return;
+    ffxSpdWorkgroupShuffleBarrier();
+    SpdDownsampleMip_3(x, y, workGroupID, localInvocationIndex, baseMip + 1, slice);
+    if(mips <= baseMip + 2)
+        return;
+    ffxSpdWorkgroupShuffleBarrier();
+    SpdDownsampleMip_4(x, y, workGroupID, localInvocationIndex, baseMip + 2, slice);
+    if(mips <= baseMip + 3)
+        return;
+    ffxSpdWorkgroupShuffleBarrier();
+    SpdDownsampleMip_5(workGroupID, localInvocationIndex, baseMip + 3, slice);
+}
+void SpdDownsample(uvec2 workGroupID, uint localInvocationIndex, uint mips, uint numWorkGroups, uint slice)
+{
+              uvec2 sub_xy = ffxRemapForWaveReduction(localInvocationIndex % 64);
+            uint x = sub_xy . x + 8 *((localInvocationIndex >> 6)% 2);
+            uint y = sub_xy . y + 8 *((localInvocationIndex >> 7));
+    SpdDownsampleMips_0_1(x, y, workGroupID, localInvocationIndex, mips, slice);
+    SpdDownsampleNextFour(x, y, workGroupID, localInvocationIndex, 2, mips, slice);
+    if(mips <= 6)
+        return;
+    if(SpdExitWorkgroup(numWorkGroups, localInvocationIndex, slice))
+        return;
+    SpdResetAtomicCounter(slice);
+    SpdDownsampleMips_6_7(x, y, mips, slice);
+    SpdDownsampleNextFour(x, y, uvec2(0, 0), localInvocationIndex, 8, mips, slice);
+}
+void SpdDownsample(uvec2 workGroupID, uint localInvocationIndex, uint mips, uint numWorkGroups, uint slice, uvec2 workGroupOffset)
+{
+    SpdDownsample(workGroupID + workGroupOffset, localInvocationIndex, mips, numWorkGroups, slice);
+}

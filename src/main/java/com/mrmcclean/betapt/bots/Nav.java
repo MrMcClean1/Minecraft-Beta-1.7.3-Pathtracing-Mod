@@ -336,8 +336,8 @@ final class Nav {
                     while (d < 64 && fy > 0 && passable(nx, fy, nz) && !water(id(nx, fy, nz))) { fy--; d++; }
                     boolean wet = water(id(nx, fy, nz));
                     int land = wet ? fy : fy + 1;
-                    if (d >= 1 && (d <= 3 || wet) && (wet || floor(nx, land - 1, nz)) && !dangerous(id(nx, land - 1, nz)))
-                        add(c, nx, land, nz, WALK * 0.8 + FALL[Math.min(d, 256)], Move.DOWN);
+                    if ((d >= 1 || wet) && (d <= 3 || wet) && (wet || floor(nx, land - 1, nz)) && !dangerous(id(nx, land - 1, nz)))
+                        add(c, nx, land, nz, WALK * 0.8 + FALL[Math.min(Math.max(d, 1), 256)], Move.DOWN);
                     // or bridge a gap (1-block pit, cliff edge, or water) when carrying blocks
                     if (blocks > 0 && breaker != null && !inWater && floor(x, y - 1, z) && d >= 1 && !lava(id(nx, y - 1, nz)))
                         add(c, nx, y, nz, WALK + PLACE, Move.BRIDGE);
