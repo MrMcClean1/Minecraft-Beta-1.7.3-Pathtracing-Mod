@@ -36,7 +36,74 @@ public class EffectsScreen extends Screen {
         this.buttons.add(new ButtonWidget(13, this.width / 2 - 155, top + 144, 150, 20, "Photo, time-lapse..."));
         this.buttons.add(new ButtonWidget(14, this.width / 2 + 5, top + 144, 150, 20, machineText()));
         this.buttons.add(new ButtonWidget(12, this.width / 2 + 5, top + 168, 150, 20, "NVIDIA RTX..."));
-        this.buttons.add(new ButtonWidget(200, this.width / 2 - 155, top + 168, 150, 20, "Done"));
+        if (findSmoothBetaJar() != null) {
+            this.buttons.add(new ButtonWidget(16, left, top + 168, 150, 20, smoothBetaText()));
+            this.buttons.add(new ButtonWidget(200, this.width / 2 - 100, top + 192, 200, 20, "Done"));
+        } else {
+            this.buttons.add(new ButtonWidget(200, this.width / 2 - 155, top + 168, 150, 20, "Done"));
+        }
+    }
+
+    private static volatile Boolean pendingSmoothBeta;
+    private static boolean smoothBetaHookRegistered;
+
+    private static java.io.File findSmoothBetaJar() {
+        try {
+            java.io.File mods = net.fabricmc.loader.api.FabricLoader.getInstance().getGameDir().resolve("mods").toFile();
+            java.io.File[] list = mods.listFiles();
+            if (list == null) return null;
+            for (java.io.File f : list) {
+                String n = f.getName();
+                if (f.isFile() && n.startsWith("SmoothBeta-") && (n.endsWith(".jar") || n.endsWith(".jar.disabled"))) return f;
+            }
+        } catch (Throwable ignored) {}
+        return null;
+    }
+
+    private static boolean isSmoothBetaEnabled() {
+        if (pendingSmoothBeta != null) return pendingSmoothBeta;
+        java.io.File f = findSmoothBetaJar();
+        return f != null && f.getName().endsWith(".jar");
+    }
+
+    private static String smoothBetaText() {
+        return "SmoothBeta: " + (isSmoothBetaEnabled() ? "ON" : "OFF") + (pendingSmoothBeta != null ? " (restart)" : "");
+    }
+
+    private static synchronized void toggleSmoothBeta() {
+        java.io.File f = findSmoothBetaJar();
+        if (f == null) return;
+        boolean wantOn = !isSmoothBetaEnabled();
+        String name = f.getName();
+        String base = name.endsWith(".disabled") ? name.substring(0, name.length() - 9) : name;
+        java.io.File target = new java.io.File(f.getParentFile(), wantOn ? base : base + ".disabled");
+        if (f.equals(target)) { pendingSmoothBeta = null; return; }
+        if (f.renameTo(target)) {
+            pendingSmoothBeta = wantOn;
+            return;
+        }
+        // On Windows, a loaded mod jar is file-locked while the game runs: apply the final chosen state right after JVM exit.
+        pendingSmoothBeta = wantOn;
+        if (!smoothBetaHookRegistered) {
+            smoothBetaHookRegistered = true;
+            Runtime.getRuntime().addShutdownHook(new Thread(() -> {
+                try {
+                    Boolean want = pendingSmoothBeta;
+                    if (want == null) return;
+                    java.io.File cur = findSmoothBetaJar();
+                    if (cur == null) return;
+                    String cn = cur.getName();
+                    String cb = cn.endsWith(".disabled") ? cn.substring(0, cn.length() - 9) : cn;
+                    java.io.File dst = new java.io.File(cur.getParentFile(), want ? cb : cb + ".disabled");
+                    if (cur.equals(dst)) return;
+                    if (System.getProperty("os.name", "").toLowerCase(java.util.Locale.ROOT).contains("win")) {
+                        new ProcessBuilder("cmd", "/c", "timeout /t 2 /nobreak >nul && move /Y \"" + cur.getAbsolutePath() + "\" \"" + dst.getAbsolutePath() + "\"").start();
+                    } else {
+                        cur.renameTo(dst);
+                    }
+                } catch (Throwable ignored) {}
+            }));
+        }
     }
 
     private static String onOff(boolean b) { return b ? "ON" : "OFF"; }
@@ -83,6 +150,7 @@ public class EffectsScreen extends Screen {
             "Photo mode and time-lapse recording.",
             "IC2 machines, BuildCraft engines and lava in tanks/pipes glow.",
             "Volumetric clouds, valley mist, HDR bloom, ACES grading, caustics.",
+            "SmoothBeta chunk cache and OpenGL multidraw optimizer (takes effect on restart).",
     };
     private int hovered;
 
@@ -113,6 +181,7 @@ public class EffectsScreen extends Screen {
             case 12 -> { this.minecraft.setScreen(new RtxScreen(this)); return; }
             case 13 -> { this.minecraft.setScreen(new PhotoOptionsScreen(this)); return; }
             case 14 -> { com.mrmcclean.betapt.render.ModLights.enabled = !com.mrmcclean.betapt.render.ModLights.enabled; com.mrmcclean.betapt.render.ModLights.reset(); b.text = machineText(); return; }
+            case 16 -> { toggleSmoothBeta(); b.text = smoothBetaText(); return; }
             case 200 -> { this.minecraft.setScreen(this.parent); return; }
             default -> { return; }
         }
@@ -127,10 +196,11 @@ public class EffectsScreen extends Screen {
         hovered = 0;
         for (Object o : this.buttons) {
             ButtonWidget w = (ButtonWidget) o;
-            if (w.id >= 1 && w.id <= 15 && mouseX >= w.x && mouseY >= w.y && mouseX < w.x + 150 && mouseY < w.y + 20) hovered = w.id;
+            if (w.id >= 1 && w.id <= 16 && mouseX >= w.x && mouseY >= w.y && mouseX < w.x + 150 && mouseY < w.y + 20) hovered = w.id;
         }
         String help = hovered > 0 ? HELP[hovered] : "Presets set these too. Done on the main page saves.";
-        this.drawCenteredTextWithShadow(this.textRenderer, help, this.width / 2, Math.min(this.height - 10, top + 194), 0xA0A0A0); // under Done
+        int helpY = findSmoothBetaJar() != null ? Math.min(this.height - 10, top + 216) : Math.min(this.height - 10, top + 194);
+        this.drawCenteredTextWithShadow(this.textRenderer, help, this.width / 2, helpY, 0xA0A0A0); // under Done
         super.render(mouseX, mouseY, delta);
     }
 }
