@@ -12,7 +12,7 @@ import net.minecraft.world.biome.source.BiomeSource;
  * through this.
  */
 final class SingleBlockView implements BlockView {
-    int id, meta;
+    int id, meta, tableId;
 
     private boolean isTheBlock(int x, int y, int z) {
         return x == 0 && y == 64 && z == 0;

@@ -299,6 +299,9 @@ public final class PathTracer {
      * instead of testing every leaf face they pass.
      */
     public boolean fastLeaves = false;
+    /** Tropicraft palm leaves: punch alpha holes in dark gaps so they render see-through like vanilla fancy leaves. */
+    public boolean tropicraftLeaves = true;
+    private boolean lastTropicraftLeaves = true;
     /** This frame's grass side overlay (1 + tile, 0 on Fast graphics) and whether the camera is under water (Vulkan gets them too). */
     private int grassOverlay;
     private boolean camInWater;
@@ -444,6 +447,7 @@ public final class PathTracer {
         GL15.glBufferData(GL43.GL_SHADER_STORAGE_BUFFER, org.lwjgl.BufferUtils.createFloatBuffer(4), GL15.GL_DYNAMIC_COPY);
         GL15.glBindBuffer(GL43.GL_SHADER_STORAGE_BUFFER, 0);
         palette.build(mc);
+        lastTropicraftLeaves = tropicraftLeaves;
         blocks.build();
     }
 
@@ -901,8 +905,10 @@ public final class PathTracer {
         }
         if (broken) return;
         // M9: a different texture pack: new block colours and LabPBR maps, and Vulkan reopens with them
-        if (StationCompat.stale) { // StationAPI rebuilt its texture atlas (resource reload): new tile positions
+        if (StationCompat.stale || tropicraftLeaves != lastTropicraftLeaves) { // StationAPI rebuilt its atlas or Tropicraft leaf mode toggled
+            lastTropicraftLeaves = tropicraftLeaves;
             palette.build(mc);
+            blocks.build();
             VkBridge.reopen();
         }
         if (mc.texturePacks.selected != lastPack) {

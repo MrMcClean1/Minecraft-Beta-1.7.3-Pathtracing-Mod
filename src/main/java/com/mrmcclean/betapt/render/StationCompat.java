@@ -23,6 +23,7 @@ public final class StationCompat {
     private StationCompat() {}
 
     public static final boolean PRESENT = classExists("net.modificationstation.stationapi.api.client.texture.atlas.Atlases");
+    public static final boolean TROPICRAFT_PRESENT = classExists("net.danygames2014.tropicraft.Tropicraft");
 
     private static boolean classExists(String n) {
         try { Class.forName(n, false, StationCompat.class.getClassLoader()); return true; } catch (Throwable t) { return false; }
@@ -122,6 +123,7 @@ public final class StationCompat {
      */
     public static ByteBuffer buildGrid(int atlasTex, ByteBuffer atlasPx, int aw, int ah, int srcFormat) {
         builtAtlas = atlasTex; builtW = aw; builtH = ah; stale = false;
+        spriteByName = null;
         try {
             Object terrain = atlas("getTerrain");
             Object s0 = terrain.getClass().getMethod("getTexture", int.class).invoke(terrain, 0);
@@ -172,6 +174,35 @@ public final class StationCompat {
             base.put(atlasPx.duplicate().clear()).flip();
             scanBase = base; scanFrame = 0; scanChanged = new boolean[copyCount];
             int w = dims[0], h = dims[1];
+            if (TROPICRAFT_PRESENT && PathTracer.INSTANCE.tropicraftLeaves) {
+                int palmTile = tileOfName("palm_leaves");
+                if (palmTile >= 0 && palmTile < rows * 16) {
+                    int dx = (palmTile & 15) * tile, dy = (palmTile >> 4) * tile, punched = 0;
+                    for (int py = 0; py < tile; py++) {
+                        for (int px = 0; px < tile; px++) {
+                            int o = ((dy + py) * w + dx + px) * 4;
+                            int r = out.get(o) & 255, g = out.get(o + 1) & 255, b = out.get(o + 2) & 255, a = out.get(o + 3) & 255;
+                            // Tropicraft ships palm_leaves.png fully opaque; punch dark background gap pixels (r+g+b < 150) like vanilla fancy leaves
+                            if (a > 25 && (r + g + b) < 150) {
+                                out.put(o + 3, (byte) 0);
+                                punched++;
+                            }
+                        }
+                    }
+                    if (punched > 0) {
+                        // Exclude palmTile from GPU animation copies so betaTerrain's opaque pixels never overwrite our cutout alpha
+                        int keep = 0;
+                        for (int i = 0; i < copyCount; i++) {
+                            if (copies[i * 6 + 2] == dx && copies[i * 6 + 3] == dy) continue;
+                            if (keep != i) System.arraycopy(copies, i * 6, copies, keep * 6, 6);
+                            keep++;
+                        }
+                        copyCount = keep;
+                        scanChanged = new boolean[copyCount];
+                        BetaPT.LOGGER.info("StationAPI: Tropicraft palm leaves see-through cutout applied (tile {}, {} px)", palmTile, punched);
+                    }
+                }
+            }
             dumpGrid(out, w, h, "stationapi-terrain.png");
             if (Boolean.getBoolean("betapt.debugAtlas")) dumpGrid(atlasPx, aw, ah, "game-atlas.png");
             if (gridTexture == 0) gridTexture = GL11.glGenTextures();

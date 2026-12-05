@@ -124,6 +124,7 @@ public final class BlockTable {
                     };
                     view.id = src;
                     view.meta = meta;
+                    view.tableId = id;
                     Orientations.apply(view, id);
                     // chests: the metadata is which way the chest looks, from its neighbours (ChestLooks)
                     int[][] chest = id == ChestLooks.CHEST ? ChestLooks.all() : null;
@@ -156,8 +157,19 @@ public final class BlockTable {
                         if (DEBUG_CAPTURE && meta == 0) BlockCapture.log(id, meta, b, cap);
                         // tile 0 (grass top) from a modded block is a renderer drawing from its own texture, not the atlas: skip
                         // (bits 16-18: how the texture is turned on that face, see BlockCapture.orientation)
-                        if (cap != null) for (int side = 0; side < 6; side++)
-                            if (cap.faceTile()[side] > 0) tex[side] = cap.faceTile()[side] & 0xFFFF | (cap.faceOrient()[side] & 7) << 16;
+                        if (cap != null) {
+                            int fallback = -1;
+                            for (int side = 0; side < 6; side++) {
+                                if (cap.faceTile()[side] > 0) {
+                                    tex[side] = cap.faceTile()[side] & 0xFFFF | (cap.faceOrient()[side] & 7) << 16;
+                                    if (fallback < 0) fallback = cap.faceTile()[side] & 0xFFFF;
+                                }
+                            }
+                            if (fallback > 0 && id >= 97) {
+                                for (int side = 0; side < 6; side++)
+                                    if (cap.faceTile()[side] <= 0 && (tex[side] & 0xFFFF) == 0) tex[side] = fallback;
+                            }
+                        }
                         if (cap != null && meta == 0) for (int side = 0; side < 6; side++)
                             if (cap.faceTile()[side] > 0 && cap.faceOrient()[side] != 0) { TURNED.add(id + ":" + side + "=" + cap.faceOrient()[side]); }
                     }

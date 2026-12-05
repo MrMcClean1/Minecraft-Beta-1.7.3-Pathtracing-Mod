@@ -223,7 +223,7 @@ public final class BlockCapture {
                                 int x = (Integer) args[0], y = (Integer) args[1], z = (Integer) args[2];
                                 if (x != 0 || y != 64 || z != 0) return air;
                                 Block blk = view.id > 0 && view.id < Block.BLOCKS.length ? Block.BLOCKS[view.id] : null;
-                                Object st = Orientations.state(view.id, view.meta);
+                                Object st = Orientations.state(view.tableId > 0 ? view.tableId : view.id, view.meta);
                                 return blk == null ? air : st != null ? st : blk.getClass().getMethod("getDefaultState").invoke(blk);
                             }
                             if (m.isDefault()) return java.lang.reflect.InvocationHandler.invokeDefault(self, m, args);
