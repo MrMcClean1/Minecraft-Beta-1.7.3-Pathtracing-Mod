@@ -107,6 +107,7 @@ public final class PtSettings {
             pt.fxWaving = Boolean.parseBoolean(p.getProperty("fx.wavingPlants", Boolean.toString(pt.fxWaving)));
             pt.fxWaves = Boolean.parseBoolean(p.getProperty("fx.waterWaves", Boolean.toString(pt.fxWaves)));
             pt.fxCinematic = Boolean.parseBoolean(p.getProperty("fx.cinematic", Boolean.toString(pt.fxCinematic)));
+            pt.tropicraftLeaves = Boolean.parseBoolean(p.getProperty("fx.tropicraftLeaves", Boolean.toString(pt.tropicraftLeaves)));
             pt.darkNights = Boolean.parseBoolean(p.getProperty("nights.dark", Boolean.toString(pt.darkNights)));
             pt.handCollide = Boolean.parseBoolean(p.getProperty("hand.collide", Boolean.toString(pt.handCollide)));
             // photo mode (Effects > Photo, time-lapse...)
@@ -162,6 +163,7 @@ public final class PtSettings {
         p.setProperty("fx.wavingPlants", Boolean.toString(pt.fxWaving));
         p.setProperty("fx.waterWaves", Boolean.toString(pt.fxWaves));
         p.setProperty("fx.cinematic", Boolean.toString(pt.fxCinematic));
+        p.setProperty("fx.tropicraftLeaves", Boolean.toString(pt.tropicraftLeaves));
         p.setProperty("nights.dark", Boolean.toString(pt.darkNights));
         p.setProperty("hand.collide", Boolean.toString(pt.handCollide));
         p.setProperty("photo.enabled", Boolean.toString(com.mrmcclean.betapt.render.PhotoMode.enabled));

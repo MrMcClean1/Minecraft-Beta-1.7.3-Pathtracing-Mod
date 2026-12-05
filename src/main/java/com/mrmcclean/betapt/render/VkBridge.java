@@ -304,8 +304,9 @@ public final class VkBridge {
     public static int[] blockLum() {
         int[] l = new int[StationCompat.MAX_ID];
         for (int id = 0; id < l.length; id++) {
-            int lum = StationCompat.luminance(id) & 15;
-            int rgb = id >= 97 && lum > 0 && id < BlockPalette.RGB.length ? BlockPalette.RGB[id] & 0xFFFFFF : 0;
+            int src = Orientations.original(id);
+            int lum = StationCompat.luminance(src) & 15;
+            int rgb = src >= 97 && lum > 0 && src < BlockPalette.RGB.length ? BlockPalette.RGB[src] & 0xFFFFFF : 0;
             l[id] = lum | rgb << 8;
         }
         return l;

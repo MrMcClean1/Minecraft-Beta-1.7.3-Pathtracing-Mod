@@ -17,7 +17,11 @@ public class EffectsScreen extends Screen {
     @Override
     @SuppressWarnings("unchecked")
     public void init() {
-        int left = this.width / 2 - 155, right = this.width / 2 + 5, top = this.height / 6;
+        boolean hasSmooth = findSmoothBetaJar() != null;
+        boolean hasTropic = com.mrmcclean.betapt.render.StationCompat.TROPICRAFT_PRESENT;
+        int extraRow = (hasSmooth || hasTropic) ? 24 : 0;
+        int left = this.width / 2 - 155, right = this.width / 2 + 5;
+        int top = Math.min(this.height / 6, Math.max(18, this.height - 208 - extraRow));
         this.buttons.clear();
         this.buttons.add(new ButtonWidget(1, left, top, 150, 20, text(1)));
         this.buttons.add(new ButtonWidget(2, right, top, 150, 20, text(2)));
@@ -31,16 +35,23 @@ public class EffectsScreen extends Screen {
         this.buttons.add(new ButtonWidget(15, left, top + 96, 150, 20, text(15)));
         this.buttons.add(new ButtonWidget(7, right, top + 96, 150, 20, testText()));
         // particles and rain (moved here from the main page, which has the Quality button now)
-        this.buttons.add(new ButtonWidget(10, this.width / 2 - 155, top + 120, 150, 20, text(10)));
-        this.buttons.add(new ButtonWidget(11, this.width / 2 + 5, top + 120, 150, 20, text(11)));
-        this.buttons.add(new ButtonWidget(13, this.width / 2 - 155, top + 144, 150, 20, "Photo, time-lapse..."));
-        this.buttons.add(new ButtonWidget(14, this.width / 2 + 5, top + 144, 150, 20, machineText()));
-        this.buttons.add(new ButtonWidget(12, this.width / 2 + 5, top + 168, 150, 20, "NVIDIA RTX..."));
-        if (findSmoothBetaJar() != null) {
+        this.buttons.add(new ButtonWidget(10, left, top + 120, 150, 20, text(10)));
+        this.buttons.add(new ButtonWidget(11, right, top + 120, 150, 20, text(11)));
+        this.buttons.add(new ButtonWidget(13, left, top + 144, 150, 20, "Photo, time-lapse..."));
+        this.buttons.add(new ButtonWidget(14, right, top + 144, 150, 20, machineText()));
+        this.buttons.add(new ButtonWidget(12, right, top + 168, 150, 20, "NVIDIA RTX..."));
+        if (hasSmooth && hasTropic) {
+            this.buttons.add(new ButtonWidget(16, left, top + 168, 150, 20, smoothBetaText()));
+            this.buttons.add(new ButtonWidget(17, left, top + 192, 150, 20, text(17)));
+            this.buttons.add(new ButtonWidget(200, right, top + 192, 150, 20, "Done"));
+        } else if (hasSmooth) {
             this.buttons.add(new ButtonWidget(16, left, top + 168, 150, 20, smoothBetaText()));
             this.buttons.add(new ButtonWidget(200, this.width / 2 - 100, top + 192, 200, 20, "Done"));
+        } else if (hasTropic) {
+            this.buttons.add(new ButtonWidget(17, left, top + 168, 150, 20, text(17)));
+            this.buttons.add(new ButtonWidget(200, this.width / 2 - 100, top + 192, 200, 20, "Done"));
         } else {
-            this.buttons.add(new ButtonWidget(200, this.width / 2 - 155, top + 168, 150, 20, "Done"));
+            this.buttons.add(new ButtonWidget(200, left, top + 168, 150, 20, "Done"));
         }
     }
 
@@ -129,6 +140,7 @@ public class EffectsScreen extends Screen {
             case 10 -> "Particles, rain: " + (pt.particleLight ? "Traced light" : "Beta");
             case 11 -> "Far terrain: " + onOff(com.mrmcclean.betapt.render.FarTerrain.enabled) + "...";
             case 15 -> "Cinematic shader: " + onOff(pt.fxCinematic);
+            case 17 -> "Palm leaves: " + (pt.tropicraftLeaves ? "See-through" : "Solid");
             default -> "";
         };
     }
@@ -151,6 +163,7 @@ public class EffectsScreen extends Screen {
             "IC2 machines, BuildCraft engines and lava in tanks/pipes glow.",
             "Volumetric clouds, valley mist, HDR bloom, ACES grading, caustics.",
             "SmoothBeta chunk cache and OpenGL multidraw optimizer (takes effect on restart).",
+            "Tropicraft palm leaves let sky and sunlight through like vanilla leaves.",
     };
     private int hovered;
 
@@ -168,6 +181,7 @@ public class EffectsScreen extends Screen {
             case 9 -> pt.handCollide = !pt.handCollide;
             case 10 -> pt.particleLight = !pt.particleLight;
             case 15 -> pt.fxCinematic = !pt.fxCinematic;
+            case 17 -> pt.tropicraftLeaves = !pt.tropicraftLeaves;
             case 11 -> { this.minecraft.setScreen(new FarScreen(this)); return; }
             case 7 -> { // Off -> Quick -> Full -> Multiplayer (if a server is known) -> Benchmark -> Off
                 var all = com.mrmcclean.betapt.config.BetaPTConfig.TestMode.values();
@@ -191,15 +205,16 @@ public class EffectsScreen extends Screen {
     @Override
     public void render(int mouseX, int mouseY, float delta) {
         this.renderBackground();
-        int top = this.height / 6;
-        if (top - 20 >= 2) this.drawCenteredTextWithShadow(this.textRenderer, "Path Tracer Effects", this.width / 2, top - 20, 0xFFFFFF);
+        boolean hasExtra = findSmoothBetaJar() != null || com.mrmcclean.betapt.render.StationCompat.TROPICRAFT_PRESENT;
+        int top = Math.min(this.height / 6, Math.max(18, this.height - (hasExtra ? 232 : 208)));
+        if (top - 16 >= 2) this.drawCenteredTextWithShadow(this.textRenderer, "Path Tracer Effects", this.width / 2, top - 16, 0xFFFFFF);
         hovered = 0;
         for (Object o : this.buttons) {
             ButtonWidget w = (ButtonWidget) o;
-            if (w.id >= 1 && w.id <= 16 && mouseX >= w.x && mouseY >= w.y && mouseX < w.x + 150 && mouseY < w.y + 20) hovered = w.id;
+            if (w.id >= 1 && w.id <= 17 && mouseX >= w.x && mouseY >= w.y && mouseX < w.x + 150 && mouseY < w.y + 20) hovered = w.id;
         }
         String help = hovered > 0 ? HELP[hovered] : "Presets set these too. Done on the main page saves.";
-        int helpY = findSmoothBetaJar() != null ? Math.min(this.height - 10, top + 216) : Math.min(this.height - 10, top + 194);
+        int helpY = Math.min(this.height - 10, top + (hasExtra ? 216 : 194));
         this.drawCenteredTextWithShadow(this.textRenderer, help, this.width / 2, helpY, 0xA0A0A0); // under Done
         super.render(mouseX, mouseY, delta);
     }
