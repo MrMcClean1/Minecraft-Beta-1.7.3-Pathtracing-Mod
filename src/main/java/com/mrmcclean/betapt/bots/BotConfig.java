@@ -65,8 +65,8 @@ public final class BotConfig {
     public static int modelTimeoutMs = 20000;
     public static int modelPerMinute = 12;
     public static boolean modelOn = true;
-    /** 2-Tier Pure-AI raw motor control (0.8b motor + 4b planner; default true, toggle via /bot pureai on|off). */
-    public static boolean pureAiMode = true;
+    /** Optional Pure-AI raw motor control (0.8b motor; default false so Hybrid Brain + Nav stay primary; toggle via /bot pureai on|off). */
+    public static boolean pureAiMode = false;
     public static String pureAiModel = "minecraft-qwen:0.8b";
     public static int pureAiIntervalTicks = 12;
     /** Optional path override for the cross-version bot roster (/bot export, /bot import); empty = ~/.minecraft-through-the-ages/bot-roster.properties. */
