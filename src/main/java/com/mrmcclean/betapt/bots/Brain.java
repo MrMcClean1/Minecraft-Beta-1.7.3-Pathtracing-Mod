@@ -109,6 +109,7 @@ public class Brain {
     boolean ordered;
     private int orderTick = -1;
     final List<Chore> chores = new ArrayList<>();
+    final PureAiMotor.State pureAi = new PureAiMotor.State();
     String lastReport = "";
     private final Random rnd = new Random();
 
@@ -129,6 +130,7 @@ public class Brain {
         doors();
         Guide.watch(this); // the owner's progress: says so when a step is done (progression guide, on by default)
         if (survive()) return; // first, before fighting or work (AltoClef's survival chain outranks every task)
+        if (BotConfig.pureAiMode && PureAiMotor.tick(this)) return;
         PlayerEntity owner = Bots.player(b.world, b.owner);
         if (fight(owner)) return;
         if (b.health < 16 && eatCooldown == 0) eat();

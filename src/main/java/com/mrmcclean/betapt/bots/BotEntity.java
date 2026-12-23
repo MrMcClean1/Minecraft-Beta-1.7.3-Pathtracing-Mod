@@ -71,6 +71,12 @@ public class BotEntity extends LivingEntity {
         if (this.dataTracker.getInt(17) != id) this.dataTracker.set(17, id);
     }
 
+    void setRawMotor(float fwd, float strafe, boolean jmp) {
+        this.forwardSpeed = fwd;
+        this.sidewaysSpeed = strafe;
+        this.jumping = jmp;
+    }
+
     @Override protected boolean canDespawn() { return false; }
     @Override public String getTexture() { return "/mob/char.png"; }
     @Override protected String getHurtSound() { return "random.hurt"; }

@@ -316,6 +316,14 @@ public final class Bots {
                 tell(p, BotRoster.importBots(w, p, a.length > 1 ? a[1] : null));
                 return;
             }
+            case "pureai": {
+                if (a.length > 1 && (a[1].equalsIgnoreCase("on") || a[1].equalsIgnoreCase("off") || a[1].equalsIgnoreCase("true") || a[1].equalsIgnoreCase("false"))) {
+                    BotConfig.pureAiMode = a[1].equalsIgnoreCase("on") || a[1].equalsIgnoreCase("true");
+                    BotConfig.save();
+                }
+                tell(p, "[PureAI] 2-tier raw motor mode is " + (BotConfig.pureAiMode ? "ON (" + BotConfig.pureAiModel + ")" : "OFF (scripted)") + ".");
+                return;
+            }
             case "model": {
                 // "model off" frees the model's graphics memory for the path tracer; "model on" brings it back (the name stays)
                 if (a.length > 1 && (a[1].equalsIgnoreCase("off") || a[1].equalsIgnoreCase("on"))) {

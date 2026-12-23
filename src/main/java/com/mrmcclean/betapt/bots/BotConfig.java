@@ -65,6 +65,10 @@ public final class BotConfig {
     public static int modelTimeoutMs = 20000;
     public static int modelPerMinute = 12;
     public static boolean modelOn = true;
+    /** 2-Tier Pure-AI raw motor control (0.8b motor + 4b planner; default true, toggle via /bot pureai on|off). */
+    public static boolean pureAiMode = true;
+    public static String pureAiModel = "minecraft-qwen:0.8b";
+    public static int pureAiIntervalTicks = 12;
     /** Optional path override for the cross-version bot roster (/bot export, /bot import); empty = ~/.minecraft-through-the-ages/bot-roster.properties. */
     public static String rosterFile = "";
 
@@ -108,6 +112,9 @@ public final class BotConfig {
         modelApi = p.getProperty("model.api", modelApi).trim();
         modelTimeoutMs = i(p, "model.timeoutMs", modelTimeoutMs);
         modelPerMinute = i(p, "model.perMinute", modelPerMinute);
+        pureAiMode = b(p, "pureAiMode", pureAiMode);
+        pureAiModel = p.getProperty("pureAiModel", pureAiModel).trim();
+        pureAiIntervalTicks = i(p, "pureAiIntervalTicks", pureAiIntervalTicks);
         rosterFile = p.getProperty("rosterFile", rosterFile).trim();
         save();
     }
@@ -147,6 +154,9 @@ public final class BotConfig {
         p.setProperty("model.api", modelApi);
         p.setProperty("model.timeoutMs", "" + modelTimeoutMs);
         p.setProperty("model.perMinute", "" + modelPerMinute);
+        p.setProperty("pureAiMode", "" + pureAiMode);
+        p.setProperty("pureAiModel", pureAiModel);
+        p.setProperty("pureAiIntervalTicks", "" + pureAiIntervalTicks);
         if (!rosterFile.isEmpty()) p.setProperty("rosterFile", rosterFile);
         file.getParentFile().mkdirs();
         try (FileOutputStream out = new FileOutputStream(file)) {
