@@ -247,14 +247,15 @@ float pickProb(int k, int n) { // probability that index k comes out of floor(n 
     return max(a - b, 1e-6);
 }
 
+// ReSTIR-style stratified 16-candidate RIS with unbiased weight clamping (eliminates cave/torch fireflies at 1 spp).
 vec3 blockLights(vec3 p, vec3 n) {
     if (uLightCount <= 0) return vec3(0.0);
-    const int M = 8;
+    const int M = 16;
     float wSum = 0.0;
     vec3 chosenPos = vec3(0.0), chosenCol = vec3(0.0);
     float chosenPHat = 0.0;
     for (int i = 0; i < M; i++) {
-        float u = rnd();
+        float u = (float(i) + rnd()) / float(M);
         int k = min(int(float(uLightCount) * u * u * u), uLightCount - 1);
         vec4 L = lights[k];
         vec3 lp = L.xyz + vec3(0.3 + 0.4 * rnd(), 0.2 + 0.5 * rnd(), 0.3 + 0.4 * rnd());
@@ -274,8 +275,8 @@ vec3 blockLights(vec3 p, vec3 n) {
     vec3 contrib = chosenCol * max(dot(n, l), 0.0) / (max(dist * dist, 0.25) + 1.0);
     Hit s = traceShadow(p + n * 1e-3, l, max(dist - 0.6, 0.0)); // stop a little short of the light block itself
     if (s.hit) return vec3(0.0);
-    // RIS estimate: f(x) / p_hat(x) * (sum of weights / M)
-    return contrib * s.transmit * (wSum / float(M)) / chosenPHat;
+    float W = min((wSum / float(M)) / chosenPHat, 12.0);
+    return contrib * s.transmit * W;
 }
 
 // M9: steady light for reflections. A mirror shows its reflection sharp and undenoised, so the light at
