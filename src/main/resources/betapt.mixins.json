@@ -5,7 +5,18 @@
   "compatibilityLevel": "JAVA_17",
   "mixins": [
     "EntityAccessor",
-    "CreeperAccessor"
+    "CreeperAccessor",
+    "BetaToolFixMixin",
+    "BetaStairsDropFixMixin",
+    "BetaBookshelfDropFixMixin",
+    "BetaBookshelfCountFixMixin",
+    "BetaEntityHitboxFixMixin",
+    "BetaBoatFixMixin",
+    "BetaBedSafetyMixin",
+    "BetaPortalFixMixin",
+    "BetaFencePlaceFixMixin",
+    "BetaWolfFixMixin",
+    "BetaWorkbenchReturnMixin"
   ],
   "server": [],
   "client": [

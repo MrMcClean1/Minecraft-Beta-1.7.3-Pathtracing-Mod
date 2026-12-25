@@ -36,6 +36,14 @@ public class ChunkMixin {
     @Inject(method = "loadFromPacket", at = @At("RETURN"))
     private void betapt$fromServer(byte[] bytes, int minX, int minY, int minZ, int maxX, int maxY, int maxZ, int offset,
                                    CallbackInfoReturnable<Integer> cir) {
+        Chunk self = (Chunk) (Object) this;
+        // B173-01: Refresh heightmap on SMP chunk packet receipt to eliminate dark shadow columns
+        self.populateHeightMapOnly();
+        VoxelWorld.markDirty(self);
+    }
+
+    @Inject(method = "unload", at = @At("HEAD"))
+    private void betapt$onUnload(CallbackInfo ci) {
         VoxelWorld.markDirty((Chunk) (Object) this);
     }
 }
