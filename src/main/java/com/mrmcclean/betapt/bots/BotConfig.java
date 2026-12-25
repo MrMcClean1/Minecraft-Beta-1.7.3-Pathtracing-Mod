@@ -59,9 +59,9 @@ public final class BotConfig {
     public static String voiceWhisper = "whisper-cli.exe", voiceWhisperModel = "ggml-base.en.bin", voicePiper = "piper.exe", voiceTtsModel = "en_US-libritts_r-medium.onnx";
     public static int voicePiperSpeakers = 1;
     /** Language model: an Ollama (or OpenAI-style) server. Empty url = no model; the bots still work by rules. */
-    public static String modelUrl = "http://127.0.0.1:11434";
-    public static String model = "qwen3.5:4b";
-    public static String modelApi = "ollama";
+    public static String modelUrl = envUrl("BOT_MODEL_URL", envUrl("OLLAMA_HOST", "http://127.0.0.1:11434"));
+    public static String model = envStr("BOT_MODEL", "qwen3.5:4b");
+    public static String modelApi = envStr("BOT_MODEL_API", "ollama");
     public static int modelTimeoutMs = 20000;
     public static int modelPerMinute = 12;
     public static boolean modelOn = true;
@@ -71,8 +71,10 @@ public final class BotConfig {
     public static int microAiRangedRange = 16;
     public static int microAiLongRange = 64;
     public static boolean allowNonOpSpectate = false;
-    public static String pureAiModel = "minecraft-qwen:0.8b";
+    public static String pureAiModel = envStr("BOT_PURE_AI_MODEL", "minecraft-qwen:0.8b");
     public static int pureAiIntervalTicks = 12;
+    /** Configurable bot name roster (comma-separated in classicbots.properties). */
+    public static String[] botNames = Orders.NAMES;
     /** Optional path override for the cross-version bot roster (/bot export, /bot import); empty = ~/.minecraft-through-the-ages/bot-roster.properties. */
     public static String rosterFile = "";
 
@@ -123,6 +125,7 @@ public final class BotConfig {
         allowNonOpSpectate = b(p, "allowNonOpSpectate", allowNonOpSpectate);
         pureAiModel = p.getProperty("pureAiModel", pureAiModel).trim();
         pureAiIntervalTicks = i(p, "pureAiIntervalTicks", pureAiIntervalTicks);
+        botNames = parseNames(p.getProperty("botNames", ""), Orders.NAMES);
         rosterFile = p.getProperty("rosterFile", rosterFile).trim();
         save();
     }
@@ -169,11 +172,34 @@ public final class BotConfig {
         p.setProperty("allowNonOpSpectate", "" + allowNonOpSpectate);
         p.setProperty("pureAiModel", pureAiModel);
         p.setProperty("pureAiIntervalTicks", "" + pureAiIntervalTicks);
+        p.setProperty("botNames", String.join(",", botNames));
         if (!rosterFile.isEmpty()) p.setProperty("rosterFile", rosterFile);
         file.getParentFile().mkdirs();
         try (FileOutputStream out = new FileOutputStream(file)) {
             p.store(out, "Classic Bots: AI helpers. enabled=true (or say /bot on) to use them; /bot help in chat");
         } catch (Exception ignored) {}
+    }
+
+    private static String envStr(String key, String def) {
+        String v = System.getProperty(key);
+        if (v == null || v.trim().isEmpty()) v = System.getenv(key);
+        return (v != null && !v.trim().isEmpty()) ? v.trim() : def;
+    }
+
+    private static String envUrl(String key, String def) {
+        String v = envStr(key, "");
+        if (v.isEmpty()) return def;
+        return (v.startsWith("http://") || v.startsWith("https://")) ? v : ("http://" + v);
+    }
+
+    private static String[] parseNames(String raw, String[] def) {
+        if (raw == null || raw.trim().isEmpty()) return def;
+        java.util.List<String> out = new java.util.ArrayList<>();
+        for (String s : raw.split(",")) {
+            String t = s.trim();
+            if (!t.isEmpty()) out.add(t);
+        }
+        return out.isEmpty() ? def : out.toArray(new String[0]);
     }
 
     private static boolean b(Properties p, String k, boolean d) { return Boolean.parseBoolean(p.getProperty(k, "" + d).trim()); }

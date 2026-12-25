@@ -1,5 +1,6 @@
 package com.mrmcclean.betapt.mixin;
 
+import com.mrmcclean.betapt.render.Camera;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.render.GameRenderer;
 import net.minecraft.entity.LivingEntity;
@@ -15,84 +16,68 @@ import org.spongepowered.asm.mixin.injection.At;
 import org.spongepowered.asm.mixin.injection.Inject;
 import org.spongepowered.asm.mixin.injection.callback.CallbackInfo;
 
-import java.io.File;
-import java.io.FileInputStream;
-import java.io.FileOutputStream;
-import java.util.Properties;
-
 /**
- * Aligned F5 third-person camera for Beta b1.7.3 with F8 cycling across:
- *   0 = Behind-the-Back (Centered, 100% collinear with crosshair)
- *   1 = Shoulder Right (Aim-Converged onto live crosshair target)
- *   2 = Shoulder Left  (Aim-Converged onto live crosshair target)
+ * Config-driven, pixel-aligned F5 third-person camera for Beta b1.7.3.
+ * Drives BOTH OpenGL and Path Tracing from the exact same GL_MODELVIEW_MATRIX (including vanilla
+ * eyeHeight sneaking/riding offset) across:
+ *   0 = Centered (collinear with crosshair)
+ *   1 = Shoulder Right (aim-converged onto live crosshair target)
+ *   2 = Shoulder Left  (aim-converged onto live crosshair target)
+ * All distances, offsets, lift, smoothing, and cycle key are configurable in config/camera.properties.
  */
 @Mixin(GameRenderer.class)
 public abstract class F5CameraAlignMixin {
     @Shadow private Minecraft client;
-    @Unique private static int betapt$f5Style = 0; // 0=Centered (default), 1=Shoulder Right, 2=Shoulder Left
-    @Unique private static boolean betapt$f5Loaded = false;
-    @Unique private static boolean betapt$f8Held = false;
-    @Unique private static double betapt$smoothReach = 4.5;
-
-    @Unique
-    private static void betapt$loadF5() {
-        if (betapt$f5Loaded) return;
-        betapt$f5Loaded = true;
-        try {
-            File f = new File(net.fabricmc.loader.api.FabricLoader.getInstance().getConfigDir().toFile(), "camera.properties");
-            if (f.isFile()) {
-                Properties p = new Properties();
-                try (FileInputStream in = new FileInputStream(f)) { p.load(in); }
-                betapt$f5Style = Math.max(0, Math.min(2, Integer.parseInt(p.getProperty("f5Style", "0").trim())));
-            }
-        } catch (Throwable ignored) {}
-    }
-
-    @Unique
-    private static void betapt$saveF5() {
-        try {
-            File f = new File(net.fabricmc.loader.api.FabricLoader.getInstance().getConfigDir().toFile(), "camera.properties");
-            if (f.getParentFile() != null) f.getParentFile().mkdirs();
-            Properties p = new Properties();
-            p.setProperty("f5Style", Integer.toString(betapt$f5Style));
-            try (FileOutputStream out = new FileOutputStream(f)) { p.store(out, "F5 Third-Person Camera Style (0=Centered, 1=Shoulder Right, 2=Shoulder Left; F8 cycles)"); }
-        } catch (Throwable ignored) {}
-    }
+    @Unique private static boolean betapt$cycleKeyHeld = false;
+    @Unique private static double betapt$smoothReach = -1.0;
 
     @Inject(method = "applyCameraTransform", at = @At("HEAD"), cancellable = true)
     private void betapt$alignedF5Camera(float tickDelta, CallbackInfo ci) {
         if (this.client == null || this.client.camera == null || this.client.options == null) return;
-        betapt$loadF5();
-        boolean f8 = this.client.currentScreen == null && Keyboard.isKeyDown(Keyboard.KEY_F8);
-        if (f8 && !betapt$f8Held) {
-            betapt$f5Style = (betapt$f5Style + 1) % 3;
-            betapt$saveF5();
-            String label = betapt$f5Style == 0 ? "Centered (Aligned)"
-                    : (betapt$f5Style == 1 ? "Shoulder Right (Aligned)" : "Shoulder Left (Aligned)");
+        Camera.ensureConfigLoaded();
+        if (betapt$smoothReach < 0.0) betapt$smoothReach = Camera.defaultAimDistance;
+
+        int keyCode = Camera.cycleKeyCode();
+        boolean keyDown = keyCode != 0 && this.client.currentScreen == null && Keyboard.isKeyDown(keyCode);
+        if (keyDown && !betapt$cycleKeyHeld) {
+            Camera.cycleThirdPersonStyle();
+            String label = Camera.thirdPersonStyle == 0 ? "Centered (Aligned)"
+                    : (Camera.thirdPersonStyle == 1 ? "Shoulder Right (Aligned)" : "Shoulder Left (Aligned)");
             if (this.client.inGameHud != null) this.client.inGameHud.addChatMessage("[F5 Camera] " + label);
         }
-        betapt$f8Held = f8;
+        betapt$cycleKeyHeld = keyDown;
 
         if (!this.client.options.thirdPerson || this.client.camera.isSleeping()) return;
 
         LivingEntity p = this.client.camera;
+        float eyeOffset = p.standingEyeHeight - 1.62F;
         double px = p.prevX + (p.x - p.prevX) * tickDelta;
-        double py = p.prevY + (p.y - p.prevY) * tickDelta;
+        double py = p.prevY + (p.y - p.prevY) * tickDelta - eyeOffset;
         double pz = p.prevZ + (p.z - p.prevZ) * tickDelta;
         float yaw = p.prevYaw + (p.yaw - p.prevYaw) * tickDelta;
         float pitch = p.prevPitch + (p.pitch - p.prevPitch) * tickDelta;
 
         float rad = (float) Math.PI / 180.0F;
-        double backX = MathHelper.sin(yaw * rad) * MathHelper.cos(pitch * rad);
-        double backY = -MathHelper.sin(pitch * rad);
-        double backZ = -MathHelper.cos(yaw * rad) * MathHelper.cos(pitch * rad);
-        double rightX = -MathHelper.cos(yaw * rad);
-        double rightZ = -MathHelper.sin(yaw * rad);
+        double sinY = MathHelper.sin(yaw * rad);
+        double cosY = MathHelper.cos(yaw * rad);
+        double sinP = MathHelper.sin(pitch * rad);
+        double cosP = MathHelper.cos(pitch * rad);
 
-        double wantDist = (betapt$f5Style == 0) ? 4.0 : 3.4;
-        double sideSign = (betapt$f5Style == 1) ? 1.0 : ((betapt$f5Style == 2) ? -1.0 : 0.0);
-        double wantSide = sideSign * 0.55;
-        double liftY = (betapt$f5Style == 0) ? 0.0 : 0.12;
+        double backX = sinY * cosP;
+        double backY = sinP;
+        double backZ = -cosY * cosP;
+        double rightX = -cosY;
+        double rightZ = -sinY;
+        double upX = -sinY * sinP;
+        double upY = cosP;
+        double upZ = cosY * sinP;
+
+        int style = Camera.thirdPersonStyle;
+        double wantDist = (style == 0) ? Camera.centeredDistance : Camera.shoulderDistance;
+        double sideSign = (style == 1) ? 1.0 : ((style == 2) ? -1.0 : 0.0);
+        double wantSide = sideSign * Camera.shoulderOffset;
+        double wantLift = (style == 0) ? 0.0 : Camera.shoulderLiftY;
+        double pad = Camera.wallClipPadding;
 
         double camDist = wantDist;
         for (int i = 0; i < 8; i++) {
@@ -101,42 +86,55 @@ public abstract class F5CameraAlignMixin {
             float oz = (((i >> 2) & 1) * 2 - 1) * 0.1F;
             HitResult hit = this.client.world.raycast(
                     Vec3d.createCached(px + ox, py + oy, pz + oz),
-                    Vec3d.createCached(px + backX * camDist + ox, py + backY * camDist + liftY + oy, pz + backZ * camDist + oz));
-            if (hit != null) {
+                    Vec3d.createCached(px + backX * camDist + ox, py + backY * camDist + oy, pz + backZ * camDist + oz));
+            if (hit != null && hit.pos != null) {
                 double d = hit.pos.distanceTo(Vec3d.createCached(px, py, pz));
-                if (d < camDist) camDist = Math.max(0.2, d - 0.15);
+                if (d < camDist) camDist = Math.max(0.2, d - pad);
             }
         }
 
+        double bx = px + backX * camDist;
+        double by = py + backY * camDist;
+        double bz = pz + backZ * camDist;
         double actualSide = wantSide;
-        if (Math.abs(wantSide) > 0.001) {
-            double bx = px + backX * camDist;
-            double by = py + backY * camDist + liftY;
-            double bz = pz + backZ * camDist;
+        double actualLift = wantLift;
+        if (Math.abs(wantSide) > 0.001 || Math.abs(wantLift) > 0.001) {
+            double tx = bx + rightX * wantSide + upX * wantLift;
+            double ty = by + upY * wantLift;
+            double tz = bz + rightZ * wantSide + upZ * wantLift;
             HitResult sideHit = this.client.world.raycast(
                     Vec3d.createCached(bx, by, bz),
-                    Vec3d.createCached(bx + rightX * wantSide, by, bz + rightZ * wantSide));
-            if (sideHit != null) {
+                    Vec3d.createCached(tx, ty, tz));
+            if (sideHit != null && sideHit.pos != null) {
+                double fullLen = Math.sqrt(wantSide * wantSide + wantLift * wantLift);
                 double sd = sideHit.pos.distanceTo(Vec3d.createCached(bx, by, bz));
-                actualSide = sideSign * Math.max(0.0, sd - 0.18);
+                double frac = fullLen > 1e-4 ? Math.max(0.0, (sd - pad) / fullLen) : 0.0;
+                actualSide = wantSide * frac;
+                actualLift = wantLift * frac;
             }
         }
 
-        double targetDist = 5.5;
-        HitResult aim = this.client.crosshairTarget;
-        if (aim != null && aim.pos != null) {
-            double d = aim.pos.distanceTo(Vec3d.createCached(px, py, pz));
-            targetDist = Math.max(2.0, Math.min(16.0, d));
+        float convergeYaw = 0.0F;
+        float convergePitch = 0.0F;
+        if (Camera.aimConvergenceEnabled && (Math.abs(actualSide) > 0.001 || Math.abs(actualLift) > 0.001)) {
+            double targetDist = Camera.defaultAimDistance;
+            HitResult aim = this.client.crosshairTarget;
+            if (aim != null && aim.pos != null) {
+                double d = aim.pos.distanceTo(Vec3d.createCached(px, py, pz));
+                targetDist = Math.max(Camera.minAimDistance, Math.min(Camera.maxAimDistance, d));
+            }
+            betapt$smoothReach += (targetDist - betapt$smoothReach) * Camera.aimConvergeSmoothing;
+            double depth = camDist + betapt$smoothReach;
+            convergeYaw = (float) Math.toDegrees(Math.atan2(actualSide, depth));
+            convergePitch = (float) Math.toDegrees(Math.atan2(actualLift, Math.hypot(actualSide, depth)));
         }
-        betapt$smoothReach += (targetDist - betapt$smoothReach) * 0.25;
-        float convergeYaw = (Math.abs(actualSide) > 0.001)
-                ? (float) Math.toDegrees(Math.atan2(actualSide, camDist + betapt$smoothReach))
-                : 0.0F;
 
-        GL11.glRotatef(-convergeYaw, 0.0F, 1.0F, 0.0F);
-        GL11.glTranslatef((float) (-actualSide), (float) (-liftY), (float) (-camDist));
+        if (Math.abs(convergePitch) > 0.001F) GL11.glRotatef(convergePitch, 1.0F, 0.0F, 0.0F);
+        if (Math.abs(convergeYaw) > 0.001F) GL11.glRotatef(-convergeYaw, 0.0F, 1.0F, 0.0F);
+        GL11.glTranslatef((float) (-actualSide), (float) (-actualLift), (float) (-camDist));
         GL11.glRotatef(pitch, 1.0F, 0.0F, 0.0F);
         GL11.glRotatef(yaw + 180.0F, 0.0F, 1.0F, 0.0F);
+        GL11.glTranslatef(0.0F, eyeOffset, 0.0F);
         ci.cancel();
     }
 }

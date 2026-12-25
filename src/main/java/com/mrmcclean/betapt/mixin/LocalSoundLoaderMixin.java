@@ -21,9 +21,20 @@ public abstract class LocalSoundLoaderMixin {
 
     @Inject(method = "run", at = @At("HEAD"), cancellable = true)
     private void betapt$loadLocalResources(CallbackInfo ci) {
-        if (this.resourcesDirectory != null && this.resourcesDirectory.isDirectory()) {
-            this.loadFromDirectory(this.resourcesDirectory, "");
+        File dir = resolveResourcesDir(this.resourcesDirectory);
+        if (dir != null && dir.isDirectory()) {
+            this.loadFromDirectory(dir, "");
         }
         ci.cancel();
+    }
+
+    private static File resolveResourcesDir(File fallback) {
+        String override = System.getProperty("pt.resourcesDir");
+        if (override == null || override.trim().isEmpty()) override = System.getenv("MINECRAFT_RESOURCES_DIR");
+        if (override != null && !override.trim().isEmpty()) {
+            File custom = new File(override.trim());
+            if (custom.isDirectory()) return custom;
+        }
+        return fallback;
     }
 }

@@ -218,7 +218,7 @@ public final class Bots {
                 for (BotEntity b : bots(w)) { used.add(b.botName().toLowerCase(Locale.ROOT)); if (b.owner.equals(p.name)) mineCount++; }
                 if (mineCount >= BotConfig.maxBotsPerPlayer) { tell(p, "You have " + mineCount + " bots already (maxBotsPerPlayer)."); return; }
                 String name = a.length > 1 ? a[1].replaceAll("[^A-Za-z0-9_]", "") : null;
-                if (name == null || name.isEmpty()) for (String n : Orders.NAMES) if (!used.contains(n.toLowerCase(Locale.ROOT))) { name = n; break; }
+                if (name == null || name.isEmpty()) for (String n : BotConfig.botNames) if (!used.contains(n.toLowerCase(Locale.ROOT))) { name = n; break; }
                 if (name == null || used.contains(name.toLowerCase(Locale.ROOT))) { tell(p, "That name is taken."); return; }
                 BotEntity b = factory.apply(w);
                 b.setBotName(name);
@@ -306,12 +306,12 @@ public final class Bots {
             }
             case "f5": case "camera": {
                 String t = a.length > 1 ? a[1].toLowerCase(Locale.ROOT) : "";
-                if (t.equals("behind") || t.equals("center")) com.mrmcclean.betapt.render.Camera.thirdPersonStyle = 0;
-                else if (t.equals("shoulder") || t.equals("right") || t.equals("1.0.16")) com.mrmcclean.betapt.render.Camera.thirdPersonStyle = 1;
-                else if (t.equals("left")) com.mrmcclean.betapt.render.Camera.thirdPersonStyle = 2;
+                if (t.equals("behind") || t.equals("center")) com.mrmcclean.betapt.render.Camera.setThirdPersonStyle(0);
+                else if (t.equals("shoulder") || t.equals("right") || t.equals("1.0.16")) com.mrmcclean.betapt.render.Camera.setThirdPersonStyle(1);
+                else if (t.equals("left")) com.mrmcclean.betapt.render.Camera.setThirdPersonStyle(2);
                 else com.mrmcclean.betapt.render.Camera.cycleThirdPersonStyle();
                 int st = com.mrmcclean.betapt.render.Camera.thirdPersonStyle;
-                tell(p, "[F5 Camera] " + (st == 1 ? "Shoulder Right (Alpha 1.0.16)" : (st == 2 ? "Shoulder Left" : "Behind-the-Back")) + ".");
+                tell(p, "[F5 Camera] " + (st == 1 ? "Shoulder Right (Aligned)" : (st == 2 ? "Shoulder Left (Aligned)" : "Centered (Aligned)")) + ".");
                 return;
             }
             case "spectate": case "watch": case "return": {
