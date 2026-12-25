@@ -44,7 +44,33 @@ public abstract class InventoryControlsMixin extends Screen implements InvContro
 
     @Inject(method = "mouseClicked", at = @At("HEAD"), cancellable = true)
     private void betapt$click(int x, int y, int button, CallbackInfo ci) {
-        if (betapt$on() && InvControls.mouseDown(this, x, y, button)) ci.cancel();
+        if (betapt$on() && InvControls.mouseDown(this, x, y, button)) { ci.cancel(); return; }
+        // SMP packet-safe Ctrl+Shift+Click move-all-matching for standalone Beta 1.7.3 multiplayer
+        if (button == 0 && !Boolean.TRUE.equals(betapt$other) && minecraft != null && minecraft.world != null
+                && minecraft.world.isRemote && InvControls.on(net.fabricmc.loader.api.FabricLoader.getInstance().getConfigDir().toFile())
+                && InvControls.moveAllMatching && !InvControls.busy()) {
+            boolean sh = org.lwjgl.input.Keyboard.isKeyDown(42) || org.lwjgl.input.Keyboard.isKeyDown(54);
+            boolean ct = org.lwjgl.input.Keyboard.isKeyDown(29) || org.lwjgl.input.Keyboard.isKeyDown(157);
+            if (sh && ct) {
+                Slot hovered = getSlotAt(x, y);
+                if (hovered != null && hovered.getStack() != null && !isResult(hovered) && !isGrid(hovered)) {
+                    ItemStack ref = hovered.getStack();
+                    int refId = ref.itemId, refDmg = ref.getDamage();
+                    boolean fromPlayer = playerIndex(hovered) >= 0;
+                    for (Object o : handler.slots) {
+                        Slot s = (Slot) o;
+                        if (isResult(s) || isGrid(s)) continue;
+                        if ((playerIndex(s) >= 0) != fromPlayer) continue;
+                        if (fromPlayer && playerIndex(s) >= 36) continue;
+                        ItemStack st = s.getStack();
+                        if (st != null && st.itemId == refId && st.getDamage() == refDmg) {
+                            minecraft.interactionManager.clickSlot(handler.syncId, s.id, 0, true, minecraft.player);
+                        }
+                    }
+                    ci.cancel();
+                }
+            }
+        }
     }
 
     @Inject(method = "mouseReleased", at = @At("HEAD"))

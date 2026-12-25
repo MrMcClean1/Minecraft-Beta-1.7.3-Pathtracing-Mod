@@ -43,15 +43,19 @@ public class EffectsScreen extends Screen {
         if (hasSmooth && hasTropic) {
             this.buttons.add(new ButtonWidget(16, left, top + 168, 150, 20, smoothBetaText()));
             this.buttons.add(new ButtonWidget(17, left, top + 192, 150, 20, text(17)));
-            this.buttons.add(new ButtonWidget(200, right, top + 192, 150, 20, "Done"));
+            this.buttons.add(new ButtonWidget(18, right, top + 192, 150, 20, invTweaksText()));
+            this.buttons.add(new ButtonWidget(200, this.width / 2 - 100, top + 216, 200, 20, "Done"));
         } else if (hasSmooth) {
             this.buttons.add(new ButtonWidget(16, left, top + 168, 150, 20, smoothBetaText()));
-            this.buttons.add(new ButtonWidget(200, this.width / 2 - 100, top + 192, 200, 20, "Done"));
+            this.buttons.add(new ButtonWidget(18, left, top + 192, 150, 20, invTweaksText()));
+            this.buttons.add(new ButtonWidget(200, right, top + 192, 150, 20, "Done"));
         } else if (hasTropic) {
             this.buttons.add(new ButtonWidget(17, left, top + 168, 150, 20, text(17)));
-            this.buttons.add(new ButtonWidget(200, this.width / 2 - 100, top + 192, 200, 20, "Done"));
+            this.buttons.add(new ButtonWidget(18, left, top + 192, 150, 20, invTweaksText()));
+            this.buttons.add(new ButtonWidget(200, right, top + 192, 150, 20, "Done"));
         } else {
-            this.buttons.add(new ButtonWidget(200, left, top + 168, 150, 20, "Done"));
+            this.buttons.add(new ButtonWidget(18, left, top + 168, 150, 20, invTweaksText()));
+            this.buttons.add(new ButtonWidget(200, this.width / 2 - 100, top + 192, 200, 20, "Done"));
         }
     }
 
@@ -118,6 +122,9 @@ public class EffectsScreen extends Screen {
     }
 
     private static String onOff(boolean b) { return b ? "ON" : "OFF"; }
+    private static String invTweaksText() {
+        return "Inventory tweaks: " + onOff(com.mrmcclean.betapt.inv.InvControls.on(net.fabricmc.loader.api.FabricLoader.getInstance().getConfigDir().toFile()));
+    }
     /** Machine light: the modpack's IC2 machines, BuildCraft engines and lava (nothing to light in plain Beta). */
     private static String machineText() { return "Machine light: " + onOff(com.mrmcclean.betapt.render.ModLights.enabled); }
 
@@ -164,6 +171,7 @@ public class EffectsScreen extends Screen {
             "Volumetric clouds, valley mist, HDR bloom, ACES grading, caustics.",
             "SmoothBeta chunk cache and OpenGL multidraw optimizer (takes effect on restart).",
             "Tropicraft palm leaves let sky and sunlight through like vanilla leaves.",
+            "Shift-click chests/crafting, Ctrl+Shift move all, drag spread, R/mid-click sort.",
     };
     private int hovered;
 
@@ -196,6 +204,7 @@ public class EffectsScreen extends Screen {
             case 13 -> { this.minecraft.setScreen(new PhotoOptionsScreen(this)); return; }
             case 14 -> { com.mrmcclean.betapt.render.ModLights.enabled = !com.mrmcclean.betapt.render.ModLights.enabled; com.mrmcclean.betapt.render.ModLights.reset(); b.text = machineText(); return; }
             case 16 -> { toggleSmoothBeta(); b.text = smoothBetaText(); return; }
+            case 18 -> { com.mrmcclean.betapt.inv.InvControls.toggle(net.fabricmc.loader.api.FabricLoader.getInstance().getConfigDir().toFile()); b.text = invTweaksText(); return; }
             case 200 -> { this.minecraft.setScreen(this.parent); return; }
             default -> { return; }
         }
@@ -211,7 +220,7 @@ public class EffectsScreen extends Screen {
         hovered = 0;
         for (Object o : this.buttons) {
             ButtonWidget w = (ButtonWidget) o;
-            if (w.id >= 1 && w.id <= 17 && mouseX >= w.x && mouseY >= w.y && mouseX < w.x + 150 && mouseY < w.y + 20) hovered = w.id;
+            if (w.id >= 1 && w.id <= 18 && mouseX >= w.x && mouseY >= w.y && mouseX < w.x + 150 && mouseY < w.y + 20) hovered = w.id;
         }
         String help = hovered > 0 ? HELP[hovered] : "Presets set these too. Done on the main page saves.";
         int helpY = Math.min(this.height - 10, top + (hasExtra ? 216 : 194));

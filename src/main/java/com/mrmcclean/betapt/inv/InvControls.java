@@ -59,22 +59,45 @@ public final class InvControls {
         int armorType(ItemStack s);
     }
 
-    public static boolean enabled = true, shiftClick = true, craftAll = true, ctrlCraft = true, drag = true, doubleClick = true, numberKeys = true;
+    public static boolean enabled = true, shiftClick = true, craftAll = true, ctrlCraft = true, drag = true, doubleClick = true, numberKeys = true, sortInventory = true, moveAllMatching = true;
     private static boolean loaded;
+    private static File lastConfigDir;
 
     public static void load(File configDir) {
         loaded = true;
+        lastConfigDir = configDir;
         File f = new File(configDir, "inventorycontrols.properties");
         Properties p = new Properties();
         if (f.isFile()) try (FileInputStream in = new FileInputStream(f)) { p.load(in); } catch (Exception ignored) {}
         enabled = b(p, "enabled", enabled); shiftClick = b(p, "shiftClick", shiftClick); craftAll = b(p, "shiftClickCraftsAll", craftAll);
         ctrlCraft = b(p, "ctrlClickCraftsStack", ctrlCraft); drag = b(p, "dragToSpread", drag); doubleClick = b(p, "doubleClickGathers", doubleClick);
-        numberKeys = b(p, "numberKeysToHotbar", numberKeys);
+        numberKeys = b(p, "numberKeysToHotbar", numberKeys); sortInventory = b(p, "sortInventory", sortInventory); moveAllMatching = b(p, "moveAllMatching", moveAllMatching);
+        save(configDir);
+    }
+
+    public static void save(File configDir) {
+        if (configDir == null) configDir = lastConfigDir != null ? lastConfigDir : new File("config");
+        lastConfigDir = configDir;
+        File f = new File(configDir, "inventorycontrols.properties");
+        Properties p = new Properties();
         p.setProperty("enabled", "" + enabled); p.setProperty("shiftClick", "" + shiftClick); p.setProperty("shiftClickCraftsAll", "" + craftAll);
         p.setProperty("ctrlClickCraftsStack", "" + ctrlCraft); p.setProperty("dragToSpread", "" + drag); p.setProperty("doubleClickGathers", "" + doubleClick);
-        p.setProperty("numberKeysToHotbar", "" + numberKeys);
+        p.setProperty("numberKeysToHotbar", "" + numberKeys); p.setProperty("sortInventory", "" + sortInventory); p.setProperty("moveAllMatching", "" + moveAllMatching);
         if (f.getParentFile() != null) f.getParentFile().mkdirs();
-        try (FileOutputStream out = new FileOutputStream(f)) { p.store(out, "Modern inventory controls (all on by default; enabled=false switches them all off)"); } catch (Exception ignored) {}
+        try (FileOutputStream out = new FileOutputStream(f)) { p.store(out, "Inventory Tweaks QoL controls (all on by default; enabled=false switches them all off)"); } catch (Exception ignored) {}
+    }
+
+    public static boolean toggle(File configDir) {
+        if (!loaded) load(configDir);
+        enabled = !enabled;
+        save(configDir);
+        return enabled;
+    }
+
+    public static void setEnabled(File configDir, boolean on) {
+        if (!loaded) load(configDir);
+        enabled = on;
+        save(configDir);
     }
 
     private static boolean b(Properties p, String k, boolean d) { return Boolean.parseBoolean(p.getProperty(k, "" + d).trim()); }
@@ -104,9 +127,13 @@ public final class InvControls {
 
     /** A mouse button went down: true if handled here (the game's own click is skipped). */
     public static boolean mouseDown(Menu m, int x, int y, int button) {
-        if (busy || !enabled || (button != 0 && button != 1)) return false;
+        if (busy || !enabled || (button != 0 && button != 1 && button != 2)) return false;
         Object s = m.slotAt(x, y);
         if (s == null) return false;
+        if (button == 2) {
+            if (sortInventory && m.cursor() == null && !m.isResult(s) && !m.isGrid(s)) { sort(m, s); return true; }
+            return false;
+        }
         long now = System.currentTimeMillis();
         boolean dbl = button == 0 && s == lastSlot && now - lastClick < 300;
         lastClick = now; lastSlot = s;
@@ -117,6 +144,7 @@ public final class InvControls {
             if (button == 0 && ctrl() && ctrlCraft) { craft(m, s, m.maxSize(here)); return true; }
             return false;
         }
+        if (button == 0 && shift() && ctrl() && moveAllMatching && here != null) { moveAll(m, s); return true; }
         if (button == 0 && shift() && shiftClick && here != null) { move(m, s); return true; }
         if (dbl && doubleClick && cur != null) { gather(m, cur); lastSlot = null; return true; }
         if (drag && cur != null && !shift()) {
@@ -159,9 +187,15 @@ public final class InvControls {
         }
     }
 
-    /** A key in the screen: a number key over a slot swaps it with that hotbar slot. True if handled. */
+    /** A key in the screen: R sorts chest/inventory; number keys 1-9 swap with hotbar. True if handled. */
     public static boolean keyDown(Menu m, int code, int x, int y) {
-        if (busy || !enabled || !numberKeys || code < 2 || code > 10) return false;
+        if (busy || !enabled) return false;
+        if (code == 19 && sortInventory && m.cursor() == null) {
+            Object s = m.slotAt(x, y);
+            if (s != null && !m.isResult(s) && !m.isGrid(s)) { sort(m, s); return true; }
+            return false;
+        }
+        if (!numberKeys || code < 2 || code > 10) return false;
         Object s = m.slotAt(x, y);
         if (s == null || m.isResult(s) || m.cursor() != null) return false;
         int bar = code - 2;
@@ -189,6 +223,72 @@ public final class InvControls {
             intoPlayer(m, got);
             m.setCursor(got.count > 0 ? got : null);
             if (got.count > 0) break; // no room left: it stays in your hand
+        }
+    }
+
+    /** Ctrl+Shift-click: moves all matching stacks of the clicked item from the same side across. */
+    private static void moveAll(Menu m, Object from) {
+        ItemStack ref = m.get(from);
+        if (ref == null) return;
+        ItemStack target = m.copy(ref, 1);
+        boolean fromPlayer = m.playerIndex(from) >= 0;
+        List<Object> sources = new ArrayList<>();
+        for (Object s : m.slots()) {
+            if (m.isResult(s) || m.isGrid(s)) continue;
+            if ((m.playerIndex(s) >= 0) != fromPlayer) continue;
+            if (fromPlayer && m.playerIndex(s) >= 36) continue;
+            ItemStack st = m.get(s);
+            if (st != null && same(st, target)) sources.add(s);
+        }
+        for (Object s : sources) {
+            if (m.get(s) != null) move(m, s);
+        }
+    }
+
+    /** Middle-click or R: merges partial stacks and sorts the hovered container or main player inventory (hotbar-safe). */
+    private static void sort(Menu m, Object hovered) {
+        boolean isPlayer = m.playerIndex(hovered) >= 0;
+        if (!isPlayer && m.furnaceSlot(hovered) >= 0) return;
+        List<Object> group = new ArrayList<>();
+        for (Object s : m.slots()) {
+            if (m.isResult(s) || m.isGrid(s)) continue;
+            int pi = m.playerIndex(s);
+            if (isPlayer) {
+                if (pi >= 9 && pi < 36) group.add(s);
+            } else {
+                if (pi < 0 && m.furnaceSlot(s) < 0) group.add(s);
+            }
+        }
+        if (group.size() < 2) return;
+        List<ItemStack> items = new ArrayList<>();
+        for (Object s : group) {
+            ItemStack st = m.get(s);
+            if (st == null || st.count <= 0) continue;
+            ItemStack rem = m.copy(st, st.count);
+            int max = m.limit(s, rem);
+            for (ItemStack existing : items) {
+                if (rem.count <= 0) break;
+                if (same(existing, rem) && existing.count < max) {
+                    int add = Math.min(max - existing.count, rem.count);
+                    existing.count += add;
+                    rem.count -= add;
+                }
+            }
+            while (rem.count > 0) {
+                int take = Math.min(max, rem.count);
+                items.add(m.copy(rem, take));
+                rem.count -= take;
+            }
+        }
+        items.sort((a, b) -> {
+            int c = Integer.compare(a.itemId, b.itemId);
+            if (c != 0) return c;
+            c = Integer.compare(a.getDamage(), b.getDamage());
+            if (c != 0) return c;
+            return Integer.compare(b.count, a.count);
+        });
+        for (int i = 0; i < group.size(); i++) {
+            m.set(group.get(i), i < items.size() ? items.get(i) : null);
         }
     }
 
