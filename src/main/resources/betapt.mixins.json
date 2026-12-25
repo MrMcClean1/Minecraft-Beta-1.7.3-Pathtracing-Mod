@@ -37,6 +37,8 @@
     "EntityRendererMixin",
     "HeldItemRendererMixin",
     "EntityLightMixin",
+    "LocalSoundLoaderMixin",
+    "F5CameraAlignMixin",
     "WorldRendererAccessor",
     "ScreenAccessor",
     "GameOptionsMixin",
