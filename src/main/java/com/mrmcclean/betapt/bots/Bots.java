@@ -316,6 +316,7 @@ public final class Bots {
             }
             case "spectate": case "watch": case "return": {
                 if (p == null) return;
+                if (w != null && w.isRemote) { tell(p, "[Spectate] Local bot spectate is Singleplayer-only; on BetaPT-Modpack SMP servers the server handles /bot spectate."); return; }
                 String t = a[0].equalsIgnoreCase("return") ? "return" : (a.length > 1 ? a[1].toLowerCase(Locale.ROOT) : "next");
                 if (t.equals("return") || t.equals("stop") || t.equals("off")) {
                     double[] ret = SPECTATE_RETURN.remove(p.name);
