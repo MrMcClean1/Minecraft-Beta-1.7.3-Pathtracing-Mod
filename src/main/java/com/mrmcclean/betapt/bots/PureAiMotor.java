@@ -171,8 +171,12 @@ public final class PureAiMotor {
             final String botName = b.botName();
             final int ageAtStart = b.age;
             POOL.submit(() -> {
-                MotorAction act = queryOllama(baseUrl + "/api/chat", model, botName, obs);
+                double temp = st.consecutiveFails >= 2 ? 0.70 : 0.35;
+                MotorAction act = queryOllama(baseUrl + "/api/chat", model, botName, obs, temp);
                 if (act != null) {
+                    if (st.consecutiveFails >= 2 && act.forward == 0 && act.strafe == 0 && Math.abs(act.dyaw) < 10f && !act.attack && !act.use) {
+                        act = new MotorAction(1, 0, (ageAtStart & 1) == 0 ? 55f : -55f, 0f, true, false, false, false, false, act.hotbar, 12, "");
+                    }
                     st.pendingAction = act;
                 } else {
                     st.offlineBackoffUntilAge = ageAtStart + 200; // 10s backoff when Ollama offline
@@ -358,16 +362,34 @@ public final class PureAiMotor {
         String tgts = scanTargets(w, b, fx, fy, fz, yaw);
         if (!tgts.isEmpty()) sb.append("TARGETS:").append(tgts).append('\n');
 
-        // Entities within 14m
-        Box ebox = Box.createCached(b.x - 14, b.y - 6, b.z - 14, b.x + 14, b.y + 6, b.z + 14);
+        // Smart variable threat radar (incoming projectiles <=28m, mobs up to microAiLongRange with LOS)
+        int scanR = Math.max(14, Math.min(80, BotConfig.microAiLongRange));
+        int vertR = Math.min(32, Math.max(6, scanR / 2));
+        Box ebox = Box.createCached(b.x - scanR, b.y - vertR, b.z - scanR, b.x + scanR, b.y + vertR, b.z + scanR);
         List<Entity> near = new ArrayList<>();
         for (Object o : w.getEntities(b, ebox)) {
             if (o instanceof Entity) {
                 Entity e = (Entity) o;
-                if ((e instanceof LivingEntity || e instanceof ItemEntity) && e.isAlive()) near.add(e);
+                if (!e.isAlive()) continue;
+                if (isIncomingProjectile(b, e)) { near.add(e); continue; }
+                if (e instanceof ItemEntity) { if (b.getDistance(e) <= 14.0) near.add(e); continue; }
+                if (e instanceof LivingEntity) {
+                    double d = b.getDistance(e);
+                    if (isLongRange(e)) { if (d <= BotConfig.microAiLongRange && (d <= BotConfig.microAiRangedRange || b.canSeeEntity(e))) near.add(e); }
+                    else if (e instanceof Monster) {
+                        String nm = e.getClass().getSimpleName().toLowerCase(Locale.ROOT);
+                        double r = (nm.contains("skeleton") || nm.contains("creeper") || nm.contains("ghast")) ? Math.max(14, BotConfig.microAiRangedRange) : Math.max(14, BotConfig.microAiCombatRange);
+                        if (d <= r) near.add(e);
+                    } else if (d <= 14.0) near.add(e);
+                }
             }
         }
-        near.sort(Comparator.comparingDouble(e -> b.getDistance(e)));
+        near.sort(Comparator.comparingDouble(e -> {
+            double d = b.getDistance(e);
+            if (isIncomingProjectile(b, e)) return d * 0.05;
+            if (isLongRange(e)) return d * 0.25;
+            return d;
+        }));
         sb.append("ENTITIES:");
         if (near.isEmpty()) sb.append(" none");
         else {
@@ -377,7 +399,7 @@ public final class PureAiMotor {
                 double ex = e.x - b.x, ez = e.z - b.z;
                 double d = Math.hypot(ex, ez);
                 int rel = (int) wrapDeg((float) (Math.toDegrees(Math.atan2(-ex, ez)) - yaw));
-                String tag = (e instanceof Monster) ? "!" : (e instanceof ItemEntity ? "$" : "");
+                String tag = (isIncomingProjectile(b, e) || isLongRange(e)) ? "!!" : ((e instanceof Monster) ? "!" : (e instanceof ItemEntity ? "$" : ""));
                 String nm = (e instanceof ItemEntity) ? ("drop:" + itemName(((ItemEntity) e).stack)) : e.getClass().getSimpleName().toLowerCase(Locale.ROOT);
                 sb.append(' ').append(tag).append(nm).append('@').append(String.format(Locale.ROOT, "%.1f", d)).append('(').append(rel).append("d)");
             }
@@ -477,18 +499,36 @@ public final class PureAiMotor {
         return d;
     }
 
-    private static MotorAction queryOllama(String endpointUrl, String model, String botName, String obs) {
+    private static boolean isLongRange(Entity e) {
+        String nm = e.getClass().getSimpleName().toLowerCase(Locale.ROOT);
+        return nm.contains("ghast") || nm.contains("blaze") || nm.contains("dragon") || nm.contains("wither");
+    }
+
+    private static boolean isIncomingProjectile(BotEntity b, Entity e) {
+        if (!e.isAlive() || e.onGround) return false;
+        String nm = e.getClass().getSimpleName().toLowerCase(Locale.ROOT);
+        if (!nm.contains("arrow") && !nm.contains("fireball") && !nm.contains("projectile")) return false;
+        double d = b.getDistance(e);
+        if (d > 28.0 || d < 0.2) return false;
+        double spd2 = e.velocityX * e.velocityX + e.velocityY * e.velocityY + e.velocityZ * e.velocityZ;
+        if (spd2 < 0.004) return false;
+        double tx = b.x - e.x, ty = (b.y + 1.2) - e.y, tz = b.z - e.z;
+        double dot = (e.velocityX * tx + e.velocityY * ty + e.velocityZ * tz) / Math.sqrt(spd2 * (tx * tx + ty * ty + tz * tz) + 1e-6);
+        return dot > 0.35;
+    }
+
+    private static MotorAction queryOllama(String endpointUrl, String model, String botName, String obs, double temperature) {
         HttpURLConnection conn = null;
         try {
             String body = "{"
                     + "\"model\":" + jsonStr(model) + ","
-                    + "\"stream\":false,\"think\":false,"
+                    + "\"stream\":false,\"think\":false,\"keep_alive\":\"30m\","
                     + "\"messages\":["
                     + "{\"role\":\"system\",\"content\":" + jsonStr(SYSTEM_PROMPT + "\nAgent=" + botName) + "},"
                     + "{\"role\":\"user\",\"content\":" + jsonStr(obs) + "}"
                     + "],"
                     + "\"format\":" + SCHEMA_JSON + ","
-                    + "\"options\":{\"temperature\":0.35,\"num_predict\":110,\"num_ctx\":2048}"
+                    + "\"options\":{\"temperature\":" + String.format(Locale.ROOT, "%.2f", temperature) + ",\"num_predict\":180,\"num_ctx\":2048}"
                     + "}";
             conn = (HttpURLConnection) new URL(endpointUrl).openConnection();
             conn.setRequestMethod("POST");
@@ -531,6 +571,7 @@ public final class PureAiMotor {
             boolean spr = readBool(j, "sprint", false) && !snk;
             boolean atk = readBool(j, "attack", false);
             boolean use = readBool(j, "use", false);
+            if (spr && fwd == 0 && str == 0 && !atk && !use) fwd = 1;
             int hb = clampInt(readInt(j, "hotbar", 0), 0, 8);
             int dur = clampInt(readInt(j, "duration_ticks", 10), 4, 20);
             return new MotorAction(fwd, str, dyaw, dpitch, jmp, snk, spr, atk, use, hb, dur, "");

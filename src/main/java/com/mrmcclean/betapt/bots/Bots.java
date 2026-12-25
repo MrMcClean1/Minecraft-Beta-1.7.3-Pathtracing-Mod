@@ -24,6 +24,8 @@ public final class Bots {
     public static java.util.function.Consumer<String> serverChat;
     private static boolean loaded;
     private static long lastTick = -1;
+    private static final java.util.Map<String, double[]> SPECTATE_RETURN = new java.util.HashMap<>();
+    private static final java.util.Map<String, Boolean> SPECTATE_PREV_INVULN = new java.util.HashMap<>();
 
     public static void init() {
         if (loaded) return;
@@ -300,6 +302,48 @@ public final class Bots {
                 }
                 if (a.length > 1 && BotState.removePending(w, a[1])) { tell(p, a[1] + " dismissed from saved state."); return; }
                 tell(p, "No bot called that nearby.");
+                return;
+            }
+            case "f5": case "camera": {
+                String t = a.length > 1 ? a[1].toLowerCase(Locale.ROOT) : "";
+                if (t.equals("behind") || t.equals("center")) com.mrmcclean.betapt.render.Camera.thirdPersonStyle = 0;
+                else if (t.equals("shoulder") || t.equals("right") || t.equals("1.0.16")) com.mrmcclean.betapt.render.Camera.thirdPersonStyle = 1;
+                else if (t.equals("left")) com.mrmcclean.betapt.render.Camera.thirdPersonStyle = 2;
+                else com.mrmcclean.betapt.render.Camera.cycleThirdPersonStyle();
+                int st = com.mrmcclean.betapt.render.Camera.thirdPersonStyle;
+                tell(p, "[F5 Camera] " + (st == 1 ? "Shoulder Right (Alpha 1.0.16)" : (st == 2 ? "Shoulder Left" : "Behind-the-Back")) + ".");
+                return;
+            }
+            case "spectate": case "watch": case "return": {
+                if (p == null) return;
+                String t = a[0].equalsIgnoreCase("return") ? "return" : (a.length > 1 ? a[1].toLowerCase(Locale.ROOT) : "next");
+                if (t.equals("return") || t.equals("stop") || t.equals("off")) {
+                    double[] ret = SPECTATE_RETURN.remove(p.name);
+                    if (ret == null) { tell(p, "[Spectate] Not currently spectating."); return; }
+                    p.setPositionAndAngles(ret[0], ret[1], ret[2], (float) ret[3], (float) ret[4]);
+                    BotConfig.invulnerable = SPECTATE_PREV_INVULN.remove(p.name) == Boolean.TRUE;
+                    tell(p, "[Spectate] Restored your saved position.");
+                    return;
+                }
+                if (!SPECTATE_RETURN.containsKey(p.name)) {
+                    SPECTATE_RETURN.put(p.name, new double[]{p.x, p.y, p.z, p.yaw, p.pitch});
+                    SPECTATE_PREV_INVULN.put(p.name, BotConfig.invulnerable);
+                    BotConfig.invulnerable = true;
+                }
+                if (t.equals("world") || t.equals("free")) {
+                    p.setPositionAndAngles(p.x, Math.min(120, p.y + 12), p.z, p.yaw, 25f);
+                    tell(p, "[Spectate World] Vantage observer active (invulnerable). Use /bot spectate <name> to jump to a bot, or /bot return to go back.");
+                    return;
+                }
+                List<BotEntity> l = bots(w);
+                BotEntity target = null;
+                for (BotEntity b : l) if (b.botName().equalsIgnoreCase(t)) { target = b; break; }
+                if (target == null && !l.isEmpty()) target = l.get(0);
+                if (target == null) { tell(p, "[Spectate] No bots active (/bot return to go back)."); return; }
+                double rad = Math.toRadians(target.yaw);
+                double rightX = -Math.cos(rad), rightZ = -Math.sin(rad);
+                p.setPositionAndAngles(target.x + Math.sin(rad) * 3.0 + rightX * 0.85, target.y + 2.0, target.z - Math.cos(rad) * 3.0 + rightZ * 0.85, target.yaw, 18f);
+                tell(p, "[Spectate] Watching " + target.botName() + " (" + target.brain.statusLine() + "). Use /bot return to restore your position.");
                 return;
             }
             case "tp": case "bring": {

@@ -27,6 +27,11 @@ public final class Camera {
      * space: eye = R * p + t. Its rows are the camera's right, up and backward directions,
      * and the eye itself sits at -R^T t.
      */
+    /** 0 = Behind-the-Back (centered), 1 = Alpha 1.0.16 Shoulder Right, 2 = Shoulder Left. */
+    public static int thirdPersonStyle = 1;
+    public static float shoulderOffset = 0.85f;
+    public static void cycleThirdPersonStyle() { thirdPersonStyle = (thirdPersonStyle + 1) % 3; }
+
     public static Camera fromGl(LivingEntity e, float tickDelta) {
         java.nio.FloatBuffer mv = org.lwjgl.BufferUtils.createFloatBuffer(16), pr = org.lwjgl.BufferUtils.createFloatBuffer(16);
         org.lwjgl.opengl.GL11.glGetFloat(org.lwjgl.opengl.GL11.GL_MODELVIEW_MATRIX, mv);
@@ -49,6 +54,12 @@ public final class Camera {
         c.rx = (float) (r0[0] / l0); c.ry = (float) (r0[1] / l0); c.rz = (float) (r0[2] / l0);
         c.ux = (float) (r1[0] / l1); c.uy = (float) (r1[1] / l1); c.uz = (float) (r1[2] / l1);
         c.fx = (float) (-r2[0] / l2); c.fy = (float) (-r2[1] / l2); c.fz = (float) (-r2[2] / l2);
+        if (thirdPersonStyle != 0 && (ex * ex + ez * ez) > 1.2) {
+            float sign = (thirdPersonStyle == 1) ? 1.0f : -1.0f;
+            double off = sign * Math.max(0.3f, Math.min(1.5f, shoulderOffset));
+            c.x += c.rx * off;
+            c.z += c.rz * off;
+        }
         c.tanHalfFov = 1f / pr.get(5);
         EntityCapture.setView(m, e.lastTickX + (e.x - e.lastTickX) * tickDelta, e.lastTickY + (e.y - e.lastTickY) * tickDelta,
                 e.lastTickZ + (e.z - e.lastTickZ) * tickDelta);
