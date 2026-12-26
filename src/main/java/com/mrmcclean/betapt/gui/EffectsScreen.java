@@ -14,48 +14,51 @@ public class EffectsScreen extends Screen {
 
     public EffectsScreen(Screen parent) { this.parent = parent; }
 
+    private UiLayout layout;
+
     @Override
     @SuppressWarnings("unchecked")
     public void init() {
         boolean hasSmooth = findSmoothBetaJar() != null;
         boolean hasTropic = com.mrmcclean.betapt.render.StationCompat.TROPICRAFT_PRESENT;
-        int extraRow = (hasSmooth || hasTropic) ? 24 : 0;
-        int left = this.width / 2 - 155, right = this.width / 2 + 5;
-        int top = Math.min(this.height / 6, Math.max(18, this.height - 208 - extraRow));
+        int totalRows = (hasSmooth && hasTropic) ? 10 : 9;
+        UiLayout l = this.layout = new UiLayout(this.width, this.height, totalRows, true, true);
+        int c0x = l.colX(0, 2), c0w = l.colW(0, 2);
+        int c1x = l.colX(1, 2), c1w = l.colW(1, 2);
+        int bh = l.btnH;
         this.buttons.clear();
-        this.buttons.add(new ButtonWidget(1, left, top, 150, 20, text(1)));
-        this.buttons.add(new ButtonWidget(2, right, top, 150, 20, text(2)));
-        this.buttons.add(new ButtonWidget(3, left, top + 24, 150, 20, text(3)));
-        this.buttons.add(new ButtonWidget(4, right, top + 24, 150, 20, text(4)));
-        this.buttons.add(new ButtonWidget(5, left, top + 48, 150, 20, text(5)));
-        this.buttons.add(new ButtonWidget(6, right, top + 48, 150, 20, text(6)));
-        this.buttons.add(new ButtonWidget(8, left, top + 72, 150, 20, text(8)));
-        this.buttons.add(new ButtonWidget(9, right, top + 72, 150, 20, text(9)));
-        // cinematic shader mode and the test switch share this row
-        this.buttons.add(new ButtonWidget(15, left, top + 96, 150, 20, text(15)));
-        this.buttons.add(new ButtonWidget(7, right, top + 96, 150, 20, testText()));
-        // particles and rain (moved here from the main page, which has the Quality button now)
-        this.buttons.add(new ButtonWidget(10, left, top + 120, 150, 20, text(10)));
-        this.buttons.add(new ButtonWidget(11, right, top + 120, 150, 20, text(11)));
-        this.buttons.add(new ButtonWidget(13, left, top + 144, 150, 20, "Photo, time-lapse..."));
-        this.buttons.add(new ButtonWidget(14, right, top + 144, 150, 20, machineText()));
-        this.buttons.add(new ButtonWidget(12, right, top + 168, 150, 20, "NVIDIA RTX..."));
+        this.buttons.add(new PtButton(1, c0x, l.rowY(0), c0w, bh, text(1)));
+        this.buttons.add(new PtButton(2, c1x, l.rowY(0), c1w, bh, text(2)));
+        this.buttons.add(new PtButton(3, c0x, l.rowY(1), c0w, bh, text(3)));
+        this.buttons.add(new PtButton(4, c1x, l.rowY(1), c1w, bh, text(4)));
+        this.buttons.add(new PtButton(5, c0x, l.rowY(2), c0w, bh, text(5)));
+        this.buttons.add(new PtButton(6, c1x, l.rowY(2), c1w, bh, text(6)));
+        this.buttons.add(new PtButton(8, c0x, l.rowY(3), c0w, bh, text(8)));
+        this.buttons.add(new PtButton(9, c1x, l.rowY(3), c1w, bh, text(9)));
+        this.buttons.add(new PtButton(15, c0x, l.rowY(4), c0w, bh, text(15)));
+        this.buttons.add(new PtButton(7, c1x, l.rowY(4), c1w, bh, testText()));
+        this.buttons.add(new PtButton(10, c0x, l.rowY(5), c0w, bh, text(10)));
+        this.buttons.add(new PtButton(11, c1x, l.rowY(5), c1w, bh, text(11)));
+        this.buttons.add(new PtButton(13, c0x, l.rowY(6), c0w, bh, "Photo, time-lapse..."));
+        this.buttons.add(new PtButton(14, c1x, l.rowY(6), c1w, bh, machineText()));
+        this.buttons.add(new PtButton(12, c1x, l.rowY(7), c1w, bh, "NVIDIA RTX..."));
+        int dw = l.centerW(200);
         if (hasSmooth && hasTropic) {
-            this.buttons.add(new ButtonWidget(16, left, top + 168, 150, 20, smoothBetaText()));
-            this.buttons.add(new ButtonWidget(17, left, top + 192, 150, 20, text(17)));
-            this.buttons.add(new ButtonWidget(18, right, top + 192, 150, 20, invTweaksText()));
-            this.buttons.add(new ButtonWidget(200, this.width / 2 - 100, top + 216, 200, 20, "Done"));
+            this.buttons.add(new PtButton(16, c0x, l.rowY(7), c0w, bh, smoothBetaText()));
+            this.buttons.add(new PtButton(17, c0x, l.rowY(8), c0w, bh, text(17)));
+            this.buttons.add(new PtButton(18, c1x, l.rowY(8), c1w, bh, invTweaksText()));
+            this.buttons.add(new PtButton(200, l.centerX(dw), l.rowY(9), dw, bh, "Done"));
         } else if (hasSmooth) {
-            this.buttons.add(new ButtonWidget(16, left, top + 168, 150, 20, smoothBetaText()));
-            this.buttons.add(new ButtonWidget(18, left, top + 192, 150, 20, invTweaksText()));
-            this.buttons.add(new ButtonWidget(200, right, top + 192, 150, 20, "Done"));
+            this.buttons.add(new PtButton(16, c0x, l.rowY(7), c0w, bh, smoothBetaText()));
+            this.buttons.add(new PtButton(18, c0x, l.rowY(8), c0w, bh, invTweaksText()));
+            this.buttons.add(new PtButton(200, c1x, l.rowY(8), c1w, bh, "Done"));
         } else if (hasTropic) {
-            this.buttons.add(new ButtonWidget(17, left, top + 168, 150, 20, text(17)));
-            this.buttons.add(new ButtonWidget(18, left, top + 192, 150, 20, invTweaksText()));
-            this.buttons.add(new ButtonWidget(200, right, top + 192, 150, 20, "Done"));
+            this.buttons.add(new PtButton(17, c0x, l.rowY(7), c0w, bh, text(17)));
+            this.buttons.add(new PtButton(18, c0x, l.rowY(8), c0w, bh, invTweaksText()));
+            this.buttons.add(new PtButton(200, c1x, l.rowY(8), c1w, bh, "Done"));
         } else {
-            this.buttons.add(new ButtonWidget(18, left, top + 168, 150, 20, invTweaksText()));
-            this.buttons.add(new ButtonWidget(200, this.width / 2 - 100, top + 192, 200, 20, "Done"));
+            this.buttons.add(new PtButton(18, c0x, l.rowY(7), c0w, bh, invTweaksText()));
+            this.buttons.add(new PtButton(200, l.centerX(dw), l.rowY(8), dw, bh, "Done"));
         }
     }
 
@@ -214,17 +217,17 @@ public class EffectsScreen extends Screen {
     @Override
     public void render(int mouseX, int mouseY, float delta) {
         this.renderBackground();
-        boolean hasExtra = findSmoothBetaJar() != null || com.mrmcclean.betapt.render.StationCompat.TROPICRAFT_PRESENT;
-        int top = Math.min(this.height / 6, Math.max(18, this.height - (hasExtra ? 232 : 208)));
-        if (top - 16 >= 2) this.drawCenteredTextWithShadow(this.textRenderer, "Path Tracer Effects", this.width / 2, top - 16, 0xFFFFFF);
+        UiLayout l = this.layout != null ? this.layout : new UiLayout(this.width, this.height, 9, true, true);
+        this.drawCenteredTextWithShadow(this.textRenderer, "Path Tracer Effects", this.width / 2, l.titleY, 0xFFFFFF);
         hovered = 0;
         for (Object o : this.buttons) {
             ButtonWidget w = (ButtonWidget) o;
-            if (w.id >= 1 && w.id <= 18 && mouseX >= w.x && mouseY >= w.y && mouseX < w.x + 150 && mouseY < w.y + 20) hovered = w.id;
+            int bw = (w instanceof PtButton pb) ? pb.bw() : 150;
+            int bh = (w instanceof PtButton pb) ? pb.bh() : 20;
+            if (w.id >= 1 && w.id <= 18 && mouseX >= w.x && mouseY >= w.y && mouseX < w.x + bw && mouseY < w.y + bh) hovered = w.id;
         }
         String help = hovered > 0 ? HELP[hovered] : "Presets set these too. Done on the main page saves.";
-        int helpY = Math.min(this.height - 10, top + (hasExtra ? 216 : 194));
-        this.drawCenteredTextWithShadow(this.textRenderer, help, this.width / 2, helpY, 0xA0A0A0); // under Done
+        this.drawCenteredTextWithShadow(this.textRenderer, help, this.width / 2, l.footerY, 0xA0A0A0);
         super.render(mouseX, mouseY, delta);
     }
 }

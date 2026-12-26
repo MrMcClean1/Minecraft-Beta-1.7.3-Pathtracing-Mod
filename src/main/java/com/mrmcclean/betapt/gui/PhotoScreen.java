@@ -23,32 +23,40 @@ public class PhotoScreen extends Screen {
             PhotoMode.begin(this.minecraft);
         }
         this.buttons.clear();
-        int y = this.height - 48, x = this.width / 2 - 230;
-        this.buttons.add(samplesSlider(1, x, y));
-        this.buttons.add(apertureSlider(2, x + 155, y));
-        this.buttons.add(sunSlider(3, x + 310, y));
-        this.buttons.add(new ButtonWidget(4, this.width / 2 - 155, y + 24, 150, 20, "Focus on crosshair"));
-        this.buttons.add(new ButtonWidget(5, this.width / 2 + 5, y + 24, 150, 20, "Done"));
+        UiLayout l3 = new UiLayout(this.width, this.height, 2, false, false, 462);
+        UiLayout l2 = new UiLayout(this.width, this.height, 2, false, false, 316);
+        int bh = Math.min(20, Math.max(14, (this.height - 40) / 8));
+        int gapY = 4;
+        int y2 = Math.max(bh + gapY + 4, this.height - bh - 6);
+        int y1 = y2 - bh - gapY;
+        this.buttons.add(samplesSlider(1, l3.colX(0, 3), y1, l3.colW(0, 3), bh));
+        this.buttons.add(apertureSlider(2, l3.colX(1, 3), y1, l3.colW(1, 3), bh));
+        this.buttons.add(sunSlider(3, l3.colX(2, 3), y1, l3.colW(2, 3), bh));
+        this.buttons.add(new PtButton(4, l2.colX(0, 2), y2, l2.colW(0, 2), bh, "Focus on crosshair"));
+        this.buttons.add(new PtButton(5, l2.colX(1, 2), y2, l2.colW(1, 2), bh, "Done"));
         for (Object o : this.buttons) ((ButtonWidget) o).visible = controls;
     }
 
-    static PtSlider samplesSlider(int id, int x, int y) {
+    static PtSlider samplesSlider(int id, int x, int y) { return samplesSlider(id, x, y, 150, 20); }
+    static PtSlider samplesSlider(int id, int x, int y, int w, int h) {
         int last = PhotoMode.SAMPLE_STEPS.length - 1;
-        return new PtSlider(id, x, y, PhotoMode.sampleStep(PhotoMode.samples) / (float) last, last,
+        return new PtSlider(id, x, y, w, h, PhotoMode.sampleStep(PhotoMode.samples) / (float) last, last,
                 v -> "Samples: " + PhotoMode.SAMPLE_STEPS[Math.round(v * last)],
                 v -> { PhotoMode.samples = PhotoMode.SAMPLE_STEPS[Math.round(v * last)]; if (PhotoMode.count > PhotoMode.samples) PhotoMode.restart(); });
     }
 
     /** Lens radius 0..0.5 blocks on a squared scale (small apertures need the finer steps). */
-    static PtSlider apertureSlider(int id, int x, int y) {
-        return new PtSlider(id, x, y, (float) Math.sqrt(PhotoMode.aperture / PhotoMode.MAX_APERTURE), 50,
+    static PtSlider apertureSlider(int id, int x, int y) { return apertureSlider(id, x, y, 150, 20); }
+    static PtSlider apertureSlider(int id, int x, int y, int w, int h) {
+        return new PtSlider(id, x, y, w, h, (float) Math.sqrt(PhotoMode.aperture / PhotoMode.MAX_APERTURE), 50,
                 v -> v <= 0f ? "Depth of field: Off" : String.format(java.util.Locale.ROOT, "Aperture: %.3f", PhotoMode.MAX_APERTURE * v * v),
                 v -> PhotoMode.aperture = PhotoMode.MAX_APERTURE * v * v);
     }
 
     /** The world's own time, or a time of day every half hour. */
-    static PtSlider sunSlider(int id, int x, int y) {
-        return new PtSlider(id, x, y, PhotoMode.sunTime < 0 ? 0f : (PhotoMode.sunTime / 500 + 1) / 48f, 48,
+    static PtSlider sunSlider(int id, int x, int y) { return sunSlider(id, x, y, 150, 20); }
+    static PtSlider sunSlider(int id, int x, int y, int w, int h) {
+        return new PtSlider(id, x, y, w, h, PhotoMode.sunTime < 0 ? 0f : (PhotoMode.sunTime / 500 + 1) / 48f, 48,
                 v -> { int k = Math.round(v * 48); return k == 0 ? "Sun: the world's" : "Sun: " + PhotoMode.clock((k - 1) * 500L); },
                 v -> {
                     int k = Math.round(v * 48);

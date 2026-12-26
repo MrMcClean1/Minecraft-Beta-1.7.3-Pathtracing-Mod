@@ -17,54 +17,50 @@ public class PathTracerOptionsScreen extends Screen {
         this.parent = parent;
     }
 
+    private UiLayout layout;
+
     @Override
     @SuppressWarnings("unchecked")
     public void init() {
         PathTracer pt = PathTracer.INSTANCE;
-        int left = this.width / 2 - 155, right = this.width / 2 + 5, top = this.height / 6;
+        boolean hasFooter = !PtSettings.otherDimensionsWithOwnSettings().isEmpty();
+        UiLayout l = this.layout = new UiLayout(this.width, this.height, 9, true, hasFooter);
+        int c0x = l.colX(0, 2), c0w = l.colW(0, 2);
+        int c1x = l.colX(1, 2), c1w = l.colW(1, 2);
+        int bh = l.btnH;
         this.buttons.clear();
-        // whose settings these are: shared by every dimension, or this dimension's own (saved per dimension)
-        ButtonWidget dimButton = new ButtonWidget(19, this.width / 2 - 110, top - 24, 220, 20, dimText());
+        int dimW = l.centerW(220);
+        ButtonWidget dimButton = new PtButton(19, l.centerX(dimW), l.rowY(0), dimW, bh, dimText());
         dimButton.active = PtSettings.inDimension() && this.minecraft.world != null;
         this.buttons.add(dimButton);
-        this.buttons.add(new ButtonWidget(1, left, top, 150, 20, enabledText()));
-        this.buttons.add(new ButtonWidget(2, right, top, 150, 20, denoiseText()));
-        this.buttons.add(new PtSlider(3, left, top + 24, pt.realism, 20,
+        this.buttons.add(new PtButton(1, c0x, l.rowY(1), c0w, bh, enabledText()));
+        this.buttons.add(new PtButton(2, c1x, l.rowY(1), c1w, bh, denoiseText()));
+        this.buttons.add(new PtSlider(3, c0x, l.rowY(2), c0w, bh, pt.realism, 20,
                 v -> "Look: " + lookName(v), v -> pt.realism = v));
-        this.buttons.add(new PtSlider(4, right, top + 24, (pt.brightness - 0.5f) / 1.5f, 30,
+        this.buttons.add(new PtSlider(4, c1x, l.rowY(2), c1w, bh, (pt.brightness - 0.5f) / 1.5f, 30,
                 v -> "Brightness: " + Math.round((0.5f + v * 1.5f) * 100) + "%", v -> pt.brightness = 0.5f + v * 1.5f));
-        // render scale 50..100% in 5% steps: the path tracer draws at this fraction of the window, then upscales
-        this.buttons.add(new PtSlider(6, left, top + 48, (pt.renderScale - 0.5f) / 0.5f, 10,
+        this.buttons.add(new PtSlider(6, c0x, l.rowY(3), c0w, bh, (pt.renderScale - 0.5f) / 0.5f, 10,
                 v -> "Render scale: " + Math.round((0.5f + v * 0.5f) * 100) + "%", v -> pt.renderScale = 0.5f + v * 0.5f));
-        this.buttons.add(new PtSlider(7, right, top + 48, pt.sharpen, 20,
+        this.buttons.add(new PtSlider(7, c1x, l.rowY(3), c1w, bh, pt.sharpen, 20,
                 v -> "Sharpening: " + (v < 0.001f ? "OFF" : Math.round(v * 100) + "%"), v -> pt.sharpen = v));
-        this.buttons.add(new ButtonWidget(8, left, top + 72, 150, 20, mobText()));
-        this.buttons.add(new ButtonWidget(9, right, top + 72, 150, 20, upscalerText()));
-        // cloud shadow darkness 0..100% in 5% steps; all the way left is off
-        this.buttons.add(new PtSlider(10, left, top + 96, pt.cloudShadows, 20,
+        this.buttons.add(new PtButton(8, c0x, l.rowY(4), c0w, bh, mobText()));
+        this.buttons.add(new PtButton(9, c1x, l.rowY(4), c1w, bh, upscalerText()));
+        this.buttons.add(new PtSlider(10, c0x, l.rowY(5), c0w, bh, pt.cloudShadows, 20,
                 v -> "Cloud shadows: " + (v < 0.001f ? "OFF" : Math.round(v * 100) + "%"), v -> pt.cloudShadows = v));
-        // trace distance: Auto (Beta's render distance), then 32 .. 240 blocks in 16s, then 248 (the most the GPU copy holds)
-        this.buttons.add(new PtSlider(11, right, top + 96, distanceToSlider(pt.traceDistance), 15,
+        this.buttons.add(new PtSlider(11, c1x, l.rowY(5), c1w, bh, distanceToSlider(pt.traceDistance), 15,
                 v -> "Trace distance: " + distanceName(sliderToDistance(v)), v -> pt.traceDistance = sliderToDistance(v)));
-        // presets: Beta -> Faithful -> Realistic; shows "Custom" once something is changed by hand
-        presetButton = new ButtonWidget(12, left, top + 120, 150, 20, presetText());
-        // quality: Very Low .. Very High (what costs frame rate), Auto (tries them and keeps the best that holds 60 fps)
-        qualityButton = new ButtonWidget(21, right, top + 120, 150, 20, qualityText());
+        presetButton = new PtButton(12, c0x, l.rowY(6), c0w, bh, presetText());
+        qualityButton = new PtButton(21, c1x, l.rowY(6), c1w, bh, qualityText());
         this.buttons.add(qualityButton);
         this.buttons.add(presetButton);
-        // Reset and Done share the last row: at 2560x1440 with GUI Scale on Auto the screen is only
-        // 240 units tall, and a separate Done row below the help text would fall off the bottom
-        // four to this row: Reset, Bounces, Leaves, Done
-        this.buttons.add(new ButtonWidget(5, left, top + 144, 74, 20, "Reset"));
-        this.buttons.add(new ButtonWidget(17, left + 78, top + 144, 76, 20, bounceText()));
-        this.buttons.add(new ButtonWidget(18, left + 158, top + 144, 76, 20, leavesText()));
-        this.buttons.add(new ButtonWidget(200, left + 238, top + 144, 72, 20, "Done"));
-        // below Done: newer options (the help text that used to sit here is on F3 / in the README)
-        // four to a row, like the row above: torch light, hand, reflections, the Effects page
-        this.buttons.add(new ButtonWidget(13, left, top + 168, 74, 20, heldText()));
-        this.buttons.add(new ButtonWidget(14, left + 78, top + 168, 76, 20, handText()));
-        this.buttons.add(new ButtonWidget(16, left + 158, top + 168, 76, 20, reflectText()));
-        this.buttons.add(new ButtonWidget(20, left + 238, top + 168, 72, 20, "Effects..."));
+        this.buttons.add(new PtButton(5, l.colX(0, 4), l.rowY(7), l.colW(0, 4), bh, "Reset"));
+        this.buttons.add(new PtButton(17, l.colX(1, 4), l.rowY(7), l.colW(1, 4), bh, bounceText()));
+        this.buttons.add(new PtButton(18, l.colX(2, 4), l.rowY(7), l.colW(2, 4), bh, leavesText()));
+        this.buttons.add(new PtButton(200, l.colX(3, 4), l.rowY(7), l.colW(3, 4), bh, "Done"));
+        this.buttons.add(new PtButton(13, l.colX(0, 4), l.rowY(8), l.colW(0, 4), bh, heldText()));
+        this.buttons.add(new PtButton(14, l.colX(1, 4), l.rowY(8), l.colW(1, 4), bh, handText()));
+        this.buttons.add(new PtButton(16, l.colX(2, 4), l.rowY(8), l.colW(2, 4), bh, reflectText()));
+        this.buttons.add(new PtButton(20, l.colX(3, 4), l.rowY(8), l.colW(3, 4), bh, "Effects..."));
     }
 
     private String dimName() { return this.minecraft.world == null ? "this dimension" : PtSettings.dimensionName(this.minecraft.world.dimension); }
@@ -209,13 +205,12 @@ public class PathTracerOptionsScreen extends Screen {
     @Override
     public void render(int mouseX, int mouseY, float delta) {
         this.renderBackground();
-        int titleY = this.height / 6 - 36; // above the dimension button
-        if (titleY >= 2) this.drawCenteredTextWithShadow(this.textRenderer, "Path Tracer Settings", this.width / 2, titleY, 0xFFFFFF);
-        // under the buttons: which other dimensions keep their own settings
         java.util.List<String> others = PtSettings.otherDimensionsWithOwnSettings();
+        UiLayout l = this.layout != null ? this.layout : new UiLayout(this.width, this.height, 9, true, !others.isEmpty());
+        this.drawCenteredTextWithShadow(this.textRenderer, "Path Tracer Settings", this.width / 2, l.titleY, 0xFFFFFF);
         if (!others.isEmpty())
             this.drawCenteredTextWithShadow(this.textRenderer, "Own settings also in: " + String.join(", ", others),
-                    this.width / 2, Math.min(this.height - 10, this.height / 6 + 192), 0xA0A0A0);
+                    this.width / 2, l.footerY, 0xA0A0A0);
         if (presetButton != null) presetButton.text = presetText(); // turns to "Custom" as soon as a slider moves
         if (qualityButton != null) qualityButton.text = qualityText();
         super.render(mouseX, mouseY, delta);

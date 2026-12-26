@@ -13,23 +13,23 @@ public class BotsScreen extends Screen {
 
     public BotsScreen(Screen parent) { this.parent = parent; }
 
-    private static final int COUNT = 16, ROW = 22;
-
-    /** The first row: the block (toggles, a gap, Done) centred, with room for the title above when there is. */
-    private static int top(int h) { int block = (COUNT + 1) / 2 * ROW + 4 + 20; return Math.max(14, Math.min(h / 6, (h - block) / 2)); }
-
-    private static int doneY(int h) { return top(h) + (COUNT + 1) / 2 * ROW + 4; }
+    private static final int COUNT = 16;
+    private UiLayout layout;
 
     @Override
     @SuppressWarnings("unchecked")
     public void init() {
-        // two columns, rows 22 apart, the whole block centred by the screen's own height: Done stays on screen at
-        // every window size and GUI scale (the smallest is 320 x 240)
-        int left = this.width / 2 - 155, right = this.width / 2 + 5, top = top(this.height);
+        int rows = (COUNT + 1) / 2 + 1;
+        UiLayout l = this.layout = new UiLayout(this.width, this.height, rows, true, false);
+        int bh = l.btnH;
         this.buttons.clear();
-        for (int id = 1; id <= COUNT; id++)
-            this.buttons.add(new ButtonWidget(id, (id - 1) % 2 == 0 ? left : right, top + (id - 1) / 2 * ROW, 150, 20, text(id)));
-        this.buttons.add(new ButtonWidget(200, this.width / 2 - 100, doneY(this.height), 200, 20, "Done"));
+        for (int id = 1; id <= COUNT; id++) {
+            int col = (id - 1) % 2;
+            int row = (id - 1) / 2;
+            this.buttons.add(new PtButton(id, l.colX(col, 2), l.rowY(row), l.colW(col, 2), bh, text(id)));
+        }
+        int dw = l.centerW(200);
+        this.buttons.add(new PtButton(200, l.centerX(dw), l.rowY(rows - 1), dw, bh, "Done"));
     }
 
     private static String onOff(boolean b) { return b ? "ON" : "OFF"; }
@@ -89,8 +89,10 @@ public class BotsScreen extends Screen {
     @Override
     public void render(int mouseX, int mouseY, float delta) {
         this.renderBackground();
-        int top = top(this.height), below = doneY(this.height) + 24;
-        if (top - 12 >= 2) this.drawCenteredTextWithShadow(this.textRenderer, "Bots", this.width / 2, top - 12, 0xFFFFFF);
+        int rows = (COUNT + 1) / 2 + 1;
+        UiLayout l = this.layout != null ? this.layout : new UiLayout(this.width, this.height, rows, true, false);
+        int below = l.rowY(rows - 1) + l.btnH + 4;
+        this.drawCenteredTextWithShadow(this.textRenderer, "Bots", this.width / 2, l.titleY, 0xFFFFFF);
         if (below + 8 <= this.height) this.drawCenteredTextWithShadow(this.textRenderer, "Doors to beds: what a bot puts into a house it builds. Tab: hold it to see your bots.", this.width / 2, below, 0xA0A0A0);
         if (below + 18 <= this.height) this.drawCenteredTextWithShadow(this.textRenderer, "Towns, the guide (\"what next?\") and invulnerable are on; furnace help and voice (hold V) are optional.", this.width / 2, below + 10, 0xA0A0A0);
         super.render(mouseX, mouseY, delta);

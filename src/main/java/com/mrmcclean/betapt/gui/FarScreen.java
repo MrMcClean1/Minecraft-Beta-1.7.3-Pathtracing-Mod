@@ -10,14 +10,21 @@ public class FarScreen extends Screen {
 
     public FarScreen(Screen parent) { this.parent = parent; }
 
+    private UiLayout layout;
+
     @Override
     @SuppressWarnings("unchecked")
     public void init() {
-        int left = this.width / 2 - 155, right = this.width / 2 + 5, top = this.height / 6;
+        UiLayout l = this.layout = new UiLayout(this.width, this.height, 5, true, true);
+        int bh = l.btnH;
         this.buttons.clear();
-        for (int id = 1; id <= 8; id++)
-            this.buttons.add(new ButtonWidget(id, (id & 1) == 1 ? left : right, top + (id - 1) / 2 * 24, 150, 20, text(id)));
-        this.buttons.add(new ButtonWidget(200, this.width / 2 - 100, top + 108, 200, 20, "Done"));
+        for (int id = 1; id <= 8; id++) {
+            int col = (id - 1) % 2;
+            int row = (id - 1) / 2;
+            this.buttons.add(new PtButton(id, l.colX(col, 2), l.rowY(row), l.colW(col, 2), bh, text(id)));
+        }
+        int dw = l.centerW(200);
+        this.buttons.add(new PtButton(200, l.centerX(dw), l.rowY(4), dw, bh, "Done"));
     }
 
     private static String onOff(boolean b) { return b ? "ON" : "OFF"; }
@@ -69,15 +76,16 @@ public class FarScreen extends Screen {
     @Override
     public void render(int mouseX, int mouseY, float delta) {
         this.renderBackground();
-        int top = this.height / 6;
-        if (top - 20 >= 2) this.drawCenteredTextWithShadow(this.textRenderer, "Far Terrain", this.width / 2, top - 20, 0xFFFFFF);
+        UiLayout l = this.layout != null ? this.layout : new UiLayout(this.width, this.height, 5, true, true);
+        this.drawCenteredTextWithShadow(this.textRenderer, "Far Terrain", this.width / 2, l.titleY, 0xFFFFFF);
         int hovered = 0;
         for (Object o : this.buttons) {
             ButtonWidget w = (ButtonWidget) o;
-            if (w.id >= 1 && w.id <= 8 && mouseX >= w.x && mouseY >= w.y && mouseX < w.x + 150 && mouseY < w.y + 20) hovered = w.id;
+            int bw = (w instanceof PtButton pb) ? pb.bw() : 150;
+            int bh = (w instanceof PtButton pb) ? pb.bh() : 20;
+            if (w.id >= 1 && w.id <= 8 && mouseX >= w.x && mouseY >= w.y && mouseX < w.x + bw && mouseY < w.y + bh) hovered = w.id;
         }
-        int y = Math.min(this.height - 10, top + 134);
-        this.drawCenteredTextWithShadow(this.textRenderer, hovered > 0 ? HELP[hovered] : "Now: " + FarTerrain.status, this.width / 2, y, 0xA0A0A0);
+        this.drawCenteredTextWithShadow(this.textRenderer, hovered > 0 ? HELP[hovered] : "Now: " + FarTerrain.status, this.width / 2, l.footerY, 0xA0A0A0);
         super.render(mouseX, mouseY, delta);
     }
 }
